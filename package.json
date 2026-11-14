@@ -1,0 +1,36 @@
+{
+  "name": "songbuddy-app",
+  "version": "1.0.0",
+  "description": "SongBuddy — Premium Music Streaming & Automix Studio (Cross-Platform Desktop & Mobile App)",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "python server.py",
+    "desktop": "electron .",
+    "dev": "concurrently -k -s first \"python server.py\" \"electron .\"",
+    "mobile:add": "cap add android",
+    "mobile:sync": "cap sync android",
+    "mobile:open": "cap open android"
+  },
+  "keywords": [
+    "music",
+    "streaming",
+    "electron",
+    "capacitor",
+    "cross-platform",
+    "automix",
+    "lyrics"
+  ],
+  "author": "SongBuddy Team",
+  "license": "MIT",
+  "dependencies": {
+    "@capacitor/android": "^7.0.1",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/cli": "^7.0.1",
+    "@capacitor/core": "^7.0.1",
+    "@capacitor/status-bar": "^7.0.0"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "electron": "^35.0.0"
+  }
+}

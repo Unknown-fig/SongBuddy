@@ -1,0 +1,35 @@
+.env
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+downloads/
+.cache/
+node_modules/
+
+# Add virtual environments
+.venv/
+venv/
+ENV/
+
+# Security, certificates & credentials
+*.pem
+*.key
+*.crt
+users.json
+revoked_tokens.json
+cookies.txt
+*cookie*.txt
+
+# Test & Coverage artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+*.log
+
+.vercel
+dist-desktop/
+.gradle/
+android/app/build/
+android/.gradle/
+
