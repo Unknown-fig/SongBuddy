@@ -724,6 +724,8 @@ function renderTopCharts(tracks) {
 function createTrackRow(track, rankNumber) {
   const row = document.createElement('div');
   row.className = 'chart-row';
+  row.dataset.trackId = track.id || '';
+  if (track.query) row.dataset.query = track.query;
   if (state.currentTrack && state.currentTrack.id === track.id) {
     row.classList.add('active');
   }
@@ -1261,19 +1263,45 @@ async function playTrack(track, options = { startRadio: true }) {
 
   // Handle searchable / online query tracks from dropped text lists or playlists
   if (track.isSearchable || (track.id && String(track.id).startsWith('online-query-'))) {
-    showToastNotification(`Searching "${track.title}"... 🔍`);
+    showToastNotification(`Scraping "${track.title}"... 🔍`, 2500);
     try {
       const q = track.query || `${track.title} ${track.artist}`.trim();
       const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(q)}&limit=1`));
       if (res.ok) {
-        const results = await res.json();
+        let results = await res.json();
+        // If initial composite query had no results, retry with cleaned title
+        if ((!results || results.length === 0) && track.title && track.title !== q) {
+          const fallbackRes = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(track.title)}&limit=1`));
+          if (fallbackRes.ok) {
+            results = await fallbackRes.json();
+          }
+        }
         if (Array.isArray(results) && results.length > 0) {
           const resolved = results[0];
+          const oldId = track.id;
           track.id = resolved.id;
-          track.streamUrl = resolved.streamUrl;
+          track.title = resolved.title || track.title;
+          track.artist = resolved.artist || track.artist;
           track.thumbnail = resolved.thumbnail || track.thumbnail;
+          track.duration = resolved.duration;
           track.duration_formatted = resolved.duration_formatted || track.duration_formatted;
+          track.streamUrl = resolved.streamUrl || apiUrl(`/api/stream?id=${encodeURIComponent(resolved.id)}`);
           track.isSearchable = false;
+
+          updateTrackRowInDOM(track, oldId);
+
+          // Sync back to custom playlists storage if open
+          if (state.currentViewingPlaylist && state.currentViewingPlaylist.tracks) {
+            const plTrack = state.currentViewingPlaylist.tracks.find(t => t.id === oldId || t.id === track.id || (t.query && t.query === track.query));
+            if (plTrack) Object.assign(plTrack, track);
+            const allPl = getCustomPlaylists();
+            const curPl = allPl.find(p => p.id === state.currentViewingPlaylist.id);
+            if (curPl) {
+              const curTrack = curPl.tracks.find(t => t.id === oldId || t.id === track.id || (t.query && t.query === track.query));
+              if (curTrack) Object.assign(curTrack, track);
+              saveCustomPlaylists(allPl);
+            }
+          }
         }
       }
     } catch (err) {
@@ -2540,15 +2568,61 @@ function parseM3uContent(text) {
   return tracks;
 }
 
-function parseTextSongList(text) {
-  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  const tracks = [];
-  lines.forEach((line, idx) => {
-    if (!line || line.length < 2) return;
-    let clean = line.replace(/^\s*\d+[\s.)\-–—]+\s*/, '').trim();
-    clean = clean.replace(/^[\*\-•]\s*/, '').trim();
-    if (!clean) return;
+function updateTrackRowInDOM(track, oldId) {
+  if (!track) return;
+  const selectors = [];
+  if (track.id) selectors.push(`.chart-row[data-track-id="${CSS.escape(track.id)}"]`);
+  if (oldId) selectors.push(`.chart-row[data-track-id="${CSS.escape(oldId)}"]`);
+  if (track.query) selectors.push(`.chart-row[data-query="${CSS.escape(track.query)}"]`);
 
+  const rows = document.querySelectorAll(selectors.join(', '));
+  rows.forEach(row => {
+    row.dataset.trackId = track.id;
+    const thumbImg = row.querySelector('.chart-thumb');
+    const titleSpan = row.querySelector('.chart-title');
+    const artistSpan = row.querySelector('.chart-artist');
+    const timeSpan = row.querySelector('.chart-time');
+
+    if (thumbImg && track.thumbnail && !track.thumbnail.startsWith('data:image/svg')) {
+      thumbImg.src = track.thumbnail;
+    }
+    if (titleSpan && track.title) {
+      titleSpan.textContent = track.title;
+    }
+    if (artistSpan && track.artist) {
+      artistSpan.textContent = track.artist;
+    }
+    if (timeSpan && track.duration_formatted) {
+      timeSpan.textContent = track.duration_formatted;
+    }
+  });
+}
+
+function parseTextSongList(text, sourceFileName = '') {
+  const cleanText = (text || '').replace(/^\uFEFF/, '');
+  const lines = cleanText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const tracks = [];
+  let detectedTitle = '';
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const rawLine = lines[idx];
+    if (!rawLine || rawLine.length < 2) continue;
+
+    // Detect playlist header from line 1 (e.g. "# Roadtrip 2026", "Playlist: My Hits")
+    if (idx === 0 && (/^#+\s*/.test(rawLine) || /^(?:playlist|mix|album|title)\s*:\s*/i.test(rawLine))) {
+      detectedTitle = rawLine.replace(/^#+\s*/, '').replace(/^(?:playlist|mix|album|title)\s*:\s*/i, '').trim();
+      continue;
+    }
+    // Skip comment lines
+    if (/^(?:#|\/\/|\/\*)/.test(rawLine)) continue;
+
+    // 1. Strip numbering and bullets: "1.", "1)", "[1]", "(1)", "01 -", "01.", "*", "-", "•", ">", "~"
+    let clean = rawLine.replace(/^\s*(?:\[\d+\]|\(\d+\)|\d+[\s.)\-–—]+)/, '').trim();
+    clean = clean.replace(/^[\*\-•>~–—]+\s*/, '').trim();
+    clean = clean.replace(/^["'“](.+)["'”]$/, '$1').trim();
+    if (!clean || clean.length < 2) continue;
+
+    // 2. Direct YouTube link check
     const ytMatch = clean.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
     if (ytMatch) {
       const vidId = ytMatch[1];
@@ -2558,31 +2632,164 @@ function parseTextSongList(text) {
         artist: 'Online Stream',
         duration_formatted: 'Online',
         thumbnail: `https://i.ytimg.com/vi/${vidId}/hqdefault.jpg`,
-        isLocal: false
+        isLocal: false,
+        isSearchable: false,
+        query: clean
       });
-      return;
+      continue;
     }
 
-    const parts = clean.split(/\s*[\-–—]\s*/);
+    // 3. Direct Spotify track link check
+    const spMatch = clean.match(/open\.spotify\.com\/track\/([a-zA-Z0-9]+)/);
+    if (spMatch) {
+      clean = clean.replace(/https?:\/\/open\.spotify\.com\/track\/[^\s]+/, '').trim();
+      if (!clean) clean = `Spotify Track ${spMatch[1]}`;
+    }
+
+    // 4. Split title and artist using smart patterns:
+    // Pattern A: "Song Title by Artist Name"
+    const byMatch = clean.match(/^(.+?)\s+by\s+(.+)$/i);
+    // Pattern B: "[Artist] Title" or "(Artist) Title"
+    const bracketMatch = clean.match(/^[\[\(]([^\]\)]+)[\]\)]\s*[\-–—:]?\s*(.+)$/);
+    // Pattern C: "Artist - Title" or "Artist : Title" or "Artist | Title"
+    const sepParts = clean.split(/\s*[\-–—:|]\s*/);
+
     let artist = 'Various Artists';
     let title = clean;
-    if (parts.length >= 2) {
-      artist = parts[0].trim();
-      title = parts.slice(1).join(' - ').trim();
+
+    if (byMatch && byMatch[1] && byMatch[2]) {
+      title = byMatch[1].trim();
+      artist = byMatch[2].trim();
+    } else if (bracketMatch && bracketMatch[1] && bracketMatch[2]) {
+      artist = bracketMatch[1].trim();
+      title = bracketMatch[2].trim();
+    } else if (sepParts.length >= 2) {
+      artist = sepParts[0].trim();
+      title = sepParts.slice(1).join(' - ').trim();
+    } else if (clean.includes(',')) {
+      const commaParts = clean.split(/\s*,\s*/);
+      if (commaParts.length === 2) {
+        title = commaParts[0].trim();
+        artist = commaParts[1].trim();
+      }
     }
 
+    title = title.replace(/\s*[\(\[](?:official\s*(?:video|audio|music\s*video|lyric\s*video|visualizer)?|320\s*kbps|hq|hd|remastered|lyrics?|audio)[\)\]]/gi, '').trim();
+
     tracks.push({
-      id: `online-query-${Date.now()}-${idx}`,
-      title: title,
-      artist: artist,
+      id: `online-query-${Date.now()}-${tracks.length}-${Math.random().toString(36).substr(2, 4)}`,
+      title: title || clean,
+      artist: artist || 'Various Artists',
       query: clean,
-      duration_formatted: 'Online',
-      thumbnail: generateFallbackCover(title, artist),
+      duration_formatted: 'Scraping...',
+      thumbnail: generateFallbackCover(title || clean, artist || 'Song'),
       isSearchable: true,
       isLocal: false
     });
-  });
+  }
+
+  tracks.detectedPlaylistName = detectedTitle;
   return tracks;
+}
+
+let activeScraperSessionId = 0;
+
+async function startBackgroundScraper(playlist, tracks) {
+  const searchableTracks = (tracks || []).filter(t => t && t.isSearchable);
+  if (searchableTracks.length === 0) return;
+
+  const sessionId = ++activeScraperSessionId;
+  const total = searchableTracks.length;
+  let resolvedCount = 0;
+
+  // Let track 0 start playing first with 400ms headstart
+  await new Promise(r => setTimeout(r, 400));
+
+  for (let i = 0; i < searchableTracks.length; i++) {
+    if (activeScraperSessionId !== sessionId) {
+      console.log('[Scraper] Newer scrape session started, canceling previous session.');
+      break;
+    }
+
+    const track = searchableTracks[i];
+    // If track was already resolved by on-demand playTrack, skip it
+    if (!track.isSearchable && track.id && !track.id.startsWith('online-query-')) {
+      resolvedCount++;
+      continue;
+    }
+
+    try {
+      const q = track.query || `${track.title} ${track.artist}`.trim();
+      const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(q)}&limit=1`));
+      if (res.ok) {
+        let results = await res.json();
+        // Fallback retry with just title if composite failed
+        if ((!results || results.length === 0) && track.title && track.title !== q) {
+          const fallbackRes = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(track.title)}&limit=1`));
+          if (fallbackRes.ok) {
+            results = await fallbackRes.json();
+          }
+        }
+        if (Array.isArray(results) && results.length > 0) {
+          const resolved = results[0];
+          const oldId = track.id;
+          track.id = resolved.id;
+          track.title = resolved.title || track.title;
+          track.artist = resolved.artist || track.artist;
+          track.thumbnail = resolved.thumbnail || track.thumbnail;
+          track.duration = resolved.duration;
+          track.duration_formatted = resolved.duration_formatted || track.duration_formatted;
+          track.streamUrl = resolved.streamUrl || apiUrl(`/api/stream?id=${encodeURIComponent(resolved.id)}`);
+          track.isSearchable = false;
+
+          // If playlist cover was default SVG, update with first real track artwork
+          if (playlist && (!playlist.cover || playlist.cover.startsWith('data:image/svg'))) {
+            playlist.cover = track.thumbnail;
+          }
+
+          // Live update the DOM row in the playlist view if currently open
+          updateTrackRowInDOM(track, oldId);
+
+          // Update matching track in state.queue
+          if (state.queue && state.queue.length > 0) {
+            const queueTrack = state.queue.find(q => q.id === oldId || (q.query && q.query === track.query));
+            if (queueTrack) {
+              Object.assign(queueTrack, track);
+            }
+          }
+
+          // Update currently playing track if it happens to be this one
+          if (state.currentTrack && (state.currentTrack.id === oldId || state.currentTrack.query === track.query)) {
+            Object.assign(state.currentTrack, track);
+            updatePlayerUI(state.currentTrack);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(`[Scraper] Could not resolve "${track.query}":`, err);
+    }
+
+    resolvedCount++;
+
+    // Save updated playlist to custom playlists
+    if (playlist) {
+      const allPlaylists = getCustomPlaylists();
+      const plIndex = allPlaylists.findIndex(p => p.id === playlist.id);
+      if (plIndex !== -1) {
+        allPlaylists[plIndex] = playlist;
+        saveCustomPlaylists(allPlaylists);
+      }
+    }
+    saveQueueToStorage();
+    renderQueueDrawer();
+
+    // Small delay between scrapes (250ms) to ensure smooth browser performance
+    await new Promise(r => setTimeout(r, 250));
+  }
+
+  if (activeScraperSessionId === sessionId && total > 1) {
+    showToastNotification(`✨ All ${total} songs from Notepad scraped & ready to stream! 🎉`, 3500);
+  }
 }
 
 async function scanDirectoryEntry(itemEntry) {
@@ -2624,6 +2831,7 @@ function createPlaylistFromTracks(tracks, playlistName, targetMode = 'playlist',
     if (!state.currentTrack && autoPlay) {
       playTrack(tracks[0]);
     }
+    startBackgroundScraper(null, tracks);
     return;
   }
 
@@ -2631,7 +2839,7 @@ function createPlaylistFromTracks(tracks, playlistName, targetMode = 'playlist',
   const playlistId = 'pl_' + Date.now();
   const playlist = {
     id: playlistId,
-    name: playlistName || `Dropped Playlist (${tracks.length} Songs)`,
+    name: playlistName || `Playlist (${tracks.length} Songs)`,
     tracks: tracks,
     trackCount: tracks.length,
     createdAt: new Date().toISOString(),
@@ -2655,7 +2863,10 @@ function createPlaylistFromTracks(tracks, playlistName, targetMode = 'playlist',
     renderQueueDrawer();
   }
 
-  showToastNotification(`🎶 Created playlist "${playlist.name}" with ${tracks.length} songs & playing now! 🚀`, 4500);
+  showToastNotification(`📝 Scraping "${tracks[0]?.title || playlist.name}" & playing now! 🚀`, 4000);
+
+  // PROGRESSIVELY SCRAPE REMAINING TRACKS IN THE BACKGROUND!
+  startBackgroundScraper(playlist, tracks);
 }
 
 async function handleDroppedMusic(e, forceTarget = null) {
@@ -2735,10 +2946,10 @@ async function handleDroppedMusic(e, forceTarget = null) {
       }
     } else if (textExtensions.test(file.name)) {
       const text = await file.text();
-      const txtTracks = parseTextSongList(text);
+      const txtTracks = parseTextSongList(text, file.name);
       finalTracks.push(...txtTracks);
       if (!suggestedPlaylistName) {
-        suggestedPlaylistName = file.name.replace(/\.[^/.]+$/, '');
+        suggestedPlaylistName = txtTracks.detectedPlaylistName || file.name.replace(/\.[^/.]+$/, '');
       }
     }
   }
@@ -2747,8 +2958,9 @@ async function handleDroppedMusic(e, forceTarget = null) {
   if (finalTracks.length === 0) {
     const rawText = dt.getData('text/plain') || dt.getData('text/uri-list');
     if (rawText && rawText.trim()) {
-      finalTracks = parseTextSongList(rawText);
-      suggestedPlaylistName = 'Dropped Song List';
+      const parsed = parseTextSongList(rawText);
+      finalTracks = parsed;
+      suggestedPlaylistName = parsed.detectedPlaylistName || 'Dropped Song List';
     }
   }
 
@@ -2831,6 +3043,32 @@ function initDropMusicFeature() {
   $('btn-cancel-drop-modal')?.addEventListener('click', closeDropMusicModal);
   $('drop-modal-backdrop')?.addEventListener('click', closeDropMusicModal);
 
+  $('btn-library-upload-notepad')?.addEventListener('click', () => {
+    $('drop-notepad-input')?.click();
+  });
+
+  $('btn-modal-browse-notepad')?.addEventListener('click', () => {
+    $('drop-notepad-input')?.click();
+  });
+
+  $('drop-notepad-input')?.addEventListener('change', async (e) => {
+    const file = (e.target.files || [])[0];
+    if (!file) return;
+    closeDropMusicModal();
+    const text = await file.text();
+    const baseName = file.name.replace(/\.[^/.]+$/, '').trim();
+    const tracks = parseTextSongList(text, baseName);
+    if (tracks.length === 0) {
+      showToastNotification('No song lines found in the notepad file. Please write one song per line! 📝', 4000);
+      e.target.value = '';
+      return;
+    }
+    const playlistName = tracks.detectedPlaylistName || baseName || 'Notepad Song Mix';
+    showToastNotification(`📄 Loaded "${file.name}" with ${tracks.length} songs. Scraping & playing... 🚀`, 4000);
+    createPlaylistFromTracks(tracks, playlistName, 'playlist', true);
+    e.target.value = '';
+  });
+
   $('btn-modal-browse-files')?.addEventListener('click', () => {
     $('drop-file-input')?.click();
   });
@@ -2893,7 +3131,7 @@ function initDropMusicFeature() {
     closeDropMusicModal();
     const now = new Date();
     const dateStr = now.toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-    const playlistName = name || `Imported Mix (${tracks.length} Songs) • ${dateStr}`;
+    const playlistName = name || tracks.detectedPlaylistName || `Notepad Mix (${tracks.length} Songs) • ${dateStr}`;
     createPlaylistFromTracks(tracks, playlistName, 'playlist', true);
     if ($('drop-modal-text-list')) $('drop-modal-text-list').value = '';
     if ($('drop-modal-playlist-name')) $('drop-modal-playlist-name').value = '';

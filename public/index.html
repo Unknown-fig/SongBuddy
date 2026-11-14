@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=60">
+  <link rel="stylesheet" href="styles.css?v=61">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2352796f'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
 
   <!-- Progressive Web App (PWA) Manifest & Meta Tags -->
@@ -816,13 +816,24 @@
               </svg>
             </div>
             <div class="drop-banner-info">
-              <span class="drop-banner-title">Drop Music Files Anywhere in SongBuddy</span>
-              <span class="drop-banner-desc">Drag &amp; drop audio files (.mp3, .wav, .flac), a music folder, playlist (.m3u), or song list to auto-create a playlist &amp; play immediately!</span>
+              <span class="drop-banner-title">Drop Music or Notepad (.txt) Lists</span>
+              <span class="drop-banner-desc">Write songs in Notepad and drop the file, or upload audio files to auto-scrape &amp; play instantly!</span>
             </div>
           </div>
-          <button class="sb-btn sb-btn-primary" id="btn-library-open-drop" title="Open Drop &amp; Import Studio">
-            <span>Drop / Import</span>
-          </button>
+          <div class="drop-banner-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="sb-btn sb-btn-outline" id="btn-library-upload-notepad" title="Upload a Notepad (.txt) song list to scrape &amp; play">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="16" y1="13" x2="8" y2="13"></line>
+                <line x1="16" y1="17" x2="8" y2="17"></line>
+              </svg>
+              <span>Upload Notepad (.txt)</span>
+            </button>
+            <button type="button" class="sb-btn sb-btn-primary" id="btn-library-open-drop" title="Open Drop &amp; Import Studio">
+              <span>Drop / Import</span>
+            </button>
+          </div>
         </div>
 
         <div class="top-charts-list" id="liked-tracks-list">
@@ -1613,7 +1624,7 @@
         </div>
 
         <h2 class="drop-card-title">Drop Music to Make Playlist &amp; Play</h2>
-        <p class="drop-card-subtitle">Release your files, folder, playlist (.m3u), or song list anywhere to automatically create a playlist and start playing immediately!</p>
+        <p class="drop-card-subtitle">Release your Notepad (.txt) song list, audio files, folder, or playlist anywhere to automatically create a playlist and start playing immediately!</p>
 
         <div class="drop-zones-grid">
           <div class="drop-subzone drop-subzone-playlist active-zone" id="drop-target-playlist">
@@ -1646,7 +1657,7 @@
           <span class="drop-chip">🎵 MP3 / WAV / FLAC</span>
           <span class="drop-chip">🎧 M4A / AAC / OGG</span>
           <span class="drop-chip">📁 Folders</span>
-          <span class="drop-chip">📋 M3U / Text Lists</span>
+          <span class="drop-chip">📝 Notepad (.txt) Lists</span>
         </div>
       </div>
     </div>
@@ -1687,24 +1698,33 @@
           <p class="modal-drop-secondary">Supports MP3, WAV, FLAC, M4A, OGG, M3U playlists, or song list files</p>
           
           <div class="modal-browse-buttons">
+            <button type="button" class="sb-btn sb-btn-outline" id="btn-modal-browse-notepad" title="Upload a Notepad (.txt) song list to scrape &amp; play">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="16" y1="13" x2="8" y2="13"></line>
+                <line x1="16" y1="17" x2="8" y2="17"></line>
+              </svg>
+              <span>Upload Notepad (.txt)</span>
+            </button>
             <button type="button" class="sb-btn sb-btn-outline" id="btn-modal-browse-files">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
-              <span>Choose Audio Files</span>
+              <span>Audio Files</span>
             </button>
             <button type="button" class="sb-btn sb-btn-outline" id="btn-modal-browse-folder">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-              <span>Choose Music Folder</span>
+              <span>Music Folder</span>
             </button>
           </div>
         </div>
 
         <div class="modal-divider">
-          <span>OR PASTE SONG LIST</span>
+          <span>OR WRITE / PASTE SONGS</span>
         </div>
 
         <!-- Text / List input -->
         <div class="modal-text-input-group">
-          <label for="drop-modal-text-list">List of songs (one per line, e.g. "Artist - Song Title" or YouTube/Spotify links):</label>
+          <label for="drop-modal-text-list">List of songs from Notepad (one per line, e.g. "Song Title", "Artist - Song", or "Song by Artist"):</label>
           <textarea id="drop-modal-text-list" class="drop-modal-textarea" rows="4" placeholder="Starboy - The Weeknd&#10;Blinding Lights - The Weeknd&#10;Shape of You - Ed Sheeran&#10;Die With A Smile - Lady Gaga, Bruno Mars"></textarea>
         </div>
 
@@ -1725,6 +1745,7 @@
     </div>
   </div>
 
+  <input type="file" id="drop-notepad-input" accept=".txt,.text,.list,.m3u,.m3u8,.csv" style="display:none;">
   <input type="file" id="drop-file-input" accept="audio/*,.m3u,.m3u8,.pls,.txt,.json,.csv" multiple style="display:none;">
   <input type="file" id="drop-folder-input" webkitdirectory directory multiple style="display:none;">
 
@@ -1735,6 +1756,6 @@
   <script src="api-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=60"></script>
+  <script src="app.js?v=61"></script>
 </body>
 </html>
