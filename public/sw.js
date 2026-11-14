@@ -4,7 +4,7 @@
  * Provides offline application shell, asset caching, and network resilience.
  */
 
-const CACHE_NAME = 'songbuddy-app-v8';
+const CACHE_NAME = 'songbuddy-app-v9';
 
 // Core static assets to precache on install
 const PRECACHE_ASSETS = [
