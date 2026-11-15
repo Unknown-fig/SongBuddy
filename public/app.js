@@ -7,7 +7,8 @@
 // State Definition
 // ============================================================================
 const state = {
-  theme: localStorage.getItem('songbuddy_theme') || 'neumorphic',
+  theme: localStorage.getItem('songbuddy_theme') || 'dark',
+  ytWasMinimized: true,
   currentTrack: null,
   isPlaying: false,
   queue: JSON.parse(localStorage.getItem('songbuddy_queue') || '[]'),
@@ -568,7 +569,11 @@ function handleAuthFormSubmit() {
 // Theme Management & Dynamic Toasts
 // ============================================================================
 function initTheme() {
-  const savedTheme = localStorage.getItem('songbuddy_theme') || 'neumorphic';
+  let savedTheme = localStorage.getItem('songbuddy_theme');
+  // Default to pitch-black OLED / Apple Music dark theme
+  if (!savedTheme || savedTheme === 'neumorphic') {
+    savedTheme = 'dark';
+  }
   setTheme(savedTheme, false);
 }
 
@@ -592,7 +597,7 @@ function setTheme(themeName, showToast = true) {
   }
 
   if (showToast) {
-    showToastNotification(themeName === 'neumorphic' ? '🌿 Neumorphic Sage Theme Activated' : '🌑 Obsidian Dark Theme Activated');
+    showToastNotification(themeName === 'neumorphic' ? '🌿 Neumorphic Sage Theme Activated' : '🍎 Apple Music Obsidian Black Activated');
   }
 }
 
@@ -1506,6 +1511,7 @@ function updatePlayerUI(track) {
 
   // Sync Cinema Ambilight Mode & Dynamic Thumbnail Roaming Beam
   syncCinemaTrack(track);
+  syncYTHud(track);
   updateAmbientThumbnailColors(track);
 }
 
@@ -1550,6 +1556,9 @@ function updatePlayPauseIcons(isPlaying) {
       cinPause.classList.add('hidden');
     }
   }
+
+  // Sync YouTube Fullscreen HUD Play/Pause icons
+  updateYTHudPlayState(isPlaying);
 
   // Active roaming light pulse
   const ambilight = $('screen-ambilight');
@@ -3419,6 +3428,90 @@ function syncCinemaTrack(track) {
 }
 
 // ============================================================================
+// Apple Music Full-Screen YouTube Video Stream Mode ('F' Key)
+// ============================================================================
+let hudTimer = null;
+
+function toggleYTVideoFullscreen(force) {
+  const wrapper = $('yt-player-wrapper');
+  if (!wrapper) return;
+
+  const isFullscreen = wrapper.classList.contains('fullscreen-video');
+  const shouldBeFullscreen = force !== undefined ? force : !isFullscreen;
+
+  if (shouldBeFullscreen) {
+    state.ytWasMinimized = wrapper.classList.contains('minimized');
+    wrapper.classList.remove('minimized');
+    wrapper.classList.add('fullscreen-video');
+    document.body.classList.add('yt-fullscreen-active');
+
+    syncYTHud(state.currentTrack);
+
+    if (wrapper.requestFullscreen && !document.fullscreenElement) {
+      wrapper.requestFullscreen().catch(() => {});
+    }
+
+    showToastNotification('📺 Full Screen Video Stream (Press F or Esc to exit)');
+    startHudInactivityTimer();
+  } else {
+    wrapper.classList.remove('fullscreen-video');
+    document.body.classList.remove('yt-fullscreen-active');
+
+    if (state.ytWasMinimized) {
+      wrapper.classList.add('minimized');
+    }
+
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+
+    stopHudInactivityTimer();
+    showToastNotification('Exited Full Screen Video');
+  }
+}
+
+function syncYTHud(track) {
+  if (!track) return;
+  const title = $('yt-hud-title');
+  const artist = $('yt-hud-artist');
+  if (title) title.textContent = track.title || 'Now Playing';
+  if (artist) artist.textContent = track.artist || 'YouTube Official Audio';
+  updateYTHudPlayState(state.isPlaying);
+}
+
+function updateYTHudPlayState(isPlaying) {
+  const playSvg = $('yt-hud-play-svg');
+  const pauseSvg = $('yt-hud-pause-svg');
+  if (playSvg && pauseSvg) {
+    if (isPlaying) {
+      playSvg.style.display = 'none';
+      pauseSvg.style.display = 'block';
+    } else {
+      playSvg.style.display = 'block';
+      pauseSvg.style.display = 'none';
+    }
+  }
+}
+
+function startHudInactivityTimer() {
+  const hud = $('yt-fullscreen-hud');
+  if (!hud) return;
+  hud.classList.remove('hud-hidden');
+  clearTimeout(hudTimer);
+  hudTimer = setTimeout(() => {
+    if ($('yt-player-wrapper')?.classList.contains('fullscreen-video')) {
+      hud.classList.add('hud-hidden');
+    }
+  }, 3500);
+}
+
+function stopHudInactivityTimer() {
+  clearTimeout(hudTimer);
+  const hud = $('yt-fullscreen-hud');
+  if (hud) hud.classList.remove('hud-hidden');
+}
+
+// ============================================================================
 // MediaSession Integration & Background Audio Engine (Runs when Display is Off)
 // ============================================================================
 const SILENT_AUDIO_DATA = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
@@ -3999,16 +4092,26 @@ function setupEventListeners() {
         return;
       }
 
-      // 'F' or 'C' -> TV Mode
-      if (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'c') {
+      // 'F' -> Full Screen YouTube Video Stream
+      if (e.key.toLowerCase() === 'f' || e.code === 'KeyF') {
+        e.preventDefault();
+        toggleYTVideoFullscreen();
+        return;
+      }
+
+      // 'C' -> TV Mode / Cinema Ambilight Mode
+      if (e.key.toLowerCase() === 'c' || e.code === 'KeyC') {
         e.preventDefault();
         toggleCinemaAmbilight();
         return;
       }
     }
 
-    // 5. Escape -> Close any open modals
+    // 5. Escape -> Close any open modals & exit fullscreen
     if (e.key === 'Escape') {
+      if ($('yt-player-wrapper')?.classList.contains('fullscreen-video')) {
+        toggleYTVideoFullscreen(false);
+      }
       closeQueueDrawer();
       closeLyrics();
       closeCinemaAmbilight();
@@ -4112,13 +4215,54 @@ function setupEventListeners() {
     tooltip?.classList.add('hidden');
   });
 
-  // YouTube Stream Widget Minimizer / Toggle
+  // YouTube Stream Widget Minimizer / Toggle & Fullscreen Mode
   $('yt-stream-toggle-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     $('yt-player-wrapper')?.classList.toggle('minimized');
   });
-  $('yt-stream-header')?.addEventListener('click', () => {
+  $('yt-stream-fullscreen-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleYTVideoFullscreen();
+  });
+  $('btn-yt-fullscreen')?.addEventListener('click', () => toggleYTVideoFullscreen());
+  $('yt-stream-header')?.addEventListener('click', (e) => {
+    // If clicking on header buttons, ignore
+    if (e.target.closest('button')) return;
+    if ($('yt-player-wrapper')?.classList.contains('fullscreen-video')) return;
     $('yt-player-wrapper')?.classList.toggle('minimized');
+  });
+  $('yt-stream-header')?.addEventListener('dblclick', () => {
+    toggleYTVideoFullscreen();
+  });
+
+  // Apple Music Full-Screen Video HUD Listeners
+  $('yt-hud-exit-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleYTVideoFullscreen(false);
+  });
+  $('yt-hud-play-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    togglePlayPause();
+  });
+  $('yt-hud-next-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playNextTrack(true);
+  });
+  $('yt-hud-prev-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playPrevTrack();
+  });
+
+  window.addEventListener('mousemove', () => {
+    if ($('yt-player-wrapper')?.classList.contains('fullscreen-video')) {
+      startHudInactivityTimer();
+    }
+  });
+
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && $('yt-player-wrapper')?.classList.contains('fullscreen-video')) {
+      toggleYTVideoFullscreen(false);
+    }
   });
 
   // Volume

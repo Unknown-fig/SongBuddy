@@ -3,45 +3,53 @@
    Inspired by modern dark luxury streaming interfaces & 3D Cover Flow
    ========================================================================== */
 
-:root {
-  /* Color System */
-  --bg-app: #0f1015;
-  --bg-sidebar: #0b0c10;
-  --bg-center: #121319;
-  --bg-player: #14151c;
-  --bg-card: #1a1c24;
-  --bg-card-hover: #222530;
-  --bg-input: #1c1e28;
+:root, [data-theme="dark"] {
+  /* Pitch-Black OLED Color System (Apple Music Dark Architecture) */
+  --bg-app: #000000;
+  --bg-sidebar: #07080a;
+  --bg-center: #000000;
+  --bg-player: #08080a;
+  --bg-card: rgba(255, 255, 255, 0.04);
+  --bg-card-hover: rgba(255, 255, 255, 0.08);
+  --bg-input: rgba(255, 255, 255, 0.07);
+
+  /* Tactile Base for Dark Mode */
+  --neu-base: #0d0e14;
+  --neu-light: rgba(255, 255, 255, 0.08);
+  --neu-dark: rgba(0, 0, 0, 0.95);
+  --neu-accent: #fa2d48;
+  --neu-accent-hover: #ff375f;
+  --neu-accent-glow: rgba(250, 45, 72, 0.45);
   
-  /* Unified Signature Accent System */
-  --accent-primary: #6366f1;
-  --accent-secondary: #8b5cf6;
-  --accent-gradient: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
-  --accent-glow: rgba(99, 102, 241, 0.45);
-  --accent-glow-subtle: rgba(99, 102, 241, 0.2);
-  --accent-blue: #6366f1;
-  --accent-blue-hover: #4f46e5;
-  --accent-blue-gradient: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
-  --accent-blue-glow: rgba(99, 102, 241, 0.45);
+  /* Apple Music Signature Accent System */
+  --accent-primary: #fa2d48;
+  --accent-secondary: #ff375f;
+  --accent-gradient: linear-gradient(135deg, #fa2d48 0%, #ff375f 100%);
+  --accent-glow: rgba(250, 45, 72, 0.45);
+  --accent-glow-subtle: rgba(250, 45, 72, 0.2);
+  --accent-blue: #fa2d48;
+  --accent-blue-hover: #e0263f;
+  --accent-blue-gradient: linear-gradient(135deg, #fa2d48 0%, #ff375f 100%);
+  --accent-blue-glow: rgba(250, 45, 72, 0.45);
   --accent-emerald: #10b981;
 
   /* Dynamic Thumbnail Ambilight & Perimeter Beam System */
-  --ambient-rgb: 99, 102, 241;
+  --ambient-rgb: 250, 45, 72;
   --ambient-beam: rgb(var(--ambient-rgb));
   --ambient-glow: rgba(var(--ambient-rgb), 0.75);
   --ambient-soft: rgba(var(--ambient-rgb), 0.25);
   --ambient-bloom: rgba(var(--ambient-rgb), 0.12);
 
-  /* Text Hierarchy */
+  /* Apple Music High-Contrast Typography */
   --text-primary: #ffffff;
-  --text-secondary: #9094a6;
-  --text-muted: #595d70;
-  --text-subtle: #414556;
+  --text-secondary: rgba(255, 255, 255, 0.72);
+  --text-muted: rgba(255, 255, 255, 0.48);
+  --text-subtle: rgba(255, 255, 255, 0.28);
 
-  /* Borders & Glass */
-  --border-subtle: rgba(255, 255, 255, 0.06);
-  --border-card: rgba(255, 255, 255, 0.08);
-  --border-highlight: rgba(255, 255, 255, 0.16);
+  /* Apple Frosted Glass Borders & Dividers */
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-card: rgba(255, 255, 255, 0.09);
+  --border-highlight: rgba(255, 255, 255, 0.18);
 
   /* Layout Dimensions */
   --sidebar-w: 224px;
@@ -3361,19 +3369,25 @@ svg {
 }
 
 /* ==========================================================================
-   NEUMORPHIC DEDICATED "PLAY MUSIC" STUDIO PANEL (MATCHING REFERENCE IMAGE)
+   DEDICATED "PLAY MUSIC" STUDIO PANEL (APPLE MUSIC LUXURY OLED & GLASS)
    ========================================================================== */
 .neu-player-panel {
-  background-color: var(--neu-base);
-  border-left: 1px solid rgba(255, 255, 255, 0.55);
+  background-color: var(--bg-player);
+  border-left: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   padding: 24px 22px 20px;
   height: 100vh;
   position: relative;
   overflow: hidden;
-  box-shadow: -4px 0 24px rgba(150, 168, 158, 0.25);
+  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.6);
   user-select: none;
+}
+
+[data-theme="neumorphic"] .neu-player-panel {
+  background-color: var(--neu-base);
+  border-left: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow: -4px 0 24px rgba(150, 168, 158, 0.25);
 }
 
 /* 1. Header: Octagonal Badge + "Play Music" + Queue Menu */
@@ -3392,11 +3406,11 @@ svg {
   border-radius: 14px;
   background: var(--neu-base);
   box-shadow: var(--neu-shadow-raised-sm);
-  border: 1px solid rgba(255, 255, 255, 0.7);
+  border: 1px solid var(--border-card);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #4a5568;
+  color: var(--accent-primary);
   transition: all var(--t-fast);
 }
 
@@ -3408,7 +3422,7 @@ svg {
 .neu-panel-title {
   font-size: 1.15rem;
   font-weight: 700;
-  color: #2d3748;
+  color: var(--text-primary);
   letter-spacing: -0.2px;
 }
 
@@ -3418,11 +3432,11 @@ svg {
   border-radius: 12px;
   background: var(--neu-base);
   box-shadow: var(--neu-shadow-raised-sm);
-  border: 1px solid rgba(255, 255, 255, 0.7);
+  border: 1px solid var(--border-card);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #4a5568;
+  color: var(--text-secondary);
   cursor: pointer;
   transition: all var(--t-fast);
 }
@@ -3430,7 +3444,8 @@ svg {
 .neu-menu-btn:hover {
   transform: scale(1.05);
   box-shadow: var(--neu-shadow-raised);
-  color: #2d3748;
+  color: var(--text-primary);
+  border-color: var(--border-highlight);
 }
 
 .neu-menu-btn:active {
@@ -3439,13 +3454,14 @@ svg {
 }
 
 .neu-menu-btn.active-mode {
-  color: var(--neu-accent, #52796f);
-  box-shadow: inset 2px 2px 4px rgba(150, 168, 158, 0.45), inset -2px -2px 4px rgba(255, 255, 255, 0.85);
+  color: var(--accent-primary);
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 14px var(--accent-glow-subtle);
 }
 
 .neu-menu-btn.awake-mode {
   color: #d97706;
-  box-shadow: inset 2px 2px 4px rgba(217, 119, 6, 0.3), inset -2px -2px 4px rgba(255, 255, 255, 0.85);
+  border-color: #d97706;
 }
 
 /* 2. Sunken Circular Disc Well with Floating Polygonal Chips */
@@ -3464,17 +3480,19 @@ svg {
   height: 216px;
   border-radius: 50%;
   background: var(--neu-base);
-  box-shadow: var(--neu-shadow-disc), 3px 3px 8px rgba(150, 168, 158, 0.25);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.7), 0 0 20px var(--accent-glow-subtle);
+  border: 1px solid var(--border-card);
   padding: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
-  transition: transform 0.4s ease;
+  transition: transform 0.4s ease, box-shadow 0.4s ease;
 }
 
 .neu-disc-well:hover {
-  transform: scale(1.02);
+  transform: scale(1.03);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.8), 0 0 30px var(--accent-glow);
 }
 
 .neu-disc-img {
@@ -3482,7 +3500,7 @@ svg {
   height: 100%;
   border-radius: 50%;
   object-fit: cover;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
   display: block;
 }
 
@@ -3504,19 +3522,20 @@ svg {
   border-radius: 14px;
   background: var(--neu-base);
   box-shadow: var(--neu-shadow-raised-sm);
-  border: 1px solid rgba(255, 255, 255, 0.8);
+  border: 1px solid var(--border-card);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #4a5568;
+  color: var(--text-secondary);
   cursor: pointer;
   transition: all var(--t-fast);
 }
 
 .neu-chip-btn:hover {
   transform: scale(1.08);
-  box-shadow: var(--neu-shadow-raised);
-  color: #2d3748;
+  box-shadow: 0 0 16px var(--accent-glow);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
 }
 
 .neu-chip-btn:active {
@@ -3534,7 +3553,7 @@ svg {
 
 .neu-eq-bars .eq-bar {
   width: 3px;
-  background: #4a5568;
+  background: var(--accent-primary);
   border-radius: 2px;
   height: 8px;
 }
@@ -3559,7 +3578,7 @@ svg {
 .neu-track-title {
   font-size: 1.25rem;
   font-weight: 800;
-  color: #2d3748;
+  color: var(--text-primary);
   letter-spacing: -0.3px;
   margin-bottom: 3px;
   white-space: nowrap;
@@ -3570,7 +3589,7 @@ svg {
 .neu-track-artist {
   font-size: 0.88rem;
   font-weight: 500;
-  color: #64748b;
+  color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3593,41 +3612,49 @@ svg {
 .neu-time-text {
   font-size: 0.74rem;
   font-weight: 700;
-  color: #64748b;
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .neu-scrubber-groove {
-  height: 14px;
+  height: 10px;
   border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
+  border: 1px solid var(--border-subtle);
+  position: relative;
+  cursor: pointer;
+  padding: 1px;
+  user-select: none;
+}
+
+[data-theme="neumorphic"] .neu-scrubber-groove {
+  height: 14px;
   background: var(--neu-base);
   box-shadow: var(--neu-shadow-sunken-sm);
   border: 1px solid rgba(255, 255, 255, 0.4);
-  position: relative;
-  cursor: pointer;
   padding: 2px;
-  user-select: none;
 }
 
 .neu-scrubber-fill {
   height: 100%;
   border-radius: 9999px;
-  background: #52796f;
+  background: var(--accent-gradient);
   width: 45%;
   transition: width 0.1s linear;
-  box-shadow: 1px 1px 3px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 0 10px var(--accent-glow);
 }
 
 .neu-scrubber-thumb {
   position: absolute;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  background: var(--neu-base);
-  box-shadow: 2px 2px 5px var(--neu-dark), -2px -2px 5px var(--neu-light);
-  border: 1px solid rgba(255, 255, 255, 0.8);
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+  border: none;
   pointer-events: none;
 }
 
@@ -3644,7 +3671,7 @@ svg {
 .neu-sub-btn {
   background: none;
   border: none;
-  color: #4a5568;
+  color: var(--text-secondary);
   cursor: pointer;
   padding: 4px;
   transition: all var(--t-fast);
@@ -3654,12 +3681,13 @@ svg {
 }
 
 .neu-sub-btn:hover {
-  color: #1a202c;
+  color: var(--text-primary);
   transform: scale(1.15);
 }
 
 .neu-sub-btn.liked {
-  color: #e53e3e;
+  color: var(--accent-primary);
+  filter: drop-shadow(0 0 8px var(--accent-glow));
 }
 
 /* 6. Concentric Tactile Playback Controls */
@@ -3684,30 +3712,30 @@ svg {
 }
 
 .neu-btn-repeat, .neu-btn-shuffle {
-  color: #4a5568;
+  color: var(--text-muted);
   padding: 8px;
   border-radius: 50%;
 }
 
 .neu-btn-repeat:hover, .neu-btn-shuffle:hover {
-  color: #1a202c;
+  color: var(--text-primary);
   transform: scale(1.12);
 }
 
 .neu-btn-repeat.active, .neu-btn-shuffle.active {
-  color: var(--neu-accent);
-  background: rgba(82, 121, 111, 0.15);
-  box-shadow: var(--neu-shadow-sunken-sm);
+  color: var(--accent-primary);
+  background: rgba(250, 45, 72, 0.15);
+  box-shadow: 0 0 12px var(--accent-glow-subtle);
 }
 
-/* Previous & Next: Concentric Clay Discs */
+/* Previous & Next: Concentric Discs */
 .neu-btn-prev, .neu-btn-next {
   width: 48px;
   height: 48px;
   border-radius: 50%;
   background: var(--neu-base);
   box-shadow: var(--neu-shadow-raised-sm);
-  border: 1px solid rgba(255, 255, 255, 0.7);
+  border: 1px solid var(--border-card);
   position: relative;
 }
 
@@ -3715,81 +3743,64 @@ svg {
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: var(--neu-base);
-  box-shadow: inset 2px 2px 4px rgba(150, 168, 158, 0.45), inset -2px -2px 4px rgba(255, 255, 255, 0.85);
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #2d3748;
+  color: var(--text-primary);
   transition: all var(--t-fast);
 }
 
 .neu-btn-prev:hover, .neu-btn-next:hover {
-  transform: scale(1.06);
+  transform: scale(1.08);
   box-shadow: var(--neu-shadow-raised);
+  border-color: var(--border-highlight);
 }
 
 .neu-btn-prev:active .neu-ctrl-inner, .neu-btn-next:active .neu-ctrl-inner {
   transform: scale(0.92);
-  box-shadow: inset 4px 4px 6px rgba(150, 168, 158, 0.6), inset -4px -4px 6px #fff;
 }
 
-/* Center Play/Pause Button: Double Concentric Layered Disc */
+/* Center Play/Pause Button: Apple Music High-Contrast Disc */
 .neu-btn-play {
   width: 66px;
   height: 66px;
   border-radius: 50%;
-  background: var(--neu-base);
-  box-shadow: 7px 7px 16px var(--neu-dark), -7px -7px 16px var(--neu-light);
-  border: 1px solid rgba(255, 255, 255, 0.8);
+  background: #ffffff;
+  color: #000000;
+  box-shadow: 0 10px 28px rgba(255, 255, 255, 0.25), 0 0 20px var(--accent-glow-subtle);
+  border: none;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
-}
-
-.neu-play-rim {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  background: var(--neu-base);
-  box-shadow: inset 3px 3px 6px rgba(150, 168, 158, 0.5), inset -3px -3px 6px rgba(255, 255, 255, 0.9);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.neu-play-center {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: var(--neu-base);
-  box-shadow: 3px 3px 7px rgba(150, 168, 158, 0.45), -3px -3px 7px #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #2d3748;
   transition: all var(--t-spring);
 }
 
-.neu-btn-play:hover {
-  transform: scale(1.05);
-  box-shadow: 9px 9px 20px var(--neu-dark), -9px -9px 20px var(--neu-light);
+.neu-play-rim, .neu-play-center {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
 }
 
-.neu-btn-play:hover .neu-play-center {
-  color: var(--neu-accent);
+.neu-btn-play:hover {
+  transform: scale(1.08);
+  background: var(--accent-primary);
+  color: #ffffff;
+  box-shadow: 0 12px 34px var(--accent-glow);
 }
 
 .neu-btn-play:active {
   transform: scale(0.96);
 }
 
-.neu-btn-play:active .neu-play-center {
-  box-shadow: inset 3px 3px 6px rgba(150, 168, 158, 0.6), inset -3px -3px 6px #fff;
-}
-
-/* 7. Floating Bottom Clay Dock */
+/* 7. Floating Bottom Dock */
 .neu-dock-container {
   width: 100%;
   display: flex;
@@ -4777,7 +4788,7 @@ svg {
     top: 0; left: 0; right: 0; bottom: 0;
     margin: 0 !important;
     padding: 0 !important;
-    background: var(--neu-base) !important;
+    background: var(--bg-app) !important;
     grid-template-columns: 1fr !important;
   }
 
@@ -4817,7 +4828,7 @@ svg {
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
     padding: calc(env(safe-area-inset-top, 0px) + 12px) 20px calc(env(safe-area-inset-bottom, 0px) + 8px) !important;
-    background: var(--neu-base) !important;
+    background: var(--bg-app) !important;
     position: relative !important;
     z-index: 10 !important;
   }
@@ -6810,31 +6821,31 @@ html.is-capacitor body {
 }
 
 /* ============================================================================
-   YouTube Official Player Audio Driver & Stream Widget
+   YouTube Official Player Audio Driver & Stream Widget (Apple Music Fullscreen)
    ========================================================================== */
 .yt-stream-widget {
   position: fixed;
   bottom: 24px;
   right: 24px;
-  width: 250px;
-  height: 175px;
-  background: rgba(18, 20, 29, 0.95);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  width: 260px;
+  height: 180px;
+  background: rgba(10, 10, 14, 0.96);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 14px;
   overflow: hidden;
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.7);
   z-index: 1000;
   display: flex;
   flex-direction: column;
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), height 0.3s ease, width 0.3s ease;
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), height 0.3s ease, width 0.3s ease, border-radius 0.3s ease;
 }
 
 .yt-stream-widget.minimized {
   height: 38px;
-  width: 220px;
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  width: 230px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
 }
 
 .yt-stream-widget.minimized .yt-stream-viewport {
@@ -6850,11 +6861,11 @@ html.is-capacitor body {
 .yt-stream-header {
   height: 38px;
   min-height: 38px;
-  padding: 0 12px;
+  padding: 0 10px 0 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: rgba(25, 28, 40, 0.95);
+  background: rgba(18, 18, 24, 0.95);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   cursor: pointer;
   user-select: none;
@@ -6871,13 +6882,13 @@ html.is-capacitor body {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #1db954;
-  box-shadow: 0 0 10px #1db954;
+  background: #fa2d48;
+  box-shadow: 0 0 10px #fa2d48;
   flex-shrink: 0;
-  animation: pulseGreenStream 2s infinite ease-in-out;
+  animation: pulseAppleRed 2s infinite ease-in-out;
 }
 
-@keyframes pulseGreenStream {
+@keyframes pulseAppleRed {
   0%, 100% { opacity: 0.7; transform: scale(0.9); }
   50% { opacity: 1; transform: scale(1.2); }
 }
@@ -6892,20 +6903,26 @@ html.is-capacitor body {
   text-overflow: ellipsis;
 }
 
-.yt-stream-toggle-btn {
+.yt-stream-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.yt-stream-btn, .yt-stream-toggle-btn {
   background: none;
   border: none;
   color: #94a3b8;
-  padding: 4px;
+  padding: 5px;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  border-radius: 4px;
-  transition: color 0.15s ease, transform 0.25s ease;
+  border-radius: 6px;
+  transition: color 0.15s ease, background 0.15s ease, transform 0.2s ease;
 }
 
-.yt-stream-toggle-btn:hover {
+.yt-stream-btn:hover, .yt-stream-toggle-btn:hover {
   color: #ffffff;
   background: rgba(255, 255, 255, 0.12);
 }
@@ -6927,6 +6944,225 @@ html.is-capacitor body {
   display: block;
 }
 
+/* ============================================================================
+   Apple Music Full-Screen Video Mode (Triggered by 'F' key or Expand button)
+   ========================================================================== */
+.yt-stream-widget.fullscreen-video {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: 100vw !important;
+  max-height: 100vh !important;
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  z-index: 999999 !important;
+  background: #000000 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+.yt-stream-widget.fullscreen-video .yt-stream-header {
+  display: none !important;
+}
+
+.yt-stream-widget.fullscreen-video .yt-stream-viewport {
+  width: 100% !important;
+  height: 100% !important;
+  flex: 1 !important;
+  background: #000000 !important;
+  position: relative !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+.yt-stream-widget.fullscreen-video iframe,
+.yt-stream-widget.fullscreen-video #yt-audio-player {
+  width: 100% !important;
+  height: 100% !important;
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  border: none !important;
+}
+
+/* Apple Music Fullscreen Floating HUD Overlay */
+.yt-fullscreen-hud {
+  display: none;
+}
+
+.yt-stream-widget.fullscreen-video .yt-fullscreen-hud {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 10;
+  padding: 32px 40px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0) 25%, rgba(0, 0, 0, 0) 72%, rgba(0, 0, 0, 0.9) 100%);
+  opacity: 1;
+  transition: opacity 0.35s ease;
+}
+
+.yt-stream-widget.fullscreen-video .yt-fullscreen-hud.hud-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.yt-fullscreen-active {
+  overflow: hidden !important;
+}
+
+.yt-hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.yt-hud-meta {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  pointer-events: auto;
+}
+
+.yt-hud-live-tag {
+  background: #fa2d48;
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  box-shadow: 0 0 16px rgba(250, 45, 72, 0.6);
+}
+
+.yt-hud-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.yt-hud-track-title {
+  color: #ffffff;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+}
+
+.yt-hud-track-artist {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.92rem;
+  font-weight: 500;
+}
+
+.yt-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  pointer-events: auto;
+}
+
+.yt-hud-shortcut-badge {
+  background: rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  font-size: 0.82rem;
+  padding: 8px 16px;
+  border-radius: 999px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.yt-hud-exit-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.15);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.yt-hud-exit-btn:hover {
+  background: #fa2d48;
+  border-color: #fa2d48;
+  transform: scale(1.1);
+  box-shadow: 0 0 20px rgba(250, 45, 72, 0.6);
+}
+
+.yt-hud-bottom {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+}
+
+.yt-hud-controls-pill {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  background: rgba(20, 20, 26, 0.75);
+  backdrop-filter: blur(25px);
+  -webkit-backdrop-filter: blur(25px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  padding: 10px 28px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+  pointer-events: auto;
+}
+
+.yt-hud-ctrl-btn {
+  color: #ffffff;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.yt-hud-ctrl-btn:hover {
+  transform: scale(1.15);
+  color: #fa2d48;
+}
+
+.yt-hud-play-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), background 0.2s ease, color 0.2s ease;
+  box-shadow: 0 6px 20px rgba(255, 255, 255, 0.3);
+}
+
+.yt-hud-play-btn:hover {
+  transform: scale(1.1);
+  background: #fa2d48;
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(250, 45, 72, 0.6);
+}
+
 @media (max-width: 768px) {
   .yt-stream-widget {
     bottom: 82px;
@@ -6937,6 +7173,12 @@ html.is-capacitor body {
   .yt-stream-widget.minimized {
     height: 34px;
     width: 180px;
+  }
+  .yt-stream-widget.fullscreen-video .yt-fullscreen-hud {
+    padding: 16px 20px;
+  }
+  .yt-hud-shortcut-badge {
+    display: none;
   }
 }
 
