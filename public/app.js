@@ -288,7 +288,7 @@ function onYTPlayerStateChange(event) {
       if (ytPlayer && typeof ytPlayer.playVideo === 'function') {
         setTimeout(() => {
           if (state.isPlaying) {
-            try { ytPlayer.playVideo(); } catch (e) {}
+            try { ytPlayer.playVideo(); } catch (e) { console.debug('Playback trigger error:', e); }
           }
         }, 80);
       }
@@ -323,7 +323,7 @@ async function onYTPlayerError(e) {
   // If video has embed restrictions (101, 150) or is unavailable (100, 2):
   if ((errorCode === 101 || errorCode === 150 || errorCode === 100 || errorCode === 2) && state.currentTrack) {
     console.info('[YouTube Embed Restriction] Searching for alternative audio stream...');
-    showToastNotification(`Switching to alternate audio stream for "${state.currentTrack.title}"... 🎵`, 3000);
+    showToastNotification(`Switching to alternate stream for "${state.currentTrack.title}"...`, 3000);
     try {
       const q = `${state.currentTrack.artist} - ${state.currentTrack.title} official audio`;
       const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(q)}&limit=3`));
@@ -484,7 +484,7 @@ function loginUser(userData, remember = true) {
   closeAuthModal();
   checkAuthState();
   closeUserDropdown();
-  showToastNotification(`Welcome back, ${userData.name}! 🎵`);
+  showToastNotification(`Welcome back, ${userData.name}`);
 }
 
 function logoutUser() {
@@ -642,7 +642,7 @@ function setTheme(themeName, showToast = true) {
   }
 
   if (showToast) {
-    showToastNotification(themeName === 'neumorphic' ? '🌿 Neumorphic Sage Theme Activated' : '🍎 Apple Music Obsidian Black Activated');
+    showToastNotification(themeName === 'neumorphic' ? 'Neumorphic Theme Activated' : 'Dark Obsidian Theme Activated');
   }
 }
 
@@ -676,7 +676,6 @@ function showToastNotification(message, duration = 2800) {
 // Initialization
 // ============================================================================
 async function initApp() {
-  // Initialize theme mode
   initTheme();
 
   audio = $('audio-engine');
@@ -708,7 +707,6 @@ async function initApp() {
   updateScreenOffUI();
   initPWA();
 
-  // Initialize YouTube Audio Driver if API already ready
   if (window.__ytApiReadyFired || (window.YT && window.YT.Player)) {
     initYouTubeAudioDriver();
   }
@@ -722,7 +720,6 @@ async function initApp() {
   await loadTrendingTracks();
   renderLikedTracks();
 
-  // Initialize Queue UI badge & state
   updateQueueBadge();
 
   // Rotate Hero slide every 10 seconds if not currently playing
@@ -899,7 +896,7 @@ function addToQueue(track, silent = false) {
   renderQueueDrawer();
 
   if (!silent) {
-    showToastNotification(`Added "${trackObj.title}" to queue 🎵`);
+    showToastNotification(`Added "${trackObj.title}" to queue`);
   }
 }
 
@@ -1026,7 +1023,7 @@ function openMobileSearch(initialQuery = '') {
       input.value = initialQuery;
       searchMobileMusic(initialQuery);
     } else if (!input.value.trim()) {
-      renderMobileSearchResults(HERO_SLIDES, '🔥 Trending Hits (Tap to play)');
+      renderMobileSearchResults(HERO_SLIDES, 'Trending Hits (Tap to play)');
     }
     setTimeout(() => input.focus(), 150);
   }
@@ -1060,12 +1057,12 @@ async function searchMobileMusic(query) {
       .then(r => r.json())
       .then(trending => {
         if (Array.isArray(trending) && trending.length) {
-          renderMobileSearchResults(trending, '🔥 Popular Recommendations & Hits');
+          renderMobileSearchResults(trending, 'Popular Recommendations & Hits');
         } else {
-          renderMobileSearchResults(HERO_SLIDES, '🔥 Popular Recommendations & Hits');
+          renderMobileSearchResults(HERO_SLIDES, 'Popular Recommendations & Hits');
         }
       })
-      .catch(() => renderMobileSearchResults(HERO_SLIDES, '🔥 Popular Recommendations & Hits'));
+      .catch(() => renderMobileSearchResults(HERO_SLIDES, 'Popular Recommendations & Hits'));
     return;
   }
 
@@ -1075,7 +1072,7 @@ async function searchMobileMusic(query) {
     resultsEl.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:center;gap:10px;padding:32px 16px;color:#94a3b8;font-weight:600;">
         <div class="spinner" style="width:20px;height:20px;border-width:2px;"></div>
-        <span>Searching all tracks & artists... 🎵</span>
+        <span>Searching all tracks & artists...</span>
       </div>`;
   }
 
@@ -1110,12 +1107,12 @@ async function searchMobileMusic(query) {
       .then(r => r.json())
       .then(trending => {
         if (Array.isArray(trending) && trending.length) {
-          renderMobileSearchResults(trending, '🔥 Trending Hits:');
+          renderMobileSearchResults(trending, 'Trending Hits:');
         } else {
-          renderMobileSearchResults(HERO_SLIDES, '🔥 Trending Hits:');
+          renderMobileSearchResults(HERO_SLIDES, 'Trending Hits:');
         }
       })
-      .catch(() => renderMobileSearchResults(HERO_SLIDES, '🔥 Trending Hits:'));
+      .catch(() => renderMobileSearchResults(HERO_SLIDES, 'Trending Hits:'));
   }
 }
 
@@ -1148,7 +1145,7 @@ function renderMobileSearchResults(tracks, label) {
     row.addEventListener('click', () => {
       playTrack(track, { startRadio: true, append: false, force: true });
       closeMobileSearch();
-      showToastNotification(`Playing: ${track.title} 🎵`);
+      showToastNotification(`Playing: ${track.title}`);
     });
     resultsEl.appendChild(row);
   });
@@ -1163,7 +1160,7 @@ function playRadioTrack(index) {
     if (state.radioQueue.length < 8) {
       loadRadioQueue(track.id, { append: true });
     }
-    showToastNotification(`Playing: ${track.title} 🎵`);
+    showToastNotification(`Playing: ${track.title}`);
   }
 }
 
@@ -1397,7 +1394,7 @@ async function playTrack(track, options = { startRadio: true }) {
 
   // Handle searchable / online query tracks from dropped text lists or playlists
   if (track.isSearchable || (track.id && String(track.id).startsWith('online-query-'))) {
-    showToastNotification(`Scraping "${track.title}"... 🔍`, 2500);
+    showToastNotification(`Loading "${track.title}"...`, 2500);
     try {
       const q = track.query || `${track.title} ${track.artist}`.trim();
       const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(q)}&limit=1`));
@@ -1457,7 +1454,9 @@ async function playTrack(track, options = { startRadio: true }) {
   }
   try {
     localStorage.setItem('songbuddy_history', JSON.stringify(state.history));
-  } catch (e) {}
+  } catch (e) {
+    console.debug('History persistence warning:', e);
+  }
 
   // Mark as played in current session tracker
   markTrackAsPlayed(track);
@@ -1498,7 +1497,9 @@ async function playTrack(track, options = { startRadio: true }) {
       try {
         ytPlayer.unMute();
         ytPlayer.setVolume(state.volume * 100);
-      } catch (e) {}
+      } catch (e) {
+        console.debug('Player audio level setup warning:', e);
+      }
       ytPlayer.loadVideoById(track.id);
       ytPlayer.playVideo();
       state.isPlaying = true;
@@ -1756,7 +1757,7 @@ function playNextTrack(isManual = false) {
     if (next) {
       const prewarm = state.queue.length <= 1;
       playTrack(next, { startRadio: prewarm, append: true });
-      showToastNotification(`Playing from queue: ${next.title} 🎵`);
+      showToastNotification(`Playing from queue: ${next.title}`);
       return;
     }
   }
@@ -1784,7 +1785,7 @@ function playNextTrack(isManual = false) {
           loadRadioQueue(next.id, { append: true });
         }
         playTrack(next, { startRadio: false });
-        showToastNotification(`Autoplaying recommendation: ${next.title} 📻`);
+        showToastNotification(`Autoplaying recommendation: ${next.title}`);
         return;
       }
     }
@@ -1796,7 +1797,7 @@ function playNextTrack(isManual = false) {
         ? unplayedFeatured[Math.floor(Math.random() * unplayedFeatured.length)]
         : unplayedFeatured[0];
       playTrack(next, { startRadio: true, append: true });
-      showToastNotification(`Discovering: ${next.title} ✨`);
+      showToastNotification(`Discovering: ${next.title}`);
       return;
     }
 
@@ -2026,7 +2027,7 @@ async function fetchLyrics(track) {
   }
 
   if ($('mini-lyrics-current')) $('mini-lyrics-current').textContent = 'Fetching synchronized lyrics...';
-  if ($('mini-lyrics-next')) $('mini-lyrics-next').textContent = '♫ Direct Audio Opus Stream';
+  if ($('mini-lyrics-next')) $('mini-lyrics-next').textContent = 'Direct Audio Stream';
 
   // 3. Fast Server Call without strict duration constraint
   try {
@@ -2048,7 +2049,7 @@ async function fetchLyrics(track) {
         state.lyrics.plain = data.plainLyrics;
         renderPlainLyrics();
         if ($('mini-lyrics-current')) $('mini-lyrics-current').textContent = 'Tap to view song lyrics';
-        if ($('mini-lyrics-next')) $('mini-lyrics-next').textContent = '♫ Direct Audio Opus Stream';
+        if ($('mini-lyrics-next')) $('mini-lyrics-next').textContent = 'Direct Audio Stream';
       } else {
         if (wrapper) wrapper.innerHTML = `<p class="lyric-line">No synchronized lyrics found for this track.</p>`;
         if ($('mini-lyrics-current')) $('mini-lyrics-current').textContent = 'Instrumental or plain playback';
@@ -2139,7 +2140,7 @@ function updateLyricsSync(currentTime) {
     }
     if (miniNext) {
       const nextLine = state.lyrics.synced[activeIdx + 1];
-      miniNext.textContent = nextLine ? `"${nextLine.text}"` : '♫ Direct Audio Opus Stream';
+      miniNext.textContent = nextLine ? `"${nextLine.text}"` : 'Direct Audio Stream';
     }
 
     const overlay = $('lyrics-overlay');
@@ -2337,7 +2338,7 @@ function handleNavigationClick(view) {
     case 'home':
       switchView('home');
       $('main-feed')?.scrollTo({ top: 0, behavior: 'smooth' });
-      showToastNotification('Explore Home Feed 🎵');
+      showToastNotification('Home Feed');
       break;
 
     case 'genres':
@@ -2348,7 +2349,7 @@ function handleNavigationClick(view) {
           grid.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
       }, 80);
-      showToastNotification('Explore Genres & Moods 🎧');
+      showToastNotification('Genres & Moods');
       break;
 
     case 'albums':
@@ -2361,7 +2362,7 @@ function handleNavigationClick(view) {
       const albumQuery = 'Top Trending Albums';
       if ($('search-input')) $('search-input').value = albumQuery;
       handleSearch(albumQuery);
-      showToastNotification('Browsing Trending Albums 💿');
+      showToastNotification('Trending Albums');
       break;
 
     case 'artists':
@@ -2372,7 +2373,7 @@ function handleNavigationClick(view) {
           row.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
       }, 80);
-      showToastNotification('Discover Top Artists ⭐');
+      showToastNotification('Top Artists');
       break;
 
     case 'radio':
@@ -2386,17 +2387,17 @@ function handleNavigationClick(view) {
           loadRadioQueue(HERO_SLIDES[1].id);
         }
       }
-      showToastNotification('Continuous Radio Station 📻');
+      showToastNotification('Continuous Radio');
       break;
 
     case 'recent':
       switchView('library', 'recent');
-      showToastNotification('Recently Played Songs 🕒');
+      showToastNotification('Recently Played');
       break;
 
     case 'favourites':
       switchView('library', 'favourites');
-      showToastNotification('Your Liked Songs ❤️');
+      showToastNotification('Liked Songs');
       break;
 
     case 'queue':
@@ -2554,7 +2555,7 @@ function createCustomPlaylist(name) {
   saveCustomPlaylists(playlists);
   renderSidebarPlaylists();
   openPlaylist(newPl);
-  showToastNotification(`Playlist "${name}" created! 🎵`);
+  showToastNotification(`Playlist "${name}" created`);
 }
 
 function deleteCustomPlaylist(idOrName, clearQueueTracks = false) {
@@ -2673,7 +2674,7 @@ function renderPlaylist(playlist) {
           saveQueueToStorage();
           updateQueueBadge();
           renderQueueDrawer();
-          showToastNotification(`Playing "${playlist.name}" (${playlist.tracks.length} songs) 🎶`);
+          showToastNotification(`Playing "${playlist.name}" (${playlist.tracks.length} tracks)`);
         }
       };
     }
@@ -2688,7 +2689,7 @@ function renderPlaylist(playlist) {
           saveQueueToStorage();
           updateQueueBadge();
           renderQueueDrawer();
-          showToastNotification(`Shuffling "${playlist.name}" 🔀`);
+          showToastNotification(`Shuffling "${playlist.name}"`);
         }
       };
     }
@@ -2706,7 +2707,7 @@ function renderPlaylist(playlist) {
         if (confirm(`Are you sure you want to delete playlist "${playlist.name}"?\n(This will also stop and clear any queued songs from this list)`)) {
           activeScraperSessionId++;
           deleteCustomPlaylist(playlist.id || playlist.name, true);
-          showToastNotification(`Deleted playlist "${playlist.name}" 🗑️`);
+          showToastNotification(`Deleted playlist "${playlist.name}"`);
         }
       };
     }
@@ -2788,7 +2789,7 @@ function renderSidebarPlaylists() {
     li.addEventListener('click', () => {
       if ($('search-input')) $('search-input').value = item.query;
       handleSearch(item.query);
-      showToastNotification(`Opening ${item.title} 🎧`);
+      showToastNotification(`Opening ${item.title}`);
     });
     list.appendChild(li);
   });
@@ -2798,7 +2799,7 @@ function renderSidebarPlaylists() {
     const li = document.createElement('li');
     li.className = 'nav-item playlist-item custom-playlist-item';
     const isCustomWithTracks = pl.tracks && Array.isArray(pl.tracks) && pl.tracks.length > 0;
-    const badgeColor = isCustomWithTracks ? 'var(--accent-primary, #6366f1)' : '#10b981';
+    const badgeColor = isCustomWithTracks ? 'var(--accent-primary, #fa2d48)' : '#10b981';
     const countBadge = isCustomWithTracks ? `<span class="sidebar-pl-count">${pl.tracks.length}</span>` : '';
     li.innerHTML = `
       <span class="bullet-dot" style="background:${badgeColor};"></span>
@@ -2820,7 +2821,7 @@ function renderSidebarPlaylists() {
         if ($('search-input')) $('search-input').value = query;
         handleSearch(query);
       }
-      showToastNotification(`Opening ${pl.name || pl.title} 🎧`);
+      showToastNotification(`Opening ${pl.name || pl.title}`);
     });
 
     const delBtn = li.querySelector('.sidebar-pl-del-btn');
@@ -2829,7 +2830,7 @@ function renderSidebarPlaylists() {
       if (confirm(`Delete playlist "${pl.name || pl.title}"?\n(This will also stop and clear any queued songs from this list)`)) {
         activeScraperSessionId++;
         deleteCustomPlaylist(pl.id || pl.name, true);
-        showToastNotification(`Deleted playlist "${pl.name || pl.title}" 🗑️`);
+        showToastNotification(`Deleted playlist "${pl.name || pl.title}"`);
       }
     });
 
@@ -3122,7 +3123,7 @@ async function startBackgroundScraper(playlist, tracks) {
   }
 
   if (activeScraperSessionId === sessionId && total > 1) {
-    showToastNotification(`✨ All ${total} songs from Notepad scraped & ready to stream! 🎉`, 3500);
+    showToastNotification(`Imported ${total} songs from Notepad and ready to play.`, 3500);
   }
 }
 
@@ -3161,7 +3162,7 @@ function createPlaylistFromTracks(tracks, playlistName, targetMode = 'playlist',
     saveQueueToStorage();
     updateQueueBadge();
     renderQueueDrawer();
-    showToastNotification(`Added ${tracks.length} track(s) to Play Queue! ➕`);
+    showToastNotification(`Added ${tracks.length} track(s) to queue`);
     if (!state.currentTrack && autoPlay) {
       playTrack(tracks[0]);
     }
@@ -3169,7 +3170,6 @@ function createPlaylistFromTracks(tracks, playlistName, targetMode = 'playlist',
     return;
   }
 
-  // Create playlist
   const playlistId = 'pl_' + Date.now();
   const playlist = {
     id: playlistId,
@@ -3197,7 +3197,7 @@ function createPlaylistFromTracks(tracks, playlistName, targetMode = 'playlist',
     renderQueueDrawer();
   }
 
-  showToastNotification(`📝 Scraping "${tracks[0]?.title || playlist.name}" & playing now! 🚀`, 4000);
+  showToastNotification(`Loading "${tracks[0]?.title || playlist.name}"...`, 4000);
 
   // PROGRESSIVELY SCRAPE REMAINING TRACKS IN THE BACKGROUND!
   startBackgroundScraper(playlist, tracks);
@@ -3299,7 +3299,7 @@ async function handleDroppedMusic(e, forceTarget = null) {
   }
 
   if (finalTracks.length === 0) {
-    showToastNotification('No music files or songs detected. Please drop audio files, a folder, or song list! 🎵', 4000);
+    showToastNotification('No music files detected. Drop audio files, a folder, or a text list.', 4000);
     return;
   }
 
@@ -3395,19 +3395,21 @@ function initDropMusicFeature() {
       try {
         ytPlayer.unMute();
         ytPlayer.setVolume(state.volume * 100);
-      } catch (err) {}
+      } catch (err) {
+        console.debug('Player unmute on drop warning:', err);
+      }
     }
     closeDropMusicModal();
     const text = await file.text();
     const baseName = file.name.replace(/\.[^/.]+$/, '').trim();
     const tracks = parseTextSongList(text, baseName);
     if (tracks.length === 0) {
-      showToastNotification('No song lines found in the notepad file. Please write one song per line! 📝', 4000);
+      showToastNotification('No songs found in file. Please write one song per line.', 4000);
       e.target.value = '';
       return;
     }
     const playlistName = tracks.detectedPlaylistName || baseName || 'Notepad Song Mix';
-    showToastNotification(`📄 Loaded "${file.name}" with ${tracks.length} songs. Scraping & playing... 🚀`, 4000);
+    showToastNotification(`Loaded "${file.name}" (${tracks.length} tracks). Playing...`, 4000);
     createPlaylistFromTracks(tracks, playlistName, 'playlist', true);
     e.target.value = '';
   });
@@ -3463,14 +3465,14 @@ function initDropMusicFeature() {
     if ($('drop-modal-text-list')) $('drop-modal-text-list').value = '';
     if ($('drop-modal-playlist-name')) $('drop-modal-playlist-name').value = '';
     if ($('drop-notepad-input')) $('drop-notepad-input').value = '';
-    showToastNotification('Cleared Notepad list 🗑️');
+    showToastNotification('Cleared list');
   });
 
   $('btn-submit-drop-modal')?.addEventListener('click', () => {
     const text = $('drop-modal-text-list')?.value.trim();
     const name = $('drop-modal-playlist-name')?.value.trim();
     if (!text) {
-      showToastNotification('Please paste a list of songs or choose audio files! 🎵');
+      showToastNotification('Please paste a song list or choose audio files.');
       return;
     }
     const tracks = parseTextSongList(text);
@@ -3496,7 +3498,7 @@ function generateFallbackCover(title, artist) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="0 0 300 300">
     <defs>
       <linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#3f56f6"/>
+        <stop offset="0%" stop-color="#fa2d48"/>
         <stop offset="100%" stop-color="#14151c"/>
       </linearGradient>
     </defs>
@@ -3677,7 +3679,7 @@ function openCinemaAmbilight(options = {}) {
   }
 
   if (options.showToast !== false) {
-    showToastNotification('TV Mode Activated 📺 (Press F or Esc to exit)');
+    showToastNotification('TV Mode Activated (Press F or Esc to exit)');
   }
 }
 
@@ -3736,7 +3738,7 @@ function toggleYTVideoFullscreen(force) {
       wrapper.requestFullscreen().catch(() => {});
     }
 
-    showToastNotification('📺 Full Screen Video Stream (Press F or Esc to exit)');
+    showToastNotification('Full Screen Video Stream (Press F or Esc to exit)');
     startHudInactivityTimer();
   } else {
     wrapper.classList.remove('fullscreen-video');
@@ -3824,7 +3826,7 @@ function enableBackgroundAudioSession() {
 function stopBackgroundAudioSession() {
   const bgKeeper = $('bg-audio-keeper');
   if (bgKeeper) {
-    try { bgKeeper.pause(); } catch (e) {}
+    try { bgKeeper.pause(); } catch (e) { console.debug('Keeper pause error:', e); }
   }
 }
 
@@ -3846,7 +3848,7 @@ async function requestScreenWakeLock() {
 
 function releaseScreenWakeLock() {
   if (wakeLockSentinel && !state.keepScreenAwake && !state.cinemaMode) {
-    try { wakeLockSentinel.release(); } catch (e) {}
+    try { wakeLockSentinel.release(); } catch (e) { console.debug('WakeLock release error:', e); }
     wakeLockSentinel = null;
   }
 }
@@ -3857,7 +3859,7 @@ function toggleScreenOffMode() {
   updateScreenOffUI();
   if (state.screenOffPlayback) {
     if (state.isPlaying) enableBackgroundAudioSession();
-    showToastNotification('Screen-Off Playback: ON 🌙 (Music continues when phone is locked)');
+    showToastNotification('Screen-Off Playback: ON (Audio continues when display is locked)');
   } else {
     stopBackgroundAudioSession();
     showToastNotification('Screen-Off Playback: OFF (Music pauses on lock)');
@@ -3869,10 +3871,10 @@ function updateScreenOffUI() {
   const label = $('label-screenoff-status');
   if (btn) {
     btn.classList.toggle('active-mode', state.screenOffPlayback);
-    btn.title = `Screen-Off Playback: ${state.screenOffPlayback ? 'ON 🌙 (Plays while display is off)' : 'OFF'}`;
+    btn.title = `Screen-Off Playback: ${state.screenOffPlayback ? 'ON (Plays while display is off)' : 'OFF'}`;
   }
   if (label) {
-    label.textContent = `Screen-Off Audio: ${state.screenOffPlayback ? 'ON 🌙' : 'OFF'}`;
+    label.textContent = `Screen-Off Audio: ${state.screenOffPlayback ? 'ON' : 'OFF'}`;
   }
 }
 
@@ -3901,7 +3903,9 @@ function setupMediaSession() {
       navigator.mediaSession.setActionHandler('stop', () => {
         togglePlayPause();
       });
-    } catch (e) {}
+    } catch (e) {
+      console.debug('MediaSession action handler setup warning:', e);
+    }
   }
 }
 
@@ -3922,7 +3926,9 @@ function updateMediaSession(track) {
       ]
     });
     navigator.mediaSession.playbackState = state.isPlaying ? 'playing' : 'paused';
-  } catch (e) {}
+  } catch (e) {
+    console.debug('MediaSession metadata update warning:', e);
+  }
 }
 
 function syncMediaSessionPosition(currentTime, duration) {
@@ -3934,7 +3940,9 @@ function syncMediaSessionPosition(currentTime, duration) {
           playbackRate: 1,
           position: Math.min(Math.max(currentTime || 0, 0), duration)
         });
-      } catch (e) {}
+      } catch (e) {
+        console.debug('MediaSession position update warning:', e);
+      }
     }
   }
 }
@@ -4027,7 +4035,7 @@ function setupEventListeners() {
     }
     updateQueueBadge();
     renderQueueUI();
-    showToastNotification(`Loaded ${tracks.length} local audio track(s) 📁`);
+    showToastNotification(`Loaded ${tracks.length} audio track(s)`);
   });
 
   // Playlist Management & Drag-and-Drop Auto-Playlist Engine
@@ -4140,7 +4148,7 @@ function setupEventListeners() {
 
   // Spotify Explore Premium Pill Button
   $('btn-explore-premium')?.addEventListener('click', () => {
-    showToastNotification('SongBuddy Hi-Fi VIP: Unlimited skips, 320kbps Lossless, Zero Ads ✨');
+    showToastNotification('SongBuddy Hi-Fi VIP: Unlimited skips, 320kbps Lossless, Zero Ads');
   });
 
   // Spotify Feed Filter Pills (All, Music, Podcasts)
@@ -4150,12 +4158,12 @@ function setupEventListeners() {
       pill.classList.add('active');
       const filter = pill.dataset.feedFilter;
       if (filter === 'podcasts') {
-        showToastNotification('Filtering Podcasts & Talk Shows 🎙️');
+        showToastNotification('Filtering Podcasts');
         const input = $('search-input');
         if (input) input.value = 'Popular Podcasts 2024';
         handleSearch('Popular Podcasts 2024', true);
       } else if (filter === 'music') {
-        showToastNotification('Music feed selected 🎵');
+        showToastNotification('Music feed selected');
         switchView('home');
       } else {
         switchView('home');
@@ -4165,7 +4173,7 @@ function setupEventListeners() {
 
   // Helper for 1-Click Instant Playback on Quick Cards & Album Cards
   async function quickPlaySpotifyCard(query, title) {
-    showToastNotification(`Playing ${title}... 🎧`);
+    showToastNotification(`Playing ${title}...`);
     try {
       const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(query)}&limit=5`));
       if (!res.ok) throw new Error('Search failed');
@@ -4627,7 +4635,7 @@ function setupEventListeners() {
   $('btn-neu-queue-row')?.addEventListener('click', () => openQueueDrawer());
   $('btn-neu-comments')?.addEventListener('click', () => {
     $('nav-social')?.click();
-    showToastNotification('Opening Social Jukebox & Community Feed 💬');
+    showToastNotification('Opening Social Jukebox');
   });
   $('btn-neu-more')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -4653,7 +4661,7 @@ function setupEventListeners() {
     autoplaySwitch.addEventListener('change', (e) => {
       state.autoplay = e.target.checked;
       localStorage.setItem('songbuddy_autoplay', state.autoplay ? 'true' : 'false');
-      showToastNotification(`Autoplay ${state.autoplay ? 'Enabled 📻' : 'Disabled ⏸️'}`);
+      showToastNotification(`Autoplay ${state.autoplay ? 'Enabled' : 'Disabled'}`);
       renderQueueDrawer();
     });
   }
@@ -4678,7 +4686,7 @@ function setupEventListeners() {
     } else if (navigator.clipboard) {
       try {
         await navigator.clipboard.writeText(`${shareData.text} • ${shareData.url}`);
-        showToastNotification('Track link copied to clipboard! 📋');
+        showToastNotification('Track link copied to clipboard');
       } catch (e) {
         showToastNotification(`Shared: ${state.currentTrack.title}`);
       }
@@ -4707,7 +4715,7 @@ function setupEventListeners() {
         playTrack(HERO_SLIDES[0]);
       }
       openLyrics();
-      showToastNotification(`Now Playing: ${state.currentTrack ? state.currentTrack.title : 'Lyrics & Audio'} 🎵`);
+      showToastNotification(`Now Playing: ${state.currentTrack ? state.currentTrack.title : 'Lyrics & Audio'}`);
     }
   });
 
@@ -4728,7 +4736,7 @@ function setupEventListeners() {
     const feed = $('main-feed');
     if (feed) feed.scrollTo({ top: 0, behavior: 'smooth' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    showToastNotification('Exploring Home Feed 🏠');
+    showToastNotification('Exploring Home Feed');
   });
 
   // Mobile Header Search Button
@@ -4747,7 +4755,7 @@ function setupEventListeners() {
       input.focus();
     }
     $('mobile-search-clear')?.classList.add('hidden');
-    renderMobileSearchResults(HERO_SLIDES, '🔥 Trending Hits (Tap to play)');
+    renderMobileSearchResults(HERO_SLIDES, 'Trending Hits (Tap to play)');
   });
 
   $('mobile-search-input')?.addEventListener('input', (e) => {
@@ -4810,7 +4818,7 @@ function setupEventListeners() {
         if (isYTActive && ytPlayer && typeof ytPlayer.playVideo === 'function') {
           setTimeout(() => {
             if (state.isPlaying) {
-              try { ytPlayer.playVideo(); } catch (e) {}
+              try { ytPlayer.playVideo(); } catch (e) { console.debug('Playback trigger error:', e); }
             }
           }, 80);
         }

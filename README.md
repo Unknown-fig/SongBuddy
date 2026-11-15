@@ -7,13 +7,11 @@
 [![Docker Ready](https://img.shields.io/badge/docker-ready-blue.svg)](Dockerfile)
 [![FFmpeg Required](https://img.shields.io/badge/dependency-FFmpeg-red.svg)](https://ffmpeg.org/download.html)
 
-SongBuddy is a streaming-first audio application modeled after the modern Spotify user experience. It leverages upstream content delivery infrastructure (YouTube Music's CDN & InnerTube API) for real-time in-memory audio buffering with **zero local disk overhead** during playback.
+SongBuddy is a streaming-first audio application modeled after the modern Spotify user experience. It uses upstream content delivery infrastructure (YouTube Music's CDN & InnerTube API) for real-time in-memory audio buffering with **zero local disk overhead** during playback.
 
 The repository also includes the companion **spot-extractor** CLI and Model Context Protocol (MCP) Server for automated Spotify metadata inspection and offline tagging to a designated downloads directory.
 
----
-
-## 📸 Preview
+## Preview
 
 ![SongBuddy Web Client Dashboard](assets/dashboard.png)
 
@@ -27,25 +25,20 @@ The repository also includes the companion **spot-extractor** CLI and Model Cont
   ![SongBuddy Synchronized Lyrics](assets/lyrics.png)
 </details>
 
----
+## Key Features
 
-## 🌟 Key Features
+- In-memory audio streaming delivers Pipes high-fidelity Opus (~160 kbps) and AAC (~128 kbps) audio streams directly into browser memory with HTTP 206 Partial Content (Range requests) via lightweight `yt-dlp` stream resolution.
+- Clean audio pipeline resolves Pure audio bitstreams are resolved and proxied on the fly without heavy video container rendering or unnecessary client-side player overhead.
+- Security hardening includes Equipped with Argon2 password hashing, signed JWT sessions, Pydantic input sanitization, multi-tier sliding-window rate limiting, and an `/api/health` observability endpoint.
+- Deployment includes Production-ready with non-root `Dockerfile`, `docker-compose.prod.yml`, automated health checks, and Nginx reverse proxy configurations.
+- Continuous automix radio queues Starts an infinite radio queue from any seed track using YouTube Music's `RDAMVM` algorithmic endpoint (25–50 acoustically coherent tracks per batch).
+- Synchronized lyrics integrate Integrated with the LRCLIB API to display synchronized, auto-scrolling lyrics where clicking any lyric line jumps playback directly to that timestamp.
+- Frontend interface provides High-fidelity dark/light theme, emerald accents, animated equalizer indicators, responsive queue drawer, and quick play grids.
+- Vanilla web architecture uses Built with pure HTML5, modern CSS, and modular JavaScript, served directly by the Python server without requiring Node.js, npm, or bundler build steps.
+- Operating system media session syncs Bridges playback state, cover art, and transport controls to OS media overlays, lock screen controls, and keyboard media keys.
+- Extractor tool suite includes Exposes `inspect_spotify_url` and `download_spotify_track` tools to AI agents (Cursor, Claude Desktop, Antigravity).
 
-- **Direct In-Memory Streaming**: Pipes high-fidelity Opus (~160 kbps) and AAC (~128 kbps) audio streams directly into browser memory with HTTP 206 Partial Content (Range requests) via lightweight `yt-dlp` stream resolution.
-- **Clean Audio Pipeline**: Pure audio bitstreams are resolved and proxied on the fly without heavy video container rendering or unnecessary client-side player overhead.
-- **Production Hardened & Monitored**: Equipped with Argon2 password hashing, signed JWT sessions, Pydantic input sanitization, multi-tier sliding-window rate limiting, and an `/api/health` observability endpoint.
-- **Containerized & Cloud Ready**: Production-ready with non-root `Dockerfile`, `docker-compose.prod.yml`, automated health checks, and Nginx reverse proxy configurations.
-- **YouTube Music Automix / Radio**: Starts an infinite radio queue from any seed track using YouTube Music's `RDAMVM` algorithmic endpoint (25–50 acoustically coherent tracks per batch).
-- **Synchronized Karaoke Lyrics**: Integrated with the LRCLIB API to display synchronized, auto-scrolling lyrics where clicking any lyric line jumps playback directly to that timestamp.
-- **Modern Glassmorphism UI**: High-fidelity dark/light theme, emerald accents, animated equalizer indicators, responsive queue drawer, and quick play grids.
-- **Zero-Build Vanilla Frontend**: Built with pure HTML5, modern CSS, and modular JavaScript—served directly by the Python server without requiring Node.js, npm, or bundler build steps.
-- **Native OS MediaSession Integration**: Bridges playback state, cover art, and transport controls to OS media overlays, lock screen controls, and keyboard media keys.
-- **Spotify-Engineered Buddy Feed (`buddy-feed.spa` & Dealer Push)**: Real-time friend activity sidebar featuring live listening statuses, animated soundwave equalizers, 1-click 'Listen Along' synchronized playback, and private listening session toggles.
-- **Spot-Extractor & MCP Server**: Exposes `inspect_spotify_url`, `download_spotify_track`, and `get_buddy_activity_feed` tools to AI agents (Cursor, Claude Desktop, Antigravity).
-
----
-
-## 🏗 System Architecture
+## System Architecture
 
 ```text
 ┌─────────────────────────────────────────────────────────────┐
@@ -75,11 +68,9 @@ The repository also includes the companion **spot-extractor** CLI and Model Cont
 └─────────────────────────────────────────────────────────────┘
 ```
 
----
+## Quickstart
 
-## 🚀 Quickstart
-
-### 🐳 Docker Quickstart
+### Docker Quickstart
 
 #### **Local Development**
 
@@ -111,15 +102,13 @@ npx vercel --prod
 
 See [`DEPLOYMENT.md`](DEPLOYMENT.md) for complete Docker, Vercel, and systemd deployment guides.
 
----
-
-### 🐍 Local Python Setup
+### Local Python Setup
 
 #### 1. Prerequisites & Installation
 
 - **Python 3.10+**
 - **[FFmpeg](https://ffmpeg.org/download.html)** installed and available on your system `PATH` (required by `spot-extractor` for stream conversion to MP3 and embedded metadata tagging).
-- **Zero-build Frontend**: No Node.js, Vite, or npm build required—static assets are served directly by the Python backend.
+- Static assets are served directly without Node.js or npm build steps. No Node.js, Vite, or npm build required, static assets are served directly by the Python backend.
 
 Clone the repository and install dependencies:
 
@@ -147,14 +136,12 @@ python server.py
 
 Open your browser at **[http://127.0.0.1:8000/](http://127.0.0.1:8000/)**.
 
-- **Play Music**: Click on any trending track or search for any song/artist.
-- **Automix Radio**: Tap **"Start Automix Radio"** to generate a continuous 50-song queue matching the track's tempo and genre.
-- **Lyrics**: Tap the **Lyrics** button in the bottom player bar or press `L` to view real-time scrolling karaoke lyrics.
-- **Shortcuts**: `Space` (Play/Pause), `Ctrl+Right` (Next), `Ctrl+Left` (Previous), `L` (Lyrics), `Q` (Queue).
+- Select any trending track or search for an artist. Click on any trending track or search for any song/artist.
+- Use Automix Radio to generate a continuous queue matching tempo and genre. Tap **"Start Automix Radio"** to generate a continuous 50-song queue matching the track's tempo and genre.
+- Open synchronized lyrics in the player panel or press L. Tap the **Lyrics** button in the bottom player bar or press `L` to view real-time scrolling karaoke lyrics.
+- Keyboard shortcuts include Space (Play/Pause), Ctrl+Right (Next), Ctrl+Left (Previous), L (Lyrics), Q (Queue). `Space` (Play/Pause), `Ctrl+Right` (Next), `Ctrl+Left` (Previous), `L` (Lyrics), `Q` (Queue).
 
----
-
-## 🛠 Spot-Extractor CLI & MCP Server
+## Spot-Extractor CLI & MCP Server
 
 ### Standalone CLI
 
@@ -194,16 +181,8 @@ Add this entry to your client configuration file (e.g. `claude_desktop_config.js
 
 - `inspect_spotify_url(spotify_url: str)`: Returns canonical title, artists, album, duration, ISRC, and cover artwork without downloading.
 - `download_spotify_track(spotify_url: str, custom_output_dir: str)`: Resolves stream, converts to MP3, and embeds ID3 tags and album art into the output directory.
-- `get_daily_mixes(user_id: str)`: Generates 6 distinct Daily Mixes clustering listening history into cohesive genre/acoustic sets.
-- `get_discover_weekly(user_id: str)`: Retrieves high-novelty exploration candidates using BaRT contextual multi-armed bandit.
-- `record_recommendation_feedback(...)`: Updates BaRT bandit weights from implicit user signals (streams, rapid skips, favorites).
-- `get_buddy_activity_feed(user_id: str)`: Real-time query of friends' active streams, animated status, and listening history.
-- `broadcast_listening_activity(...)`: Broadcasts user playback state across the social listening graph.
-- `sync_listen_along(friend_id: str)`: Resolves friend's track for 1-click synchronized playback.
 
----
-
-## 📡 Backend REST Endpoints
+## Backend REST Endpoints
 
 | Endpoint | Method | Description | Auth Required |
 |---|---|---|---|
@@ -213,23 +192,12 @@ Add this entry to your client configuration file (e.g. `claude_desktop_config.js
 | `/api/search?q=<query>` | `GET` | Fast flat-extracted search results with sanitization. | Configurable |
 | `/api/stream?id=<videoId>` | `GET` | Direct in-memory byte-range streaming proxy (HTTP 206). | Configurable |
 | `/api/radio?id=<videoId>` | `GET` | 25–50 YouTube Music Automix recommendations. | Configurable |
-| `/api/recommendations/daily-mixes` | `GET` | 6 distinct sub-taste clustered Daily Mixes. | No |
-| `/api/recommendations/discover-weekly` | `GET` | Flagship Discover Weekly playlist with novelty scoring. | No |
-| `/api/recommendations/feedback` | `POST` | Records implicit feedback (streams >30s, rapid skips <30s, favorites). | No |
-| `/api/recommendations/context` | `GET` | Real-time BaRT bandit context and session momentum. | No |
 | `/api/lyrics?track=...` | `GET` | Synchronized `.lrc` and plain text lyrics from LRCLIB. | Configurable |
-| `/api/social/buddy-feed` | `GET` | Real-time Friend Activity listening feed & statistics. | Configurable |
-| `/api/social/buddy-feed/stream` | `GET` | Dealer SSE stream for real-time social activity push. | Configurable |
-| `/api/social/sync?friend_id=...` | `GET` | Resolves friend track details for 1-click 'Listen Along'. | Configurable |
-| `/api/social/activity` | `POST` | Broadcasts user's current playback status to friends. | Configurable |
-| `/api/social/privacy` | `POST` | Toggles Private Session (hides listening activity). | Configurable |
 | `/api/auth/register` | `POST` | User registration with Argon2 password hashing. | No |
 | `/api/auth/login` | `POST` | User authentication returning signed JWT token. | No |
 | `/api/auth/logout` | `POST` | Revokes active JWT token session. | Yes (Bearer) |
 
----
-
-## 🧪 Testing
+## Testing
 
 Run automated tests:
 
@@ -244,18 +212,14 @@ pytest -v --cov
 flake8 --exclude=.venv,downloads
 ```
 
----
+## Known Limitations
 
-## ⚠️ Known Limitations
+- Stream resolution relies on yt-dlp. Stream resolution depends on `yt-dlp`. If YouTube or YouTube Music updates their player algorithms or response schemas, audio extraction may temporarily degrade until `yt-dlp` is updated (`pip install -U yt-dlp`).
+- Tracks may be subject to regional restrictions based on server IP. Certain tracks, official music videos, or regional releases may be geo-restricted depending on the server/host's public IP address.
+- Lyrics sync uses the crowdsourced LRCLIB database. Real-time synchronized lyrics are powered by the crowdsourced [LRCLIB](https://lrclib.net/) database. Obscure, indie, or newly released songs may have unsynced lyrics or no lyrics available.
+- Spotify metadata queries follow standard API rate quotas. Metadata resolution via `spot-extractor` requires Spotify Developer credentials and is subject to standard Spotify Web API rate limits.
 
-- **Upstream CDN & Parser Drift**: Stream resolution depends on `yt-dlp`. If YouTube or YouTube Music updates their player algorithms or response schemas, audio extraction may temporarily degrade until `yt-dlp` is updated (`pip install -U yt-dlp`).
-- **Regional Licensing & Geoblocking**: Certain tracks, official music videos, or regional releases may be geo-restricted depending on the server/host's public IP address.
-- **Lyrics Coverage**: Real-time synchronized lyrics are powered by the crowdsourced [LRCLIB](https://lrclib.net/) database. Obscure, indie, or newly released songs may have unsynced lyrics or no lyrics available.
-- **Spotify API Rate Limits**: Metadata resolution via `spot-extractor` requires Spotify Developer credentials and is subject to standard Spotify Web API rate limits.
-
----
-
-## 🛡 License & Disclaimer
+## License & Disclaimer
 
 Distributed under the **MIT License**. See [`LICENSE`](LICENSE) for more information. For full production guidelines, review [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
