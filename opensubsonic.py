@@ -113,9 +113,13 @@ def authenticate_subsonic(params: Dict[str, List[str]], users_db: Dict[str, Any]
             if u_data.get("api_key") == api_key:
                 return True, u_name, None
 
-    # If no username provided, fail auth unless in test mode or unauthenticated endpoint
+    # Security enforcement: REQUIRE_AUTH defaults to true in all environments.
+    require_auth = os.getenv("REQUIRE_AUTH", "true").lower() == "true"
+    is_relaxed_test = (os.getenv("ENVIRONMENT") == "test") and not require_auth
+
+    # If no username provided, fail auth unless in explicitly relaxed test mode
     if not username:
-        if os.getenv("ENVIRONMENT") == "test" or os.getenv("REQUIRE_AUTH", "false").lower() != "true":
+        if is_relaxed_test:
             return True, SUBSONIC_DEFAULT_USER, None
         return False, None, "Parameter 'u' (username) is required"
 
@@ -162,8 +166,8 @@ def authenticate_subsonic(params: Dict[str, List[str]], users_db: Dict[str, Any]
             except Exception:
                 pass
 
-    # 4. Fallback for test / relaxed mode
-    if os.getenv("ENVIRONMENT") == "test" or os.getenv("REQUIRE_AUTH", "false").lower() != "true":
+    # 4. Fallback only if REQUIRE_AUTH is explicitly false in test mode
+    if is_relaxed_test:
         return True, user_candidate, None
 
     return False, None, "Wrong username or password"

@@ -18,7 +18,7 @@ class TokenManager(private val context: Context) {
         private val TOKEN_KEY = stringPreferencesKey("jwt_access_token")
         private val USERNAME_KEY = stringPreferencesKey("username")
         private val SERVER_URL_KEY = stringPreferencesKey("server_base_url")
-        const val DEFAULT_SERVER_URL = "http://10.0.2.2:8000"
+        const val DEFAULT_SERVER_URL = "https://songbuddy-swart.vercel.app"
     }
 
     val tokenFlow: Flow<String?> = context.dataStore.data.map { prefs ->

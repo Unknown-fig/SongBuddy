@@ -23,8 +23,8 @@ class MainViewModel(private val repository: SongBuddyRepository) : ViewModel() {
 
     val serverUrlState: StateFlow<String> = repository.serverUrlFlow.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubsubscribed(5000),
-        initialValue = "http://10.0.2.2:8000"
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = "https://songbuddy-swart.vercel.app"
     )
 
     private val _trendingTracks = MutableStateFlow<List<Track>>(emptyList())

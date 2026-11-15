@@ -44,38 +44,39 @@ def is_valid_secret_key(key: Optional[str]) -> bool:
         return False
     return True
 
+_PROCESS_EPHEMERAL_KEY: Optional[str] = None
+
 # Generate or retrieve secure random secret for JWT session management
 def get_or_create_secret_key() -> str:
-    """Generate or retrieve application secret key with production consistency guarantees."""
+    """Generate or retrieve application secret key with cryptographic security guarantees."""
+    global _PROCESS_EPHEMERAL_KEY
     key = os.getenv("SECRET_KEY")
     if is_valid_secret_key(key):
         return key.strip()
 
     env = os.getenv("ENVIRONMENT", ENVIRONMENT).lower()
     is_production = (env == "production") or bool(os.getenv("VERCEL"))
+
+    # Test mode deterministic key for local unit test consistency
+    if env == "test":
+        return "songbuddy-test-environment-secret-key-32-chars-minimum!"
+
     if is_production:
-        # In production/serverless, missing SECRET_KEY causes session drops.
-        # Derive a stable, deterministic key from deployment metadata so all edge instances match.
-        stable_seed = (
-            os.getenv("VERCEL_PROJECT_ID")
-            or os.getenv("VERCEL_DEPLOYMENT_ID")
-            or os.getenv("VERCEL_GIT_COMMIT_SHA")
-            or os.getenv("HEROKU_APP_ID")
-            or os.getenv("RENDER_SERVICE_ID")
-        )
-        if stable_seed:
-            import hashlib
-            derived = hashlib.sha256(f"songbuddy-stable-auth-secret-{stable_seed}".encode()).hexdigest()
-            logger.warning(
-                "SECRET_KEY not explicitly set in production! Derived stable key from deployment metadata "
-                "to prevent session invalidation across serverless instances."
+        # In production, NEVER derive keys from public git metadata or use static fallback strings.
+        # Enforce cryptographic entropy via secrets module. Cached per process lifetime.
+        if not _PROCESS_EPHEMERAL_KEY:
+            logger.error(
+                "CRITICAL SECURITY ALERT: SECRET_KEY is not configured in production environment! "
+                "Generating an ephemeral cryptographically secure random key. "
+                "Please configure SECRET_KEY in your deployment environment settings to maintain persistent sessions across serverless instances."
             )
-            return derived
-        logger.warning("SECRET_KEY not configured in production. Using stable fallback key.")
-        return "songbuddy-prod-default-secret-key-32-chars-long-minimum!"
+            _PROCESS_EPHEMERAL_KEY = secrets.token_urlsafe(64)
+        return _PROCESS_EPHEMERAL_KEY
 
     # Development / local fallback
-    return secrets.token_urlsafe(32)
+    if not _PROCESS_EPHEMERAL_KEY:
+        _PROCESS_EPHEMERAL_KEY = secrets.token_urlsafe(32)
+    return _PROCESS_EPHEMERAL_KEY
 
 SECRET_KEY = get_or_create_secret_key()
 SPOTIPY_CLIENT_ID = os.getenv("SPOTIPY_CLIENT_ID")

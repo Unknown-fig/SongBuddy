@@ -244,6 +244,7 @@ class CookiePoolManager:
                 "active_id": "none",
                 "authenticated": False,
                 "days_remaining": 0,
+                "entries_count": 0,
                 "critical_cookies": {},
                 "rotation_count": len(self._rotation_history),
                 "message": "No cookies found in pool. Operating in client-side bypass mode."

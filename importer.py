@@ -9,6 +9,7 @@ Resolves public playlist and album URLs from:
 import re
 import json
 import logging
+import urllib.parse
 from typing import Dict, Any, List, Optional
 import requests
 import yt_dlp
@@ -17,13 +18,68 @@ logger = logging.getLogger("songbuddy.importer")
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
+ALLOWED_IMPORT_DOMAINS = {
+    "open.spotify.com",
+    "spotify.com",
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+    "music.apple.com",
+    "itunes.apple.com",
+}
+
+DISALLOWED_HOSTS = {
+    "localhost",
+    "127.0.0.1",
+    "::1",
+    "0.0.0.0",
+    "169.254.169.254",
+    "metadata.google.internal",
+}
+
+def is_safe_import_url(url: str) -> bool:
+    """Strictly validates URL scheme and hostname against allowed platforms to prevent SSRF attacks."""
+    try:
+        url_str = url.strip()
+        parsed = urllib.parse.urlparse(url_str)
+        if parsed.scheme not in ("http", "https"):
+            return False
+        hostname = (parsed.hostname or "").lower()
+        if not hostname or hostname in DISALLOWED_HOSTS:
+            return False
+        if (
+            hostname.startswith("127.")
+            or hostname.startswith("169.254.")
+            or hostname.startswith("10.")
+            or hostname.startswith("192.168.")
+            or hostname.startswith("172.16.")
+            or hostname.startswith("172.31.")
+        ):
+            return False
+        if hostname in ALLOWED_IMPORT_DOMAINS:
+            return True
+        for allowed in ALLOWED_IMPORT_DOMAINS:
+            if hostname.endswith("." + allowed):
+                return True
+        return False
+    except Exception:
+        return False
+
 def detect_playlist_source(url: str) -> str:
     url_lower = url.lower().strip()
-    if "spotify.com" in url_lower or url_lower.startswith("spotify:"):
+    if url_lower.startswith("spotify:"):
         return "spotify"
-    elif "youtube.com" in url_lower or "youtu.be" in url_lower:
+    if not is_safe_import_url(url):
+        return "unknown"
+    parsed = urllib.parse.urlparse(url.strip())
+    hostname = (parsed.hostname or "").lower()
+    if hostname == "open.spotify.com" or hostname == "spotify.com" or hostname.endswith(".spotify.com"):
+        return "spotify"
+    elif hostname in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"} or hostname.endswith(".youtube.com"):
         return "youtube"
-    elif "music.apple.com" in url_lower:
+    elif hostname in {"music.apple.com", "itunes.apple.com"} or hostname.endswith(".apple.com"):
         return "apple_music"
     return "unknown"
 
@@ -172,6 +228,8 @@ def import_youtube_playlist(url: str) -> Dict[str, Any]:
 
 def import_apple_music_playlist(url: str) -> Dict[str, Any]:
     """Resolves Apple Music playlist via public OpenGraph and webpage meta tags."""
+    if not is_safe_import_url(url):
+        raise ValueError("Invalid or disallowed playlist URL (SSRF blocked)")
     resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=8.0)
     if resp.status_code != 200:
         raise ValueError(f"Apple Music responded with HTTP {resp.status_code}")
