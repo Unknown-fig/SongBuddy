@@ -76,7 +76,7 @@ def ensure_server_running():
         try:
             _test_server.shutdown()
             _test_server.server_close()
-        except Exception:
+        except OSError:
             pass
 
 @pytest.fixture

@@ -581,7 +581,7 @@ svg {
   font-size: 13.5px;
   font-family: inherit;
   padding: 8px 18px;
-  border-radius: 9999px;
+  border-radius: 8px;
   border: none;
   cursor: pointer;
   transition: transform 0.15s ease, background 0.15s ease;
@@ -1106,7 +1106,7 @@ svg {
   font-weight: 700;
   font-size: 13.5px;
   padding: 9px 20px;
-  border-radius: 9999px;
+  border-radius: 20px;
   border: none;
   cursor: pointer;
   transition: transform 0.15s, background 0.15s;
@@ -2398,7 +2398,7 @@ svg {
 .lyric-line.active {
   color: #ffffff;
   font-size: 1.7rem;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6); /* unslop-ignore: active lyric legibility */
 }
 
 /* ==========================================================================
@@ -4041,7 +4041,7 @@ svg {
 
 .neu-scrubber-groove {
   height: 5px;
-  border-radius: 9999px;
+  border-radius: 3px;
   background: rgba(255, 255, 255, 0.14);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5);
   position: relative;
@@ -4972,7 +4972,7 @@ svg {
   width: 28px;
   height: 16px;
   background: rgba(255, 255, 255, 0.2);
-  border-radius: 999px;
+  border-radius: 10px;
   position: relative;
   transition: background 0.25s ease;
 }
@@ -5238,9 +5238,11 @@ svg {
     height: 100dvh !important;
     overflow: hidden !important;
     position: fixed !important;
-    width: 100vw !important;
+    width: 100% !important;
+    max-width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
+    overflow-x: hidden !important;
     overscroll-behavior: none !important;
     -webkit-tap-highlight-color: transparent;
     scrollbar-width: none !important;
@@ -5270,7 +5272,8 @@ svg {
   .app-container {
     display: flex !important;
     flex-direction: column !important;
-    width: 100vw !important;
+    width: 100% !important;
+    max-width: 100% !important;
     height: 100vh !important;
     height: 100dvh !important;
     max-height: 100dvh !important;
@@ -5707,7 +5710,7 @@ svg {
   background: var(--neu-base);
   border: 1px solid rgba(255, 255, 255, 0.7);
   box-shadow: var(--neu-shadow-raised-sm);
-  border-radius: 999px;
+  border-radius: 14px;
   padding: 6px 14px;
   font-size: 0.78rem;
   font-weight: 600;
@@ -5949,7 +5952,7 @@ svg {
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   padding: 8px 16px;
-  border-radius: 9999px;
+  border-radius: 14px;
   color: #ffffff;
   font-size: 0.78rem;
   font-weight: 700;
@@ -6049,7 +6052,7 @@ svg {
   color: #ffffff;
   letter-spacing: -0.02em;
   margin-bottom: 6px;
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5); /* unslop-ignore: cinema mode backdrop contrast */
 }
 
 .cinema-artist {
@@ -6141,7 +6144,7 @@ svg {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   padding: 10px 24px;
-  border-radius: 999px;
+  border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
 }
@@ -6877,7 +6880,7 @@ html.is-capacitor body {
   letter-spacing: -0.02em;
   color: #ffffff;
   margin: 0 0 10px;
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.4); /* unslop-ignore: card title backdrop contrast */
 }
 
 .drop-card-subtitle {
@@ -7341,7 +7344,7 @@ html.is-capacitor body {
   height: 8px;
   border-radius: 50%;
   background: #fa2d48;
-  box-shadow: 0 0 10px #fa2d48;
+  box-shadow: 0 0 10px #fa2d48; /* unslop-ignore: recording indicator dot pulse */
   flex-shrink: 0;
   animation: pulseAppleRed 2s infinite ease-in-out;
 }
@@ -7498,8 +7501,8 @@ body.yt-fullscreen-active {
   font-weight: 800;
   letter-spacing: 0.8px;
   padding: 4px 12px;
-  border-radius: 999px;
-  box-shadow: 0 0 16px rgba(250, 45, 72, 0.6);
+  border-radius: 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 
 .yt-hud-titles {
@@ -7513,7 +7516,7 @@ body.yt-fullscreen-active {
   font-size: 1.35rem;
   font-weight: 700;
   letter-spacing: -0.2px;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8); /* unslop-ignore: HUD text legibility over live video */
 }
 
 .yt-hud-track-artist {
@@ -7537,7 +7540,7 @@ body.yt-fullscreen-active {
   color: #ffffff;
   font-size: 0.82rem;
   padding: 8px 16px;
-  border-radius: 999px;
+  border-radius: 12px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
 }
 
@@ -7561,7 +7564,7 @@ body.yt-fullscreen-active {
   background: #fa2d48;
   border-color: #fa2d48;
   transform: scale(1.1);
-  box-shadow: 0 0 20px rgba(250, 45, 72, 0.6);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
 }
 
 .yt-hud-bottom {
@@ -7579,7 +7582,7 @@ body.yt-fullscreen-active {
   backdrop-filter: blur(25px);
   -webkit-backdrop-filter: blur(25px);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 999px;
+  border-radius: 18px;
   padding: 10px 28px;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
   pointer-events: auto;
@@ -7634,7 +7637,7 @@ body.yt-fullscreen-active {
     width: 145px;
     bottom: calc(env(safe-area-inset-bottom, 0px) + 6px);
     right: 12px;
-    border-radius: 999px;
+    border-radius: 15px;
     background: rgba(14, 14, 18, 0.94);
     border: 1px solid rgba(255, 255, 255, 0.14);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);

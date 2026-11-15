@@ -26,7 +26,6 @@ except ModuleNotFoundError as e:
     else:
         raise
 
-# Initialize FastMCP Server
 mcp = FastMCP("spot-extractor-engine")
 
 ROOT_DIR = Path(__file__).parent.parent.resolve()

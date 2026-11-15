@@ -5,7 +5,7 @@ or start a goal-driven task loop, activate the loop-engineer skill.
 
 ## Activation
 
-Describe a multi-step goal in natural language — the agent activates the skill automatically.
+Describe a multi-step goal in natural language, the agent activates the skill automatically.
 Or type `/loop-engineer` directly in any Antigravity surface.
 
 Examples:
@@ -16,14 +16,14 @@ Examples:
 ## How subagents work
 
 Antigravity uses `invoke_subagent` to spawn parallel agents:
-- **Parallel**: pass multiple entries in the `Subagents` array in one call — all run simultaneously.
-- **Sequential**: separate `invoke_subagent` calls, wait for completion message between each.
-- Subagents start with a clean context slate — they do not inherit the parent conversation.
+- For parallel tasks, pass multiple entries in the `Subagents` array in one call so they run simultaneously.
+- For sequential tasks, make separate `invoke_subagent` calls and wait for completion messages between steps.
+- Subagents start with a clean context slate, they do not inherit the parent conversation.
 - Every prompt must be self-contained (include loop dir, what to read, what to write).
 
 Built-in TypeNames:
-- `"research"` — optimized for codebase navigation and exploration (used for researcher agents)
-- `"self"` — clone of parent agent with same toolsets (used for all other agents)
+- `"research"`, optimized for codebase navigation and exploration (used for researcher agents)
+- `"self"`, clone of parent agent with same toolsets (used for all other agents)
 
 Agent instruction files live in `.agents/` in the workspace root (copied from the global skill).
 
@@ -33,16 +33,16 @@ Use `manage_subagents(Action: "kill", ConversationIds: [...])` to terminate if n
 ## State files
 
 All loop state lives in `loop-stack/<LOOP_ID>/`:
-- `PLAN.md` — goal, tasks with [G1]/[G2] parallel group tags, stop condition
-- `STATUS.md` — current state, attempts, last results from each agent
-- `MEMORY.md` — accumulated learnings (grows smarter each iteration)
-- `TOOLS.md` — discovered MCP servers, skills, plugins, project tooling + Tool Usage Guide
-- `RESEARCH.md` — researcher findings per task
-- `AGENTS.md` — specialized agents created by agent-factory after planning
+- `PLAN.md`, goal, tasks with [G1]/[G2] parallel group tags, stop condition
+- `STATUS.md`, current state, attempts, last results from each agent
+- `MEMORY.md`, accumulated learnings (grows smarter each iteration)
+- `TOOLS.md`, discovered MCP servers, skills, plugins, project tooling + Tool Usage Guide
+- `RESEARCH.md`, researcher findings per task
+- `AGENTS.md`, specialized agents created by agent-factory after planning
 
-`loop-stack/.global/` — shared across all loops in this project:
-- `MEMORY.md` — cross-loop project learnings
-- `TOOLS.md` — cached tool discovery (7-day TTL)
+`loop-stack/.global/`, shared across all loops in this project:
+- `MEMORY.md`, cross-loop project learnings
+- `TOOLS.md`, cached tool discovery (7-day TTL)
 
 ## Configuration paths by surface
 
@@ -141,20 +141,20 @@ Plugin commands: `agy plugin list` | `agy plugin install <path>` | `agy plugin d
 ## IDE rules modes
 
 At the rule level in `.agents/rules/`, you can annotate how a rule is activated:
-- **Always On** — always applied
-- **Manual** — activated via `@mention` in the prompt
-- **Model Decision** — agent decides based on the description
-- **Glob** — applied to files matching a pattern (e.g. `**/*.ts`)
+- **Always On**, always applied
+- **Manual**, activated via `@mention` in the prompt
+- **Model Decision**, agent decides based on the description
+- **Glob**, applied to files matching a pattern (e.g. `**/*.ts`)
 
 ## Useful slash commands
 
-- `/loop-engineer` — activate the skill
-- `/mcp`           — open MCP Manager overlay (CLI: live status)
-- `/browser`       — spawn browser subagent (2.0 / IDE)
-- `/hooks`         — inspect active hooks (CLI)
-- `/rewind` or `/undo` — roll back to previous stable state (CLI)
-- `/fork`          — duplicate session for experiments (CLI)
-- `/workflow-name` — run a saved workflow (IDE / 2.0)
+- `/loop-engineer`, activate the skill
+- `/mcp`          , open MCP Manager overlay (CLI: live status)
+- `/browser`      , spawn browser subagent (2.0 / IDE)
+- `/hooks`        , inspect active hooks (CLI)
+- `/rewind` or `/undo`, roll back to previous stable state (CLI)
+- `/fork`         , duplicate session for experiments (CLI)
+- `/workflow-name`, run a saved workflow (IDE / 2.0)
 
 ## Hooks for autonomous loops (IDE / 2.0)
 

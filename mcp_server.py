@@ -27,7 +27,6 @@ except ModuleNotFoundError as e:
     else:
         raise
 
-# Initialize FastMCP Server
 mcp = FastMCP("spot-extractor-engine")
 
 def validate_output_directory(dir_str: str) -> Path:

@@ -1,11 +1,10 @@
-# 🎵 SongBuddy Studio — Cross-Platform App Guide
+# SongBuddy Studio : Cross-Platform App Guide
 
 Welcome to the converted **SongBuddy Full Working App** workspace! 
 The web interface has been converted into a unified cross-platform application supporting both **Desktop (Windows/Mac/Linux via Electron)** and **Mobile (Android via Capacitor)** from a single codebase.
 
----
 
-## 🚀 Quick Start
+## Quick Start
 
 ### 1. Run the Desktop App
 To launch the native desktop application with custom titlebar, system tray, and taskbar controls:
@@ -19,7 +18,6 @@ Alternatively, to run both the server and desktop app in development mode:
 npm run dev
 ```
 
----
 
 ### 2. Run / Build the Android Mobile App
 The native Android studio project has already been generated in the `android/` directory!
@@ -38,30 +36,28 @@ npm run mobile:sync
 ```
 This instantly syncs all changes into `android/app/src/main/assets/public`.
 
----
 
-## ✨ Native App Enhancements
+## Native App Enhancements
 
-### 🖥️ Desktop (Electron)
-- **Custom Frameless Titlebar**: Sleek draggable header matching SongBuddy's dark theme with animated song ticker and native minimize, maximize, and close buttons.
-- **Windows Taskbar Thumbnail Controls**: Hover over SongBuddy in your Windows taskbar to see Previous, Play/Pause, and Next buttons directly in the preview thumbnail.
-- **System Tray Integration**: Minimize to tray with quick menu for play/pause, next track, and app restore.
-- **Hardware Media Keys**: Responds to hardware media keys on your keyboard (`MediaPlayPause`, `MediaNextTrack`, `MediaPreviousTrack`).
-- **Native OS Notifications**: Displays song title, artist, and album art notification when a new track starts.
-- **Background Audio**: Audio continues playing smoothly when minimized.
+### Desktop (Electron)
+- Frameless titlebar with draggable header matching SongBuddy's dark theme with animated song ticker and native minimize, maximize, and close buttons.
+- Windows taskbar thumbnail controls: hover over SongBuddy in your Windows taskbar to see Previous, Play/Pause, and Next buttons directly in the preview thumbnail.
+- System tray integration: minimize to tray with quick menu for play/pause, next track, and app restore.
+- Responds to hardware media keys hardware media keys on your keyboard (`MediaPlayPause`, `MediaNextTrack`, `MediaPreviousTrack`).
+- Native OS notifications for song title, artist, and album art notification when a new track starts.
+- Background audio continues playing smoothly when minimized.
 
-### 📱 Android Mobile (Capacitor)
-- **Native Hardware Back Button**:
+### Android Mobile (Capacitor)
+- Native hardware back button handling:
   - If lyrics or drawer is open: smoothly closes the overlay.
   - If on search or library: returns to home.
   - If on home: prompts double-tap to cleanly exit.
-- **Safe-Area Insets**: Automatically adapts to camera notches, pinholes, and modern gesture navigation bars.
-- **Lock Screen & Notification Media Controls**: Integrated MediaSession API allows lock screen playback control.
-- **Backend Connection Switcher**: Tap the server icon in the top bar to connect to your local PC IP (e.g. `http://192.168.1.X:8000`), Android Emulator (`http://10.0.2.2:8000`), or a remote cloud server with real-time latency ping testing.
+- Safe-area insets adapt automatically to camera notches, pinholes, and modern gesture navigation bars.
+- Lock screen and notification media controls use MediaSession API allows lock screen playback control.
+- Backend connection switcher lets you tap the server icon in the top bar to connect to your local PC IP (e.g. `http://192.168.1.X:8000`), Android Emulator (`http://10.0.2.2:8000`), or a remote cloud server with real-time latency ping testing.
 
----
 
-## 📁 Project Architecture
+## Project Architecture
 
 ```
 SB_App_DEV/
