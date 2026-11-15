@@ -83,13 +83,11 @@
     if (isCapacitor) root.classList.add('is-capacitor', 'is-android');
     if (isStandalone) root.classList.add('is-standalone');
 
-    // Initialize Electron Desktop integration
-    if (isElectron) {
+      if (isElectron) {
       setupElectronBridge();
     }
 
-    // Initialize Capacitor Android integration
-    if (isCapacitor) {
+      if (isCapacitor) {
       setupCapacitorBridge();
     }
 

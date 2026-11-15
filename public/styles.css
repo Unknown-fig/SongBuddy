@@ -900,7 +900,7 @@ svg {
 
 .spotify-feed-pill {
   border: none;
-  border-radius: 9999px;
+  border-radius: 8px;
   padding: 7px 18px;
   font-size: 14px;
   font-weight: 600;
@@ -1888,12 +1888,12 @@ svg {
   border-radius: 20px;
   position: relative;
   transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.4s ease;
-  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7), 0 0 30px rgba(99, 102, 241, 0.12);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
 }
 
 .artwork-card-wrapper:hover {
   transform: rotateY(-7deg) rotateX(3deg) scale(1.03);
-  box-shadow: 0 28px 55px rgba(0, 0, 0, 0.85), 0 0 35px var(--accent-glow);
+  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.85);
 }
 
 .player-cover-img {
@@ -2004,7 +2004,7 @@ svg {
   height: 11px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 0 10px var(--accent-glow);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
 .scrubber-tooltip {
@@ -2041,7 +2041,7 @@ svg {
 
 .player-mini-lyrics:hover {
   background: rgba(255, 255, 255, 0.05);
-  border-color: rgba(99, 102, 241, 0.35);
+  border-color: rgba(250, 45, 72, 0.25);
   transform: translateY(-1px);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
 }
@@ -2068,7 +2068,7 @@ svg {
   height: 6px;
   border-radius: 50%;
   background: var(--accent-secondary);
-  box-shadow: 0 0 8px rgba(139, 92, 246, 0.8);
+  box-shadow: 0 0 8px rgba(250, 45, 72, 0.6);
   animation: pulseDot 2s infinite ease-in-out;
 }
 
@@ -2150,8 +2150,8 @@ svg {
 
 .card-ctrl-btn.active {
   color: var(--accent-secondary);
-  background: rgba(139, 92, 246, 0.15);
-  box-shadow: 0 0 12px rgba(139, 92, 246, 0.3);
+  background: rgba(250, 45, 72, 0.12);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
 /* Vibrant Accent Play Circle Centerpiece */
@@ -2166,7 +2166,7 @@ svg {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 4px 20px var(--accent-glow);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
   transition: all var(--t-spring);
 }
 
@@ -2398,7 +2398,7 @@ svg {
 .lyric-line.active {
   color: #ffffff;
   font-size: 1.7rem;
-  text-shadow: 0 0 24px rgba(255, 255, 255, 0.4);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
 }
 
 /* ==========================================================================
@@ -2490,7 +2490,7 @@ svg {
   gap: 24px;
   padding: 32px;
   border-radius: var(--r-xl);
-  background: linear-gradient(135deg, #3f56f6 0%, #151722 100%);
+  background: linear-gradient(135deg, #fa2d48 0%, #151722 100%);
   margin-bottom: 28px;
 }
 
@@ -2640,9 +2640,7 @@ svg {
 }
 
 .accent-text {
-  background: linear-gradient(135deg, #7b8eff 0%, #3f56f6 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
+  color: var(--accent-primary, #fa2d48);
 }
 
 .auth-subtitle {
@@ -2691,7 +2689,7 @@ svg {
   width: 100%;
   padding: 12px 16px;
   border-radius: var(--r-lg);
-  background: linear-gradient(135deg, rgba(63, 86, 246, 0.18) 0%, rgba(99, 102, 241, 0.08) 100%);
+  background: linear-gradient(135deg, rgba(63, 86, 246, 0.18) 0%, rgba(255, 255, 255, 0.05) 100%);
   border: 1px solid rgba(63, 86, 246, 0.45);
   cursor: pointer;
   text-align: left;
@@ -2701,7 +2699,7 @@ svg {
 
 .btn-quick-demo:hover {
   border-color: var(--accent-blue);
-  background: linear-gradient(135deg, rgba(63, 86, 246, 0.32) 0%, rgba(99, 102, 241, 0.16) 100%);
+  background: linear-gradient(135deg, rgba(63, 86, 246, 0.32) 0%, rgba(250, 45, 72, 0.12) 100%);
   transform: translateY(-1px);
   box-shadow: 0 6px 20px rgba(63, 86, 246, 0.3);
 }
@@ -2715,7 +2713,7 @@ svg {
   align-items: center;
   justify-content: center;
   font-size: 1.1rem;
-  box-shadow: 0 0 14px var(--accent-blue-glow);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
   flex-shrink: 0;
 }
 
@@ -3031,7 +3029,7 @@ svg {
   border-radius: var(--r-full);
   font-size: 0.85rem;
   font-weight: 600;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.7), 0 0 16px var(--accent-blue-glow);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.7);
   z-index: 9999;
   opacity: 0;
   pointer-events: none;
@@ -3438,7 +3436,7 @@ svg {
 .neu-menu-btn.active-mode {
   color: var(--accent-primary);
   border-color: var(--accent-primary);
-  box-shadow: 0 0 14px var(--accent-glow-subtle);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
 .neu-menu-btn.awake-mode {
@@ -4060,7 +4058,7 @@ svg {
 
 .neu-scrubber-fill {
   height: 100%;
-  border-radius: 9999px;
+  border-radius: 3px;
   background: #ffffff;
   width: 45%;
   transition: width 0.1s linear;
@@ -4069,7 +4067,7 @@ svg {
 
 [data-theme="neumorphic"] .neu-scrubber-fill {
   background: var(--accent-primary);
-  box-shadow: 0 0 8px var(--accent-glow);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
 }
 
 .neu-scrubber-thumb {
@@ -4141,7 +4139,7 @@ svg {
 .neu-btn-shuffle.active {
   color: var(--accent-primary);
   background: rgba(250, 45, 72, 0.14);
-  box-shadow: 0 0 12px var(--accent-glow-subtle);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
 .neu-ctrl-inner {
@@ -4159,7 +4157,7 @@ svg {
   border-radius: 50%;
   background: #ffffff;
   color: #000000;
-  box-shadow: 0 8px 24px rgba(255, 255, 255, 0.25), 0 0 16px rgba(52, 211, 153, 0.2);
+  box-shadow: 0 8px 24px rgba(255, 255, 255, 0.2);
   border: none;
   display: flex;
   align-items: center;
@@ -4172,7 +4170,7 @@ svg {
 .neu-btn-play:hover {
   transform: scale(1.08);
   background: #ffffff;
-  box-shadow: 0 12px 30px rgba(255, 255, 255, 0.35), 0 0 24px rgba(52, 211, 153, 0.35);
+  box-shadow: 0 12px 30px rgba(255, 255, 255, 0.3);
   color: #000000;
 }
 
@@ -4393,7 +4391,7 @@ svg {
   align-items: center;
   gap: 8px;
   padding: 8px 18px;
-  border-radius: 9999px;
+  border-radius: 12px;
   background: var(--neu-base);
   box-shadow: var(--neu-shadow-raised-sm);
   border: 1px solid rgba(255, 255, 255, 0.7);
@@ -4470,14 +4468,14 @@ svg {
   height: 18px;
   padding: 0 5px;
   border-radius: 9px;
-  background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+  background: #fa2d48;
   color: #ffffff;
   font-size: 10px;
   font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 2px 8px rgba(59, 130, 246, 0.5);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
   pointer-events: none;
   animation: queueBadgePop 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
@@ -4686,7 +4684,7 @@ svg {
   align-items: center;
   gap: 14px;
   padding: 10px 14px;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.12), rgba(139, 92, 246, 0.08));
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.12), rgba(250, 45, 72, 0.06));
   border: 1px solid rgba(59, 130, 246, 0.25);
   border-radius: 14px;
 }
@@ -4949,7 +4947,7 @@ svg {
   color: var(--text-secondary);
   background: rgba(255, 255, 255, 0.05);
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   transition: all var(--t-fast);
 }
@@ -4993,8 +4991,8 @@ svg {
 }
 
 .queue-autoplay-toggle input:checked + .queue-autoplay-slider {
-  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
-  box-shadow: 0 0 10px rgba(99, 102, 241, 0.4);
+  background: #fa2d48;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
 .queue-autoplay-toggle input:checked + .queue-autoplay-slider::before {
@@ -5005,7 +5003,7 @@ svg {
   font-size: 0.7rem;
   font-weight: 700;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: rgba(255, 255, 255, 0.08);
   color: var(--text-secondary);
 }
@@ -5036,10 +5034,10 @@ svg {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 2px 8px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.15), rgba(139, 92, 246, 0.15));
-  border: 1px solid rgba(129, 140, 248, 0.35);
-  color: #818cf8;
+  border-radius: 6px;
+  background: rgba(250, 45, 72, 0.12);
+  border: 1px solid rgba(250, 45, 72, 0.3);
+  color: #fa2d48;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -5072,7 +5070,7 @@ svg {
 
 .queue-auto-row:hover {
   background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(99, 102, 241, 0.3);
+  border-color: rgba(250, 45, 72, 0.2);
   transform: translateX(2px);
 }
 
@@ -5089,7 +5087,7 @@ svg {
 
 .queue-auto-icon {
   font-size: 0.72rem;
-  color: #818cf8;
+  color: #fa2d48;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5129,8 +5127,8 @@ svg {
 .queue-auto-spinner {
   width: 16px;
   height: 16px;
-  border: 2px solid rgba(99, 102, 241, 0.2);
-  border-top-color: #6366f1;
+  border: 2px solid rgba(250, 45, 72, 0.2);
+  border-top-color: #fa2d48;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -5924,7 +5922,8 @@ svg {
   position: absolute;
   top: -4px;
   right: -4px;
-  background: linear-gradient(135deg, #4f46e5, #7c3aed);
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   color: #ffffff;
   font-size: 9px;
   font-weight: 800;
@@ -6019,7 +6018,7 @@ svg {
   object-fit: cover;
   position: relative;
   z-index: 2;
-  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.6), 0 0 60px var(--ambient-soft, rgba(235, 30, 50, 0.35));
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.7);
   transition: transform 0.4s ease, box-shadow 0.4s ease;
 }
 
@@ -6129,7 +6128,7 @@ svg {
   width: 0%;
   background: linear-gradient(90deg, #ffffff, var(--ambient-beam, #ff2a55));
   border-radius: 10px;
-  box-shadow: 0 0 10px var(--ambient-beam, #ff2a55);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
   transition: width 0.25s linear;
 }
 
@@ -6178,13 +6177,13 @@ svg {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 0 24px var(--ambient-glow, rgba(235, 30, 50, 0.75));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   transition: all 0.2s ease;
 }
 
 .cinema-ctrl-play:hover {
   transform: scale(1.08);
-  box-shadow: 0 0 36px var(--ambient-glow, rgba(235, 30, 50, 0.9));
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6);
 }
 
 .cinema-ctrl-play:active {
@@ -6238,33 +6237,33 @@ svg {
   width: 100%;
   padding: 10px 14px;
   margin-bottom: 12px;
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.15) 0%, rgba(139, 92, 246, 0.15) 100%);
-  border: 1px solid rgba(99, 102, 241, 0.3);
+  background: linear-gradient(135deg, rgba(250, 45, 72, 0.12) 0%, rgba(250, 45, 72, 0.08) 100%);
+  border: 1px solid rgba(250, 45, 72, 0.2);
   border-radius: var(--r-md, 12px);
   cursor: pointer;
   text-align: left;
   transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.12);
+  box-shadow: 0 4px 14px rgba(250, 45, 72, 0.1);
 }
 
 .pwa-install-banner:hover {
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.25) 0%, rgba(139, 92, 246, 0.25) 100%);
-  border-color: rgba(99, 102, 241, 0.5);
+  background: linear-gradient(135deg, rgba(250, 45, 72, 0.18) 0%, rgba(250, 45, 72, 0.12) 100%);
+  border-color: rgba(250, 45, 72, 0.4);
   transform: translateY(-2px);
-  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.22);
+  box-shadow: 0 6px 20px rgba(250, 45, 72, 0.18);
 }
 
 .pwa-install-icon {
   width: 32px;
   height: 32px;
   border-radius: 8px;
-  background: var(--accent-gradient, linear-gradient(135deg, #6366f1, #8b5cf6));
+  background: var(--accent-gradient, linear-gradient(135deg, #fa2d48, #ff375f));
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.4);
+  box-shadow: 0 2px 8px rgba(250, 45, 72, 0.3);
 }
 
 .pwa-install-text {
@@ -6287,16 +6286,16 @@ svg {
 
 /* 2. Top Header Install Button */
 .pwa-install-header-btn {
-  color: var(--accent-primary, #6366f1) !important;
-  background: rgba(99, 102, 241, 0.12) !important;
-  border: 1px solid rgba(99, 102, 241, 0.25) !important;
+  color: var(--accent-primary, #fa2d48) !important;
+  background: rgba(250, 45, 72, 0.1) !important;
+  border: 1px solid rgba(250, 45, 72, 0.18) !important;
   position: relative;
 }
 
 .pwa-install-header-btn:hover {
-  background: rgba(99, 102, 241, 0.22) !important;
+  background: rgba(250, 45, 72, 0.18) !important;
   color: #ffffff !important;
-  box-shadow: 0 0 14px var(--accent-glow, rgba(99, 102, 241, 0.45));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
 }
 
 /* 3. Floating Bottom Toast Banner */
@@ -6313,7 +6312,7 @@ svg {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 25px rgba(99, 102, 241, 0.2);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
   border-radius: var(--r-lg, 18px);
   padding: 12px 18px;
   max-width: 480px;
@@ -6394,16 +6393,16 @@ svg {
   font-size: 0.8rem;
   font-weight: 700;
   color: #ffffff;
-  background: var(--accent-gradient, linear-gradient(135deg, #6366f1, #8b5cf6));
+  background: var(--accent-gradient, linear-gradient(135deg, #fa2d48, #ff375f));
   border: none;
   cursor: pointer;
-  box-shadow: 0 4px 14px var(--accent-glow, rgba(99, 102, 241, 0.45));
+  box-shadow: 0 4px 14px var(--accent-glow, rgba(250, 45, 72, 0.35));
   transition: all 0.2s ease;
 }
 
 .pwa-toast-btn-install:hover {
   transform: scale(1.04);
-  box-shadow: 0 6px 18px var(--accent-glow, rgba(99, 102, 241, 0.6));
+  box-shadow: 0 6px 18px var(--accent-glow, rgba(250, 45, 72, 0.4));
 }
 
 /* Standalone PWA Window adjustments */
@@ -6469,7 +6468,7 @@ html.is-electron body {
 }
 
 .titlebar-logo {
-  color: var(--accent-primary, #6366f1);
+  color: var(--accent-primary, #fa2d48);
 }
 
 .desktop-titlebar-track {
@@ -6548,7 +6547,7 @@ html.is-capacitor body {
   background: #14161f;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 18px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6), 0 0 30px rgba(99, 102, 241, 0.15);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
   overflow: hidden;
   transform: translateY(12px) scale(0.98);
   transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
@@ -6576,7 +6575,7 @@ html.is-capacitor body {
 }
 
 .sb-modal-title svg {
-  color: var(--accent-primary, #6366f1);
+  color: var(--accent-primary, #fa2d48);
 }
 
 .sb-modal-close {
@@ -6629,8 +6628,8 @@ html.is-capacitor body {
 }
 
 .sb-input-group input:focus {
-  border-color: var(--accent-primary, #6366f1);
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25);
+  border-color: var(--accent-primary, #fa2d48);
+  box-shadow: 0 0 0 3px rgba(250, 45, 72, 0.18);
 }
 
 .sb-quick-presets {
@@ -6647,7 +6646,7 @@ html.is-capacitor body {
   padding: 5px 10px;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 9999px;
+  border-radius: 8px;
   color: #e2e8f0;
   font-size: 0.75rem;
   cursor: pointer;
@@ -6655,8 +6654,8 @@ html.is-capacitor body {
 }
 
 .preset-pill:hover {
-  background: rgba(99, 102, 241, 0.2);
-  border-color: var(--accent-primary, #6366f1);
+  background: rgba(250, 45, 72, 0.15);
+  border-color: var(--accent-primary, #fa2d48);
   color: #ffffff;
 }
 
@@ -6710,15 +6709,15 @@ html.is-capacitor body {
 }
 
 .sb-btn-primary {
-  background: var(--accent-gradient, linear-gradient(135deg, #6366f1, #8b5cf6));
+  background: var(--accent-gradient, linear-gradient(135deg, #fa2d48, #ff375f));
   border: none;
   color: #ffffff;
-  box-shadow: 0 4px 14px var(--accent-glow, rgba(99, 102, 241, 0.45));
+  box-shadow: 0 4px 14px var(--accent-glow, rgba(250, 45, 72, 0.35));
 }
 
 .sb-btn-primary:hover {
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px var(--accent-glow, rgba(99, 102, 241, 0.6));
+  box-shadow: 0 6px 18px var(--accent-glow, rgba(250, 45, 72, 0.4));
 }
 
 .sb-btn-danger {
@@ -6795,8 +6794,8 @@ html.is-capacitor body {
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  border: 2px solid rgba(99, 102, 241, 0.35);
-  box-shadow: 0 0 40px rgba(99, 102, 241, 0.25);
+  border: 2px solid rgba(250, 45, 72, 0.25);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
   animation: pulseDropRing 3s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
 }
 
@@ -6823,8 +6822,8 @@ html.is-capacitor body {
 .drop-center-card {
   position: relative;
   background: rgba(18, 22, 38, 0.92);
-  border: 2.5px dashed rgba(99, 102, 241, 0.85);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6), 0 0 60px rgba(99, 102, 241, 0.3), inset 0 0 40px rgba(99, 102, 241, 0.12);
+  border: 2.5px dashed rgba(250, 45, 72, 0.6);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
   border-radius: 28px;
   padding: 44px 48px;
   max-width: 620px;
@@ -6852,13 +6851,13 @@ html.is-capacitor body {
   width: 88px;
   height: 88px;
   border-radius: 50%;
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.3), rgba(139, 92, 246, 0.45));
+  background: linear-gradient(135deg, rgba(250, 45, 72, 0.2), rgba(250, 45, 72, 0.35));
   border: 1px solid rgba(255, 255, 255, 0.2);
   display: flex;
   align-items: center;
   justify-content: center;
   color: #ffffff;
-  box-shadow: 0 12px 32px rgba(99, 102, 241, 0.5);
+  box-shadow: 0 12px 32px rgba(250, 45, 72, 0.4);
   margin-bottom: 20px;
   animation: floatDropIcon 2.6s ease-in-out infinite;
 }
@@ -6920,9 +6919,9 @@ html.is-capacitor body {
 .drop-subzone:hover,
 .drop-subzone.drag-hover,
 .drop-subzone.active-zone {
-  background: rgba(99, 102, 241, 0.16);
-  border-color: rgba(99, 102, 241, 0.85);
-  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.3);
+  background: rgba(250, 45, 72, 0.12);
+  border-color: rgba(250, 45, 72, 0.6);
+  box-shadow: 0 6px 20px rgba(250, 45, 72, 0.2);
   transform: translateY(-2px);
 }
 
@@ -6930,7 +6929,7 @@ html.is-capacitor body {
   width: 42px;
   height: 42px;
   border-radius: 12px;
-  background: rgba(99, 102, 241, 0.25);
+  background: rgba(250, 45, 72, 0.18);
   color: #a5b4fc;
   display: flex;
   align-items: center;
@@ -6981,12 +6980,12 @@ html.is-capacitor body {
    ========================================================================== */
 .drop-playlist-nav {
   cursor: pointer;
-  color: var(--accent-primary, #6366f1) !important;
+  color: var(--accent-primary, #fa2d48) !important;
   font-weight: 600;
 }
 
 .drop-playlist-nav:hover {
-  background: rgba(99, 102, 241, 0.12) !important;
+  background: rgba(250, 45, 72, 0.1) !important;
 }
 
 .playlist-action-bar {
@@ -7004,8 +7003,8 @@ html.is-capacitor body {
 .library-drop-banner {
   margin: 18px 0 24px;
   padding: 18px 22px;
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.1), rgba(139, 92, 246, 0.08));
-  border: 1.5px dashed rgba(99, 102, 241, 0.4);
+  background: linear-gradient(135deg, rgba(250, 45, 72, 0.08), rgba(250, 45, 72, 0.06));
+  border: 1.5px dashed rgba(250, 45, 72, 0.3);
   border-radius: 18px;
   display: flex;
   align-items: center;
@@ -7016,8 +7015,8 @@ html.is-capacitor body {
 
 .library-drop-banner:hover {
   border-color: rgba(99, 102, 241, 0.8);
-  box-shadow: 0 8px 28px rgba(99, 102, 241, 0.18);
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.16), rgba(139, 92, 246, 0.12));
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
+  background: linear-gradient(135deg, rgba(250, 45, 72, 0.12), rgba(250, 45, 72, 0.08));
 }
 
 .drop-banner-content {
@@ -7030,13 +7029,13 @@ html.is-capacitor body {
   width: 48px;
   height: 48px;
   border-radius: 14px;
-  background: var(--accent-gradient, linear-gradient(135deg, #6366f1, #8b5cf6));
+  background: var(--accent-gradient, linear-gradient(135deg, #fa2d48, #ff375f));
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.4);
+  box-shadow: 0 6px 18px rgba(250, 45, 72, 0.3);
 }
 
 .drop-banner-info {
@@ -7095,7 +7094,7 @@ html.is-capacitor body {
   border-radius: 22px;
   width: 100%;
   max-width: 580px;
-  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.7), 0 0 40px rgba(99, 102, 241, 0.2);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.7);
   overflow: hidden;
   animation: popDropCard 0.25s cubic-bezier(0.16, 1, 0.3, 1);
   display: flex;
@@ -7120,8 +7119,8 @@ html.is-capacitor body {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: rgba(99, 102, 241, 0.2);
-  color: #818cf8;
+  background: rgba(250, 45, 72, 0.15);
+  color: #fa2d48;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -7162,25 +7161,25 @@ html.is-capacitor body {
 }
 
 .modal-drop-zone {
-  border: 2px dashed rgba(99, 102, 241, 0.5);
+  border: 2px dashed rgba(250, 45, 72, 0.4);
   border-radius: 16px;
   padding: 24px 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  background: rgba(99, 102, 241, 0.04);
+  background: rgba(255, 255, 255, 0.03);
   transition: all 0.2s ease;
 }
 
 .modal-drop-zone.dragover {
-  border-color: #6366f1;
-  background: rgba(99, 102, 241, 0.14);
+  border-color: #fa2d48;
+  background: rgba(250, 45, 72, 0.1);
   transform: scale(1.01);
 }
 
 .drop-zone-svg {
-  color: #818cf8;
+  color: #fa2d48;
   margin-bottom: 12px;
 }
 
@@ -7255,8 +7254,8 @@ html.is-capacitor body {
 .drop-modal-textarea:focus,
 .drop-modal-name-input:focus {
   outline: none;
-  border-color: #6366f1;
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.2);
+  border-color: #fa2d48;
+  box-shadow: 0 0 0 3px rgba(250, 45, 72, 0.15);
 }
 
 .drop-modal-name-input {

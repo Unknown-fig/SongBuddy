@@ -22,7 +22,7 @@ from pydantic import ValidationError
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
+    except (AttributeError, OSError, io.UnsupportedOperation):
         pass
 
 # 1. Load configuration and environment
@@ -400,7 +400,7 @@ def has_valid_netscape_cookies(path_or_content: Optional[Union[Path, str]]) -> b
                 parts = stripped.split("\t")
                 if len(parts) >= 7:
                     return True
-    except Exception:
+    except (OSError, UnicodeDecodeError, ValueError):
         pass
     return False
 
@@ -796,7 +796,8 @@ def get_system_metrics() -> Dict[str, Any]:
         rss_mb = round(mem_info.rss / 1024 / 1024, 2)
         mem_percent = round(process.memory_percent(), 2)
         cpu_perc = round(process.cpu_percent(interval=0.05), 2)
-    except Exception:
+    except (psutil.Error, OSError) as err:
+        logger.debug("Failed to retrieve system metrics: %s", err)
         rss_mb = 0.0
         mem_percent = 0.0
         cpu_perc = 0.0
@@ -982,7 +983,7 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         try:
             post_data = json.loads(body_bytes.decode("utf-8"))
-        except Exception:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             self.send_json_error(400, "Invalid JSON body.")
             return
 
@@ -1212,7 +1213,7 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 if not headers_sent:
                     try:
                         self.send_json_error(500, f"Streaming proxy error: {str(e)}")
-                    except Exception:
+                    except (OSError, BrokenPipeError):
                         pass
                 return
             finally:

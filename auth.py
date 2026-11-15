@@ -89,8 +89,8 @@ class AuthManager:
                             with self._lock:
                                 self._revoked_tokens.add(jti)
                             return True
-            except Exception:
-                pass
+            except (OSError, json.JSONDecodeError, ValueError) as err:
+                logger.debug("Token revocation read failed: %s", err)
 
         return False
 
@@ -174,7 +174,7 @@ class AuthManager:
                     try:
                         with open(self.file_path, "r", encoding="utf-8") as f:
                             existing = json.load(f)
-                    except Exception:
+                    except (OSError, json.JSONDecodeError):
                         existing = {}
                 existing = {k: v for k, v in existing.items() if isinstance(v, (int, float)) and v > now_ts}
                 existing[jti] = expiry_ts
