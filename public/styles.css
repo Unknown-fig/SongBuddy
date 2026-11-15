@@ -3464,12 +3464,15 @@ svg {
   border-left: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  padding: 24px 22px 20px;
+  padding: 20px 20px 18px;
   height: 100vh;
   position: relative;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
   box-shadow: -8px 0 32px rgba(0, 0, 0, 0.6);
   user-select: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
 }
 
 [data-theme="neumorphic"] .neu-player-panel {
@@ -3478,20 +3481,20 @@ svg {
   box-shadow: -4px 0 24px rgba(150, 168, 158, 0.25);
 }
 
-/* 1. Header: Octagonal Badge + "Play Music" + Queue Menu */
+/* 1. Header: Octagonal Badge + "Now Playing" + Queue Menu */
 .neu-panel-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
 
 /* Tactile Octagonal Floating Badge */
 .neu-poly-badge {
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
   background: var(--neu-base);
   box-shadow: var(--neu-shadow-raised-sm);
   border: 1px solid var(--border-card);
@@ -3508,15 +3511,15 @@ svg {
 }
 
 .neu-panel-title {
-  font-size: 1.15rem;
+  font-size: 1.12rem;
   font-weight: 700;
   color: var(--text-primary);
   letter-spacing: -0.2px;
 }
 
 .neu-menu-btn {
-  width: 42px;
-  height: 42px;
+  width: 38px;
+  height: 38px;
   border-radius: 12px;
   background: var(--neu-base);
   box-shadow: var(--neu-shadow-raised-sm);
@@ -3552,98 +3555,579 @@ svg {
   border-color: #d97706;
 }
 
-/* 2. Sunken Circular Disc Well with Floating Polygonal Chips */
+/* ==========================================================================
+   2. PINTEREST "WINTER BEAR" TURNTABLE RECORD PLAYER & STUDIO CONTROLS
+   ========================================================================== */
+
+/* Turntable Stage Container */
+.turntable-stage,
 .neu-artwork-stage {
   position: relative;
-  width: 228px;
-  height: 228px;
-  margin: 6px auto 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.neu-disc-well {
-  width: 216px;
-  height: 216px;
-  border-radius: 50%;
-  background: var(--neu-base);
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.7), 0 0 20px var(--accent-glow-subtle);
-  border: 1px solid var(--border-card);
-  padding: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-  transition: transform 0.4s ease, box-shadow 0.4s ease;
-}
-
-.neu-disc-well:hover {
-  transform: scale(1.03);
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.8), 0 0 30px var(--accent-glow);
-}
-
-.neu-disc-img {
   width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
-  display: block;
-}
-
-/* Floating Polygonal Chips (Equalizer & Lyrics) */
-.neu-floating-chips {
-  position: absolute;
-  right: -12px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  z-index: 5;
-}
-
-.neu-chip-btn {
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: var(--neu-base);
-  box-shadow: var(--neu-shadow-raised-sm);
-  border: 1px solid var(--border-card);
+  max-width: 272px;
+  margin: 2px auto 14px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all var(--t-fast);
 }
 
-.neu-chip-btn:hover {
-  transform: scale(1.08);
-  box-shadow: 0 0 16px var(--accent-glow);
-  border-color: var(--accent-primary);
+/* Turntable Deck Base (Brushed Metallic Titanium Chassis with Rounded Corners) */
+.turntable-deck {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  background: linear-gradient(135deg, #242831 0%, #16181e 50%, #1d2027 100%);
+  border-radius: 26px;
+  position: relative;
+  box-shadow: 
+    0 16px 36px rgba(0, 0, 0, 0.75),
+    inset 0 1px 1px rgba(255, 255, 255, 0.18),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  user-select: none;
+}
+
+[data-theme="neumorphic"] .turntable-deck {
+  background: linear-gradient(135deg, #dce2dd 0%, #c4ccc6 50%, #cdd5cf 100%);
+  box-shadow: 
+    8px 8px 24px rgba(150, 168, 158, 0.4),
+    -8px -8px 24px rgba(255, 255, 255, 0.8),
+    inset 0 1px 1px rgba(255, 255, 255, 0.9),
+    0 0 0 1px rgba(255, 255, 255, 0.6);
+}
+
+/* Fine Anisotropic Brushed Lines on Chassis */
+.turntable-deck::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 26px;
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.015) 0px,
+    rgba(255, 255, 255, 0.015) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Top-Left Monogram Brand Accent */
+.turntable-brand {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  color: var(--text-muted);
+  opacity: 0.5;
+  z-index: 3;
+  transition: opacity 0.2s ease, color 0.2s ease;
+}
+.turntable-brand:hover {
+  opacity: 1;
   color: var(--accent-primary);
 }
 
-.neu-chip-btn:active {
-  transform: scale(0.96);
-  box-shadow: var(--neu-shadow-sunken-sm);
+/* Sunken Circular Platter Well */
+.turntable-platter-well {
+  width: 82%;
+  height: 82%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, #0d0f12 0%, #15171b 72%, #22262e 100%);
+  box-shadow: 
+    inset 0 6px 14px rgba(0, 0, 0, 0.9),
+    inset 0 1px 2px rgba(0, 0, 0, 0.8),
+    0 1px 1px rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 2;
+}
+
+/* Stepped Metallic Rim around Platter */
+.turntable-platter-rim {
+  width: 95%;
+  height: 95%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #2a2d36 0%, #14161a 80%, #0a0b0d 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 
+    0 4px 12px rgba(0, 0, 0, 0.8),
+    inset 0 2px 4px rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+/* The Vinyl Record */
+.turntable-vinyl,
+.neu-disc-well {
+  width: 92%;
+  height: 92%;
+  border-radius: 50%;
+  background: 
+    repeating-radial-gradient(
+      circle at 50% 50%,
+      #131417 0px,
+      #1b1c20 1px,
+      #101114 2px,
+      #18191d 3px,
+      #0e0f11 4px
+    );
+  box-shadow: 
+    0 6px 20px rgba(0, 0, 0, 0.85),
+    inset 0 0 12px rgba(0, 0, 0, 0.9);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: transform 0.4s ease, box-shadow 0.4s ease;
+}
+
+/* Vinyl Sheen Overlay (Dual Reflective Conic Highlight Wedges) */
+.vinyl-sheen-overlay {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 45deg,
+    rgba(255, 255, 255, 0.09) 0deg,
+    transparent 35deg,
+    transparent 145deg,
+    rgba(255, 255, 255, 0.09) 180deg,
+    transparent 215deg,
+    transparent 325deg,
+    rgba(255, 255, 255, 0.09) 360deg
+  );
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Vinyl Record Spin Animation */
+@keyframes spinTurntableVinyl {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.turntable-deck.is-playing .turntable-vinyl,
+.neu-disc-well.is-playing {
+  animation: spinTurntableVinyl 16s linear infinite;
+}
+
+/* Center Album Art Label */
+.vinyl-center-label {
+  width: 50%;
+  height: 50%;
+  border-radius: 50%;
+  position: relative;
+  overflow: hidden;
+  box-shadow: 
+    0 0 0 2px rgba(0, 0, 0, 0.85),
+    0 2px 10px rgba(0, 0, 0, 0.7);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #111;
+}
+
+.vinyl-label-img,
+.neu-disc-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
+}
+
+/* Center Metallic Spindle Hole */
+.vinyl-spindle-hole {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #000 35%, #4a4e58 60%, #8c92a0 85%, #d1d5db 100%);
+  box-shadow: 
+    0 1px 3px rgba(0, 0, 0, 0.9),
+    inset 0 1px 2px rgba(0, 0, 0, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  z-index: 4;
+}
+
+/* Turntable Tonearm Assembly (Stylus / Needle at Top Right) */
+.turntable-tonearm-assembly {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  width: 80px;
+  height: 140px;
+  z-index: 10;
+  pointer-events: none;
+  transform-origin: 52px 24px;
+  transform: rotate(0deg);
+  transition: transform 0.75s cubic-bezier(0.25, 1, 0.5, 1);
+  filter: drop-shadow(4px 10px 8px rgba(0, 0, 0, 0.55));
+}
+
+/* When playing: Tonearm smoothly pivots onto the vinyl grooves */
+.turntable-deck.is-playing .turntable-tonearm-assembly {
+  transform: rotate(26deg);
+}
+
+/* Tonearm Pivot Base */
+.tonearm-pivot-base {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #5a606d 0%, #2b2e36 70%, #15171b 100%);
+  box-shadow: 
+    0 3px 8px rgba(0, 0, 0, 0.7),
+    inset 0 1px 2px rgba(255, 255, 255, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tonearm-pivot-cap {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 40%, #8c92a0 0%, #3a3e48 80%, #22252c 100%);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.4);
+}
+
+/* Cylindrical Counterweight Barrel */
+.tonearm-counterweight {
+  position: absolute;
+  top: -11px;
+  right: 2px;
+  width: 15px;
+  height: 13px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #3a3e48 0%, #767d8c 45%, #2a2d34 100%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+/* Tonearm Metal Tube */
+.tonearm-rod-wrapper {
+  position: absolute;
+  top: 24px;
+  right: 27px;
+  width: 32px;
+  height: 108px;
+}
+
+.tonearm-rod {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 4px;
+  height: 92px;
+  background: linear-gradient(90deg, #626875 0%, #c4cad4 45%, #3d424b 100%);
+  border-radius: 2px;
+  box-shadow: 1px 2px 4px rgba(0, 0, 0, 0.4);
+  transform-origin: top center;
+  transform: rotate(-14deg);
+}
+
+/* Headshell & Cartridge */
+.tonearm-headshell {
+  position: absolute;
+  bottom: 0px;
+  left: 2px;
+  width: 12px;
+  height: 22px;
+  background: linear-gradient(135deg, #2a2d34 0%, #15171b 100%);
+  border-radius: 2px 2px 4px 4px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.6);
+  transform: rotate(-22deg);
+}
+
+.tonearm-cartridge {
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  width: 8px;
+  height: 10px;
+  background: #fa2d48;
+  border-radius: 1px;
+}
+
+.tonearm-stylus {
+  position: absolute;
+  bottom: -3px;
+  left: 4px;
+  width: 2px;
+  height: 4px;
+  background: #ffffff;
+  border-radius: 1px;
+  box-shadow: 0 0 4px #ffffff;
+}
+
+/* Bottom Left: Speed Switch 33 / 45 */
+.turntable-speed-switch {
+  position: absolute;
+  bottom: 12px;
+  left: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  z-index: 3;
+}
+
+.tt-switch-text {
+  font-size: 0.58rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  opacity: 0.55;
+}
+
+.tt-switch-slot {
+  width: 8px;
+  height: 20px;
+  background: #0f1013;
+  border-radius: 4px;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.9);
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 1px 0;
+}
+
+.tt-switch-knob {
+  width: 10px;
+  height: 8px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #4b505c 0%, #202227 100%);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+/* Bottom Right: Pitch Slider */
+.turntable-pitch-slider {
+  position: absolute;
+  bottom: 12px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 3;
+}
+
+.tt-pitch-marks {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 22px;
+  font-size: 0.55rem;
+  color: var(--text-muted);
+  opacity: 0.45;
+  line-height: 1;
+}
+
+.tt-pitch-groove {
+  width: 8px;
+  height: 22px;
+  background: #0f1013;
+  border-radius: 4px;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.9);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tt-pitch-thumb {
+  width: 12px;
+  height: 6px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #4b505c 0%, #1f2126 100%);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+/* ==========================================================================
+   3. TRACK INFORMATION & LIKE BUTTON (PINTEREST SIDE-BY-SIDE LAYOUT)
+   ========================================================================== */
+.pinterest-track-meta,
+.neu-track-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 0 4px;
+  text-align: left;
+}
+
+.track-title-column {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  padding-right: 8px;
+}
+
+.neu-track-title {
+  font-size: 1.32rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  letter-spacing: -0.3px;
+  margin: 0 0 3px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
+}
+
+.track-artist-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  line-height: 1.2;
+}
+
+.neu-track-artist {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.track-badge-pill {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  flex-shrink: 0;
+}
+
+.track-subtitle-info {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  opacity: 0.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Pinterest Heart Button */
+.pinterest-heart-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--t-fast);
+  flex-shrink: 0;
+}
+
+.pinterest-heart-btn:hover {
+  color: var(--text-primary);
+  transform: scale(1.12);
+}
+
+.pinterest-heart-btn.liked {
+  color: #fa2d48;
+  filter: drop-shadow(0 0 10px rgba(250, 45, 72, 0.5));
+  transform: scale(1.08);
+}
+
+.pinterest-heart-btn.liked svg {
+  fill: #fa2d48;
+  stroke: #fa2d48;
+}
+
+/* ==========================================================================
+   4. PINTEREST 5-ICON UTILITY BAR
+   ========================================================================== */
+.pinterest-utility-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 0 2px;
+}
+
+.pinterest-util-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 8px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--t-fast);
+  position: relative;
+}
+
+.pinterest-util-btn:hover {
+  color: var(--text-primary);
+  transform: translateY(-2px);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.pinterest-eq-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.eq-status-tag {
+  font-size: 0.58rem;
+  font-weight: 800;
+  color: var(--accent-primary);
+  letter-spacing: 0.4px;
 }
 
 /* Equalizer animated mini bars */
 .neu-eq-bars {
   display: flex;
   align-items: flex-end;
-  gap: 3px;
-  height: 16px;
+  gap: 2.5px;
+  height: 14px;
 }
 
 .neu-eq-bars .eq-bar {
-  width: 3px;
+  width: 2.5px;
   background: var(--accent-primary);
   border-radius: 2px;
-  height: 8px;
+  height: 7px;
+  transition: height 0.2s ease;
 }
 
 .chip-equalizer.playing .eq-bar.bar-1 { animation: neuEq 1.1s infinite ease-in-out; }
@@ -3652,140 +4136,95 @@ svg {
 .chip-equalizer.playing .eq-bar.bar-4 { animation: neuEq 0.8s infinite ease-in-out 0.1s; }
 
 @keyframes neuEq {
-  0%, 100% { height: 4px; }
-  50% { height: 16px; }
+  0%, 100% { height: 3px; }
+  50% { height: 14px; }
 }
 
-/* 3. Track Information */
-.neu-track-meta {
-  text-align: center;
-  margin-bottom: 14px;
-  width: 100%;
-}
-
-.neu-track-title {
-  font-size: 1.25rem;
-  font-weight: 800;
-  color: var(--text-primary);
-  letter-spacing: -0.3px;
-  margin-bottom: 3px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.neu-track-artist {
-  font-size: 0.88rem;
-  font-weight: 500;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 4. Sunken Inset Scrubber Pill */
+/* ==========================================================================
+   5. PINTEREST SCRUBBER & TIMESTAMPS
+   ========================================================================== */
+.pinterest-scrubber-section,
 .neu-scrubber-section {
   width: 100%;
   padding: 0 4px;
-  margin-bottom: 8px;
-}
-
-.neu-time-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 6px;
-}
-
-.neu-time-text {
-  font-size: 0.74rem;
-  font-weight: 700;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
+  margin-bottom: 12px;
 }
 
 .neu-scrubber-groove {
-  height: 10px;
+  height: 5px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
-  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5);
   position: relative;
   cursor: pointer;
-  padding: 1px;
+  padding: 0;
   user-select: none;
+  touch-action: none;
 }
 
 [data-theme="neumorphic"] .neu-scrubber-groove {
-  height: 14px;
-  background: var(--neu-base);
-  box-shadow: var(--neu-shadow-sunken-sm);
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  padding: 2px;
+  background: rgba(0, 0, 0, 0.12);
+  box-shadow: inset 0 1px 3px rgba(150, 168, 158, 0.5);
 }
 
 .neu-scrubber-fill {
   height: 100%;
   border-radius: 9999px;
-  background: var(--accent-gradient);
+  background: #ffffff;
   width: 45%;
   transition: width 0.1s linear;
-  box-shadow: 0 0 10px var(--accent-glow);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.4);
+}
+
+[data-theme="neumorphic"] .neu-scrubber-fill {
+  background: var(--accent-primary);
+  box-shadow: 0 0 8px var(--accent-glow);
 }
 
 .neu-scrubber-thumb {
   position: absolute;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
   border: none;
   pointer-events: none;
 }
 
-/* 5. Sub Actions Row (Share & Heart) */
-.neu-sub-row {
-  display: flex;
-  justify-content: flex-end;
-  gap: 14px;
-  width: 100%;
-  padding: 0 8px;
-  margin-bottom: 16px;
+[data-theme="neumorphic"] .neu-scrubber-thumb {
+  background: var(--accent-primary);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
-.neu-sub-btn {
-  background: none;
-  border: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  padding: 4px;
-  transition: all var(--t-fast);
+.neu-time-row {
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  justify-content: center;
+  margin-top: 6px;
 }
 
-.neu-sub-btn:hover {
-  color: var(--text-primary);
-  transform: scale(1.15);
+.neu-time-text {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
 }
 
-.neu-sub-btn.liked {
-  color: var(--accent-primary);
-  filter: drop-shadow(0 0 8px var(--accent-glow));
-}
-
-/* 6. Concentric Tactile Playback Controls */
+/* ==========================================================================
+   6. PINTEREST 5-BUTTON TRANSPORT CONTROLS ROW
+   ========================================================================== */
+.pinterest-controls-row,
 .neu-controls-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: 0 6px;
-  margin-bottom: 18px;
+  padding: 0 4px;
+  margin-bottom: 16px;
 }
 
 .neu-ctrl-btn {
@@ -3796,67 +4235,40 @@ svg {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all var(--t-spring);
-}
-
-.neu-btn-repeat, .neu-btn-shuffle {
   color: var(--text-muted);
+  transition: all var(--t-spring);
   padding: 8px;
   border-radius: 50%;
 }
 
-.neu-btn-repeat:hover, .neu-btn-shuffle:hover {
+.neu-ctrl-btn:hover {
   color: var(--text-primary);
-  transform: scale(1.12);
+  transform: scale(1.1);
 }
 
-.neu-btn-repeat.active, .neu-btn-shuffle.active {
+.neu-btn-repeat.active,
+.neu-btn-shuffle.active {
   color: var(--accent-primary);
-  background: rgba(250, 45, 72, 0.15);
+  background: rgba(250, 45, 72, 0.14);
   box-shadow: 0 0 12px var(--accent-glow-subtle);
 }
 
-/* Previous & Next: Concentric Discs */
-.neu-btn-prev, .neu-btn-next {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  background: var(--neu-base);
-  box-shadow: var(--neu-shadow-raised-sm);
-  border: 1px solid var(--border-card);
-  position: relative;
-}
-
 .neu-ctrl-inner {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-primary);
-  transition: all var(--t-fast);
+  color: inherit;
 }
 
-.neu-btn-prev:hover, .neu-btn-next:hover {
-  transform: scale(1.08);
-  box-shadow: var(--neu-shadow-raised);
-  border-color: var(--border-highlight);
-}
-
-.neu-btn-prev:active .neu-ctrl-inner, .neu-btn-next:active .neu-ctrl-inner {
-  transform: scale(0.92);
-}
-
-/* Center Play/Pause Button: Apple Music High-Contrast Disc */
+/* Center Play/Pause Button: High-Contrast Hero Disc with Soft Glow */
+.pinterest-btn-play,
 .neu-btn-play {
   width: 66px;
   height: 66px;
   border-radius: 50%;
   background: #ffffff;
   color: #000000;
-  box-shadow: 0 10px 28px rgba(255, 255, 255, 0.25), 0 0 20px var(--accent-glow-subtle);
+  box-shadow: 0 8px 24px rgba(255, 255, 255, 0.25), 0 0 16px rgba(52, 211, 153, 0.2);
   border: none;
   display: flex;
   align-items: center;
@@ -3865,27 +4277,47 @@ svg {
   transition: all var(--t-spring);
 }
 
+.pinterest-btn-play:hover,
+.neu-btn-play:hover {
+  transform: scale(1.08);
+  background: #ffffff;
+  box-shadow: 0 12px 30px rgba(255, 255, 255, 0.35), 0 0 24px rgba(52, 211, 153, 0.35);
+  color: #000000;
+}
+
+[data-theme="neumorphic"] .pinterest-btn-play,
+[data-theme="neumorphic"] .neu-btn-play {
+  background: var(--accent-primary);
+  color: #ffffff;
+  box-shadow: 0 8px 20px var(--accent-glow);
+}
+
 .neu-play-rim, .neu-play-center {
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  background: transparent;
-  box-shadow: none;
   display: flex;
   align-items: center;
   justify-content: center;
   color: inherit;
 }
 
-.neu-btn-play:hover {
-  transform: scale(1.08);
-  background: var(--accent-primary);
-  color: #ffffff;
-  box-shadow: 0 12px 34px var(--accent-glow);
+/* Queue Button in Controls Row */
+.neu-btn-queue-row {
+  position: relative;
 }
 
-.neu-btn-play:active {
-  transform: scale(0.96);
+/* Ambient Subtle Gradient Wash at Bottom of Panel (Matching Pinterest Atmosphere) */
+.neu-player-panel::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 220px;
+  background: radial-gradient(ellipse 95% 60% at 50% 100%, rgba(52, 211, 153, 0.12) 0%, rgba(16, 185, 129, 0.04) 50%, transparent 80%);
+  pointer-events: none;
+  z-index: 0;
 }
 
 /* 7. Floating Bottom Dock */
@@ -4284,6 +4716,42 @@ svg {
   background: rgba(239, 68, 68, 0.15);
   border-color: rgba(239, 68, 68, 0.3);
   color: #ef4444;
+}
+
+.btn-clear-auto-queue {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-secondary);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--t-fast);
+}
+
+.btn-clear-auto-queue:hover {
+  background: rgba(239, 68, 68, 0.18);
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.queue-item-remove-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--t-fast);
+}
+
+.queue-item-remove-btn:hover {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.15);
 }
 
 [data-theme="neumorphic"] .btn-clear-queue {
@@ -4964,7 +5432,7 @@ svg {
   .neu-panel-title {
     font-size: 1.18rem;
     font-weight: 700;
-    color: #2d3748;
+    color: var(--text-primary);
   }
 
   .neu-menu-btn {
@@ -4972,11 +5440,12 @@ svg {
     height: 40px;
   }
 
-  /* 2. Sunken Disc Well & Floating Action Chips */
+  /* 2. Turntable Record Player & Artwork Stage */
+  .turntable-stage,
   .neu-artwork-stage {
     position: relative;
-    width: clamp(170px, 48vw, 220px);
-    height: clamp(170px, 48vw, 220px);
+    width: clamp(210px, 66vw, 290px);
+    height: clamp(210px, 66vw, 290px);
     margin: 4px auto 12px;
     display: flex;
     align-items: center;
@@ -4984,79 +5453,61 @@ svg {
     flex-shrink: 0;
   }
 
-  .neu-disc-well {
-    width: 100%;
-    height: 100%;
-    border-radius: 50%;
-    background: var(--neu-base);
-    box-shadow: var(--neu-shadow-disc), 3px 3px 8px rgba(150, 168, 158, 0.25);
-    padding: 8px;
+  /* 3. Track Metadata & Like Button */
+  .pinterest-track-meta,
+  .neu-track-meta {
     display: flex;
     align-items: center;
-    justify-content: center;
-  }
-
-  .neu-disc-img {
+    justify-content: space-between;
+    text-align: left;
+    margin-bottom: 8px;
     width: 100%;
-    height: 100%;
-    border-radius: 50%;
-    object-fit: cover;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
-    display: block;
-  }
-
-  .neu-floating-chips {
-    position: absolute;
-    right: -10px;
-    top: 50%;
-    transform: translateY(-50%);
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    z-index: 5;
-  }
-
-  .neu-chip-btn {
-    width: 40px;
-    height: 40px;
-    border-radius: 12px;
-  }
-
-  /* 3. Track Metadata */
-  .neu-track-meta {
-    text-align: center;
-    margin-bottom: 6px;
-    width: 100%;
-    padding: 0 12px;
+    padding: 0 8px;
     flex-shrink: 0;
   }
 
   .neu-track-title {
-    font-size: 1.25rem;
+    font-size: 1.3rem;
     font-weight: 800;
-    color: #2d3748;
+    color: var(--text-primary);
     letter-spacing: -0.3px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    line-height: 1.3;
+    line-height: 1.25;
     margin-bottom: 2px;
   }
 
   .neu-track-artist {
     font-size: 0.88rem;
     font-weight: 500;
-    color: #64748b;
+    color: var(--text-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  /* 4. Scrubber Section */
+  /* 4. Pinterest 5-Icon Utility Row */
+  .pinterest-utility-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    width: 100%;
+    margin-bottom: 8px;
+    padding: 0 4px;
+    flex-shrink: 0;
+  }
+
+  .pinterest-util-btn {
+    padding: 8px;
+  }
+
+  /* 5. Scrubber Section */
+  .pinterest-scrubber-section,
   .neu-scrubber-section {
     width: 100%;
-    padding: 0 4px;
-    margin-bottom: 4px;
+    padding: 0 6px;
+    margin-bottom: 6px;
     flex-shrink: 0;
   }
 
@@ -5064,50 +5515,23 @@ svg {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 4px;
+    margin-top: 4px;
   }
 
   .neu-time-text {
-    font-size: 0.76rem;
-    font-weight: 700;
-    color: #64748b;
-  }
-
-  .neu-scrubber-groove {
-    height: 14px;
-    border-radius: 9999px;
-    background: var(--neu-base);
-    box-shadow: var(--neu-shadow-sunken-sm);
-    border: 1px solid rgba(255, 255, 255, 0.4);
-    position: relative;
-    cursor: pointer;
-    padding: 2px;
-    user-select: none;
-    touch-action: none;
-  }
-
-  /* 5. Sub Actions Row (Share & Heart) */
-  .neu-sub-row {
-    display: flex;
-    justify-content: flex-end;
-    gap: 16px;
-    width: 100%;
-    padding: 0 8px;
-    margin-bottom: 8px;
-    flex-shrink: 0;
-  }
-
-  .neu-sub-btn {
-    padding: 4px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--text-muted);
   }
 
   /* 6. Playback Controls Row */
+  .pinterest-controls-row,
   .neu-controls-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    padding: 0 4px;
+    padding: 0 6px;
     margin-bottom: 12px;
     flex-shrink: 0;
   }
@@ -5122,6 +5546,7 @@ svg {
     height: 36px;
   }
 
+  .pinterest-btn-play,
   .neu-btn-play {
     width: 66px;
     height: 66px;
@@ -5213,14 +5638,18 @@ svg {
 
 /* ---- Extra Compact Phone Height (<= 700px) ---- */
 @media (max-width: 768px) and (max-height: 700px) {
+  .turntable-stage,
   .neu-artwork-stage {
-    width: clamp(140px, 34vh, 175px) !important;
-    height: clamp(140px, 34vh, 175px) !important;
+    width: clamp(150px, 34vh, 190px) !important;
+    height: clamp(150px, 34vh, 190px) !important;
     margin: 2px auto 6px !important;
   }
+  .pinterest-track-meta,
   .neu-track-meta { margin-bottom: 4px !important; }
-  .neu-sub-row { margin-bottom: 4px !important; }
+  .pinterest-utility-row { margin-bottom: 4px !important; }
+  .pinterest-controls-row,
   .neu-controls-row { margin-bottom: 6px !important; }
+  .pinterest-btn-play,
   .neu-btn-play { width: 58px !important; height: 58px !important; }
   .neu-play-rim { width: 46px !important; height: 46px !important; }
   .neu-play-center { width: 34px !important; height: 34px !important; }
