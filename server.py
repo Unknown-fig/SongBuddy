@@ -620,104 +620,122 @@ def search_tracks(query: str, limit: int = 15) -> List[Dict[str, Any]]:
         SEARCH_CACHE.set(cache_key, tracks)
         return tracks
 
-def fetch_automix_radio(video_id: str) -> List[Dict[str, Any]]:
-    """Fetches YouTube Music Automix queue with intelligent fallback."""
-    cached = RADIO_CACHE.get(video_id)
-    if cached:
-        return cached
+def fetch_automix_radio(
+    video_id: str,
+    exclude_ids: Optional[List[str]] = None,
+    seed_artist: Optional[str] = None,
+    seed_title: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """Fetches YouTube Music Automix queue with intelligent fallback and session deduplication."""
+    exclude_set = set(exclude_ids or [])
+    exclude_set.add(video_id)
 
-    url = "https://music.youtube.com/youtubei/v1/next"
-    payload = {
-        "context": {
-            "client": {
-                "clientName": "WEB_REMIX",
-                "clientVersion": "1.20241101.01.00",
-                "hl": "en"
-            }
-        },
-        "playlistId": f"RDAMVM{video_id}",
-        "videoId": video_id,
-        "enablePersistentPlaylistPanel": True
-    }
-    headers = {
-        "Content-Type": "application/json",
-        "User-Agent": USER_AGENT
-    }
+    tracks = RADIO_CACHE.get(video_id)
+    if not tracks:
+        url = "https://music.youtube.com/youtubei/v1/next"
+        payload = {
+            "context": {
+                "client": {
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": "1.20241101.01.00",
+                    "hl": "en"
+                }
+            },
+            "playlistId": f"RDAMVM{video_id}",
+            "videoId": video_id,
+            "enablePersistentPlaylistPanel": True
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT
+        }
 
-    tracks = []
-    try:
-        resp = requests.post(url, json=payload, headers=headers, timeout=(5.0, 10.0))
-        if resp.status_code == 200:
-            data = resp.json()
-            tabs = data.get("contents", {}).get("singleColumnMusicWatchNextResultsRenderer", {})\
-                       .get("tabbedRenderer", {}).get("watchNextTabbedResultsRenderer", {}).get("tabs", [])
-            
-            if not tabs:
-                logger.warning(f"InnerTube response missing expected tabs for {video_id}.")
-            else:
-                panel = tabs[0].get("tabRenderer", {}).get("content", {})\
-                               .get("musicQueueRenderer", {}).get("content", {})\
-                               .get("playlistPanelRenderer", {})
-                items = panel.get("contents", [])
-                for it in items:
-                    v = it.get("playlistPanelVideoRenderer")
-                    if not v:
-                        continue
-                    item_id = v.get("videoId")
-                    if not item_id:
-                        continue
+        raw_tracks = []
+        try:
+            resp = requests.post(url, json=payload, headers=headers, timeout=(5.0, 10.0))
+            if resp.status_code == 200:
+                data = resp.json()
+                tabs = data.get("contents", {}).get("singleColumnMusicWatchNextResultsRenderer", {})\
+                           .get("tabbedRenderer", {}).get("watchNextTabbedResultsRenderer", {}).get("tabs", [])
+                
+                if not tabs:
+                    logger.warning(f"InnerTube response missing expected tabs for {video_id}.")
+                else:
+                    panel = tabs[0].get("tabRenderer", {}).get("content", {})\
+                                   .get("musicQueueRenderer", {}).get("content", {})\
+                                   .get("playlistPanelRenderer", {})
+                    items = panel.get("contents", [])
+                    for it in items:
+                        v = it.get("playlistPanelVideoRenderer")
+                        if not v:
+                            continue
+                        item_id = v.get("videoId")
+                        if not item_id:
+                            continue
 
-                    title_runs = v.get("title", {}).get("runs", [])
-                    raw_title = title_runs[0].get("text", "Unknown Track") if title_runs else "Unknown Track"
-                    
-                    short_byline = v.get("shortBylineText", {}).get("runs", [])
-                    raw_artist = short_byline[0].get("text", "Unknown Artist") if short_byline else "Unknown Artist"
-                    cleaned_title, cleaned_artist = clean_track_title(raw_title, raw_artist)
+                        title_runs = v.get("title", {}).get("runs", [])
+                        raw_title = title_runs[0].get("text", "Unknown Track") if title_runs else "Unknown Track"
+                        
+                        short_byline = v.get("shortBylineText", {}).get("runs", [])
+                        raw_artist = short_byline[0].get("text", "Unknown Artist") if short_byline else "Unknown Artist"
+                        cleaned_title, cleaned_artist = clean_track_title(raw_title, raw_artist)
 
-                    dur_text = v.get("lengthText", {}).get("runs", [{}])[0].get("text", "")
-                    sec = 0
-                    if ":" in dur_text:
-                        parts = dur_text.split(":")
-                        if len(parts) == 2:
-                            sec = int(parts[0]) * 60 + int(parts[1])
-                        elif len(parts) == 3:
-                            sec = int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
+                        dur_text = v.get("lengthText", {}).get("runs", [{}])[0].get("text", "")
+                        sec = 0
+                        if ":" in dur_text:
+                            parts = dur_text.split(":")
+                            if len(parts) == 2:
+                                sec = int(parts[0]) * 60 + int(parts[1])
+                            elif len(parts) == 3:
+                                sec = int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
 
-                    thumbs = v.get("thumbnail", {}).get("thumbnails", [])
-                    thumb_url = thumbs[-1].get("url") if thumbs else f"https://i.ytimg.com/vi/{item_id}/hqdefault.jpg"
+                        thumbs = v.get("thumbnail", {}).get("thumbnails", [])
+                        thumb_url = thumbs[-1].get("url") if thumbs else f"https://i.ytimg.com/vi/{item_id}/hqdefault.jpg"
 
-                    tracks.append({
-                        "id": item_id,
-                        "title": cleaned_title,
-                        "artist": cleaned_artist,
-                        "duration": sec,
-                        "duration_formatted": dur_text or format_duration(sec),
-                        "thumbnail": thumb_url
-                    })
+                        raw_tracks.append({
+                            "id": item_id,
+                            "title": cleaned_title,
+                            "artist": cleaned_artist,
+                            "duration": sec,
+                            "duration_formatted": dur_text or format_duration(sec),
+                            "thumbnail": thumb_url
+                        })
 
-    except Exception as e:
-        logger.error(f"Error fetching YouTube Music Automix for {video_id}: {e}")
+        except Exception as e:
+            logger.error(f"Error fetching YouTube Music Automix for {video_id}: {e}")
 
-    # Exclude seed video itself from recommendations so autoplay won't immediately repeat the current track
-    tracks = [t for t in tracks if t.get("id") and t.get("id") != video_id]
+        # Exclude seed video itself from recommendations so autoplay won't immediately repeat the current track
+        raw_tracks = [t for t in raw_tracks if t.get("id") and t.get("id") != video_id]
 
-    # Deduplicate tracks while preserving order
-    seen_ids = set()
-    deduped_tracks = []
-    for t in tracks:
-        tid = t.get("id")
-        if tid and tid not in seen_ids:
-            seen_ids.add(tid)
-            deduped_tracks.append(t)
-    tracks = deduped_tracks
+        # Deduplicate tracks while preserving order
+        seen_ids = set()
+        deduped_tracks = []
+        for t in raw_tracks:
+            tid = t.get("id")
+            if tid and tid not in seen_ids:
+                seen_ids.add(tid)
+                deduped_tracks.append(t)
+        tracks = deduped_tracks
+        RADIO_CACHE.set(video_id, tracks)
 
-    if len(tracks) < 5:
-        logger.info(f"Automix yielded only {len(tracks)} tracks. Falling back to discovery search.")
-        fallback_tracks = search_tracks("Best Trending Music Hits", limit=20)
-        tracks = tracks + [t for t in fallback_tracks if t["id"] not in [x["id"] for x in tracks] and t["id"] != video_id]
+    # Filter out excluded/already played IDs
+    filtered_tracks = [t for t in tracks if t.get("id") and t.get("id") not in exclude_set]
 
-    RADIO_CACHE.set(video_id, tracks)
-    return tracks
+    # If filtered tracks are too few (< 6), dynamically fetch fresh related tracks
+    if len(filtered_tracks) < 6:
+        query = f"{seed_artist} top songs" if seed_artist else (f"{seed_title} similar" if seed_title else "Best Trending Music Hits")
+        try:
+            fallback = search_tracks(query, limit=20)
+            existing_ids = set(t.get("id") for t in filtered_tracks).union(exclude_set)
+            for ft in fallback:
+                fid = ft.get("id")
+                if fid and fid not in existing_ids:
+                    existing_ids.add(fid)
+                    filtered_tracks.append(ft)
+        except Exception as fb_err:
+            logger.warning(f"Fallback search error in fetch_automix_radio: {fb_err}")
+
+    return filtered_tracks
 
 def fetch_lyrics(track_title: str, artist_name: str, duration: Optional[float] = None) -> Dict[str, Any]:
     """Fetches synchronized lyrics from LRCLIB with 2-tier query resolution."""
@@ -1086,9 +1104,18 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         # 3. API: Automix Radio / Up Next Recommendations
         elif path == "/api/radio":
             vid = params.get("id", [""])[0]
+            artist = params.get("artist", [""])[0]
+            title = params.get("title", [""])[0]
+            exclude_raw = params.get("exclude", [""])[0]
+            exclude_ids = [x.strip() for x in exclude_raw.split(",") if x.strip()]
             try:
                 validator = VideoIDValidator(id=vid)
-                tracks = fetch_automix_radio(validator.id)
+                tracks = fetch_automix_radio(
+                    validator.id,
+                    exclude_ids=exclude_ids,
+                    seed_artist=artist,
+                    seed_title=title
+                )
                 self.send_json_response(tracks)
             except ValidationError:
                 self.send_json_error(400, "Invalid YouTube video ID parameter format.")
