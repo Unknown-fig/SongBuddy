@@ -1,10 +1,9 @@
-# 🚀 SongBuddy Production Deployment Guide
+# SongBuddy Production Deployment Guide
 
 This document provides complete instructions for deploying SongBuddy in a hardened, containerized, production environment with TLS/HTTPS, automated health checks, reverse proxy routing, and structured logging.
 
----
 
-## 📋 Production Architecture Overview
+## Production Architecture Overview
 
 ```text
        Internet Traffic (Clients / Browsers / AI Agents)
@@ -32,9 +31,8 @@ This document provides complete instructions for deploying SongBuddy in a harden
      └─────────────────────────────────────────────────┘
 ```
 
----
 
-## 🛠 Option 1: Docker Compose with Nginx (Recommended)
+## Option 1: Docker Compose with Nginx (Recommended)
 
 This is the standard, zero-downtime deployment method.
 
@@ -81,9 +79,8 @@ Verify containers are healthy:
 docker compose -f docker-compose.prod.yml ps
 ```
 
----
 
-## 🔒 Option 2: Native Linux Host Deployment with Systemd
+## Option 2: Native Linux Host Deployment with Systemd
 
 For bare-metal or single-VM deployments without Docker.
 
@@ -143,71 +140,69 @@ sudo systemctl enable --now songbuddy
 sudo systemctl status songbuddy
 ```
 
----
 
-## ⚡ Option 3: Deploy to Vercel (Serverless Cloud)
+## Option 3: Deploy to Vercel (Serverless Cloud)
 
 SongBuddy is configured for **Vercel** with a hybrid edge static frontend and Python serverless API architecture.
 
 ### Architecture on Vercel
-- **Frontend**: Served globally via Vercel's Edge CDN directly from [`public/`](public/) with instant loading and 0ms cold start.
-- **Backend API**: Handled by Python Serverless Functions in [`api/index.py`](api/index.py) via [`vercel.json`](vercel.json).
-- **Audio Streaming Optimization**: In serverless environments, `/api/stream` issues an `HTTP 307 Temporary Redirect` to YouTube/Google's CDN audio bitstream, allowing browsers to stream full-length tracks with HTTP Range seeking while completely bypassing Vercel's 10-second serverless execution limits.
+- Frontend is served globally via Vercel's Edge CDN directly from [`public/`](public/) with instant loading and 0ms cold start.
+- Backend API is handled by Python Serverless Functions in [`api/index.py`](api/index.py) via [`vercel.json`](vercel.json).
+- Audio streaming optimization: in serverless environments, `/api/stream` issues an `HTTP 307 Temporary Redirect` to YouTube/Google's CDN audio bitstream, allowing browsers to stream full-length tracks with HTTP Range seeking while completely bypassing Vercel's 10-second serverless execution limits.
 
 ### Method A: Deploy via GitHub (Recommended)
 
-1. **Push to GitHub**:
+1. Push the repository to GitHub:
    ```bash
    git remote add origin https://github.com/<your-username>/songbuddy.git
    git branch -M main
    git push -u origin main
    ```
-2. **Import into Vercel**:
+2. Import the repository into Vercel:
    - Go to [vercel.com/new](https://vercel.com/new).
    - Select your **`songbuddy`** repository and click **Import**.
    - Under **Environment Variables**, optionally add:
      - `SECRET_KEY`: High-entropy 32-character token
      - `SPOTIPY_CLIENT_ID`: (Optional) Spotify Client ID
      - `SPOTIPY_CLIENT_SECRET`: (Optional) Spotify Client Secret
-3. **Deploy**:
+3. Run the initial deployment:
    - Click **Deploy**. Vercel will build and assign your live production URL (e.g. `https://songbuddy.vercel.app`).
 
 ### Method B: Deploy via Vercel CLI
 
-1. **Login to Vercel** in your terminal:
+1. Authenticate with Vercel CLI in your terminal:
    ```bash
    npx vercel login
    ```
-2. **Deploy to Preview**:
+2. Deploy a preview build:
    ```bash
    npx vercel
    ```
-3. **Deploy to Production**:
+3. Deploy to production:
    ```bash
    npx vercel --prod
    ```
 
-### 🔒 Persistent User Storage & Authentication on Vercel
+### Persistent User Storage & Authentication on Vercel
 
 Serverless functions on Vercel are ephemeral and recycle containers regularly. To guarantee that user registrations (`/api/auth/register`) persist across cold starts:
 
-1. **1-Click Vercel KV Storage (Recommended)**:
+1. Provision Vercel KV storage:
    - In your Vercel project dashboard, navigate to the **Storage** tab.
-   - Click **Create Database** → Select **KV** (Serverless Redis powered by Upstash).
+   - Click **Create Database** -> Select **KV** (Serverless Redis powered by Upstash).
    - Click **Connect Project** to link it to your `songbuddy` project.
    - *SongBuddy automatically detects `KV_REST_API_URL` and `KV_REST_API_TOKEN` and persists registered accounts across all global edge instances!*
 
-2. **JWT Secret Protection**:
+2. Configure the JWT secret:
    - `SECRET_KEY` is configured as a production secret in Vercel (`vercel env add SECRET_KEY production`).
    - If missing, SongBuddy derives a stable deployment key rather than an ephemeral random token, preventing random user session logouts.
 
-3. **Demo Account Hardening**:
+3. Demo account behavior in production:
    - In production (`ENVIRONMENT=production` or on Vercel), hardcoded demo accounts (`dave` / `SongBuddy2026!`) are **strictly disabled by default**.
    - To enable demo accounts for testing in preview, explicitly set `ENABLE_DEMO_ACCOUNT=true` in your environment variables.
 
----
 
-## 📜 SSL / TLS Certificate Setup with Let's Encrypt
+## SSL / TLS Certificate Setup with Let's Encrypt
 
 To obtain a free, auto-renewing SSL certificate with Certbot:
 
@@ -218,9 +213,8 @@ sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
 
 Certbot automatically handles certificate generation and sets up renewal cron timers.
 
----
 
-## 📊 Environment Variables Reference
+## Environment Variables Reference
 
 | Variable | Default | Description |
 |---|---|---|
@@ -242,16 +236,15 @@ Certbot automatically handles certificate generation and sets up renewal cron ti
 | `YOUTUBE_COOKIES_B64` | `None` | Base64-encoded Netscape cookie string (prevents newline/tab mangling). |
 | `YOUTUBE_PROXY` | `None` | HTTP/HTTPS residential/datacenter proxy URL for YouTube extraction. |
 
----
 
-### 🍪 Configuring YouTube Cookies for Vercel / Cloud Datacenters
+### Configuring YouTube Cookies for Vercel / Cloud Datacenters
 
 YouTube blocks unauthenticated requests from commercial cloud datacenter IP ranges (AWS Lambda on Vercel, GCP, Azure) with *"Sign in to confirm you're not a bot"*. To enable live YouTube stream resolution on Vercel:
 
-1. **Export YouTube Cookies**:
+1. Export cookies from a browser:
    - Open Chrome, Brave, or Firefox and go to [youtube.com](https://www.youtube.com).
    - Use the open-source extension **"Get cookies.txt LOCALLY"** or **"Cookie-Editor"** to export cookies for `youtube.com` in **Netscape HTTP Cookie format**.
-2. **Encode to Base64 (Recommended for Cloud Dashboards)**:
+2. Encode the cookie file as base64:
    - In terminal:
      ```bash
      # Linux / macOS:
@@ -260,15 +253,14 @@ YouTube blocks unauthenticated requests from commercial cloud datacenter IP rang
      # Windows PowerShell:
      [Convert]::ToBase64String([IO.File]::ReadAllBytes("cookies.txt"))
      ```
-3. **Add to Vercel Environment Variables**:
-   - Go to your Vercel Project ➔ **Settings** ➔ **Environment Variables**.
+3. Add the cookie variable to Vercel:
+   - Go to your Vercel Project -> **Settings** -> **Environment Variables**.
    - Add variable name: `YOUTUBE_COOKIES_B64` (paste the base64 string), or `YOUTUBE_COOKIES` (paste the raw cookies).
    - Select targets: **Production**, **Preview**, **Development**.
    - Save and redeploy!
 
----
 
-## 🔍 Observability & Health Monitoring
+## Observability & Health Monitoring
 
 SongBuddy exposes a dedicated observability endpoint at `/api/health`:
 
@@ -301,9 +293,8 @@ Use this endpoint for:
 - AWS ALB / Cloudflare Health Monitors
 - Prometheus Blackbox Exporter or Uptime Kuma
 
----
 
-## 🧪 Testing Before Deployment
+## Testing Before Deployment
 
 Always run the test suite prior to deploying new releases:
 

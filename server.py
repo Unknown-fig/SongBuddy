@@ -159,7 +159,6 @@ class BoundedLRUCache:
             entry = self._cache.pop(key, None)
             return entry[0] if entry is not None else default
 
-# Initialize bounded caches & persistent components
 STREAM_CACHE = BoundedLRUCache(capacity=200, default_ttl=4 * 3600)   # 4h TTL
 RADIO_CACHE = BoundedLRUCache(capacity=100, default_ttl=2 * 3600)    # 2h TTL
 SEARCH_CACHE = BoundedLRUCache(capacity=200, default_ttl=3600)       # 1h TTL

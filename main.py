@@ -37,7 +37,7 @@ def process_single_track(track_or_meta: Union[str, Dict[str, Any]], output_dir: 
     mp3_path = download_track_audio(meta, output_dir=dest_dir)
     print("   Writing ID3 tags and album artwork...")
     apply_id3_tags(mp3_path, meta)
-    print(f"✓ Saved: {mp3_path.name}")
+    print(f"Saved: {mp3_path.name}")
     return mp3_path
 
 def main():
@@ -67,7 +67,7 @@ def main():
                     process_single_track(track_meta, output_dir=custom_out)
                     successful += 1
                 except Exception as track_err:
-                    print(f"✗ Failed to download track [{track_meta['title']}]: {track_err}")
+                    print(f"Failed to download track [{track_meta['title']}]: {track_err}")
                     failed.append((track_meta.get("title", "Unknown"), str(track_err)))
 
             print("\n--- Playlist Download Summary ---")
