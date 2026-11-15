@@ -116,119 +116,10 @@ svg {
 }
 
 /* ==========================================================================
-   PERIMETER AMBILIGHT ROAMING SQUARE LIGHT
-   Laser beam traveling around the 4 borders of the screen with thumbnail color
+   PERIMETER AMBILIGHT ROAMING SQUARE LIGHT (DEPRECATED & REMOVED)
    ========================================================================== */
 .screen-ambilight-wrapper {
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
-  pointer-events: none;
-  z-index: 700;
-  overflow: hidden;
-  opacity: 0.85;
-  transition: opacity 0.5s ease;
-}
-
-.screen-ambilight-wrapper.paused {
-  opacity: 0.35;
-}
-
-.screen-ambilight-svg {
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-/* Subtle underlying perimeter rail */
-.ambilight-track {
-  fill: none;
-  stroke: rgba(var(--ambient-rgb, 99, 102, 241), 0.12);
-  stroke-width: 1.5px;
-}
-
-/* Wide diffused glow tail */
-.ambilight-beam-wide {
-  fill: none;
-  stroke: var(--ambient-beam, #6366f1);
-  stroke-width: 8px;
-  stroke-dasharray: 240 760;
-  stroke-linecap: round;
-  animation: roamSquare 5.5s linear infinite;
-  opacity: 0.75;
-}
-
-/* Primary intense colored laser */
-.ambilight-beam {
-  fill: none;
-  stroke: var(--ambient-beam, #6366f1);
-  stroke-width: 4px;
-  stroke-dasharray: 180 820;
-  stroke-linecap: round;
-  animation: roamSquare 5.5s linear infinite;
-  filter: drop-shadow(0 0 10px var(--ambient-beam, #6366f1)) drop-shadow(0 0 24px var(--ambient-beam, #6366f1));
-}
-
-/* Ultra-bright white inner laser head */
-.ambilight-core {
-  fill: none;
-  stroke: #ffffff;
-  stroke-width: 2px;
-  stroke-dasharray: 110 890;
-  stroke-linecap: round;
-  animation: roamSquare 5.5s linear infinite;
-  opacity: 0.95;
-}
-
-/* Perimeter Traveling Ambient Bloom Halo */
-.ambilight-traveling-bloom {
-  position: absolute;
-  width: 380px;
-  height: 380px;
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--ambient-glow, rgba(99, 102, 241, 0.7)) 0%, rgba(var(--ambient-rgb, 99, 102, 241), 0.25) 45%, transparent 72%);
-  filter: blur(48px);
-  pointer-events: none;
-  animation: roamBloomSquare 5.5s linear infinite;
-  opacity: 0.65;
-}
-
-@keyframes roamSquare {
-  0% {
-    stroke-dashoffset: 0;
-  }
-  100% {
-    stroke-dashoffset: -1000;
-  }
-}
-
-@keyframes roamBloomSquare {
-  0% {
-    top: 0%;
-    left: 10%;
-    transform: translate(-50%, -50%);
-  }
-  25% {
-    top: 10%;
-    left: 100%;
-    transform: translate(-50%, -50%);
-  }
-  50% {
-    top: 100%;
-    left: 90%;
-    transform: translate(-50%, -50%);
-  }
-  75% {
-    top: 90%;
-    left: 0%;
-    transform: translate(-50%, -50%);
-  }
-  100% {
-    top: 0%;
-    left: 10%;
-    transform: translate(-50%, -50%);
-  }
+  display: none !important;
 }
 
 /* ==========================================================================
@@ -5354,6 +5245,27 @@ svg {
     padding: 0 !important;
     overscroll-behavior: none !important;
     -webkit-tap-highlight-color: transparent;
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+
+  /* Universal scrollbar killer across mobile to eliminate border lines */
+  * {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+
+  *::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
   }
 
   /* Single Fullscreen Player Container on Mobile */
@@ -5402,16 +5314,19 @@ svg {
     height: 100dvh !important;
     max-height: 100dvh !important;
     box-sizing: border-box !important;
-    border-left: none !important;
+    border: none !important;
     box-shadow: none !important;
-    overflow-y: auto !important;
-    overflow-x: hidden !important;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-y: contain;
-    padding: calc(env(safe-area-inset-top, 0px) + 12px) 20px calc(env(safe-area-inset-bottom, 0px) + 8px) !important;
+    overflow: hidden !important;
+    overscroll-behavior: none !important;
+    padding: calc(env(safe-area-inset-top, 0px) + 8px) 16px calc(env(safe-area-inset-bottom, 0px) + 6px) !important;
     background: var(--bg-app) !important;
     position: relative !important;
     z-index: 10 !important;
+  }
+
+  /* Hide physical keyboard shortcut badges on mobile touchscreens */
+  .header-key-badge {
+    display: none !important;
   }
 
   /* 1. Header */
@@ -5444,9 +5359,9 @@ svg {
   .turntable-stage,
   .neu-artwork-stage {
     position: relative;
-    width: clamp(210px, 66vw, 290px);
-    height: clamp(210px, 66vw, 290px);
-    margin: 4px auto 12px;
+    width: clamp(160px, min(62vw, 32vh), 260px) !important;
+    height: clamp(160px, min(62vw, 32vh), 260px) !important;
+    margin: 2px auto 8px !important;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -5532,8 +5447,16 @@ svg {
     justify-content: space-between;
     width: 100%;
     padding: 0 6px;
-    margin-bottom: 12px;
+    margin-bottom: 8px;
     flex-shrink: 0;
+  }
+
+  #btn-neu-queue-row {
+    display: none !important;
+  }
+
+  #btn-ctrl-shuffle {
+    display: flex !important;
   }
 
   .neu-btn-prev, .neu-btn-next {
@@ -5919,15 +5842,9 @@ svg {
   z-index: 1;
 }
 
-/* Roaming Perimeter Square Laser Light around the Screen */
+/* Roaming Perimeter Square Laser Light around the Screen (DEPRECATED & DISABLED) */
 .cinema-screen-border {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 2;
-  overflow: hidden;
+  display: none !important;
 }
 
 .cinema-border-svg {
@@ -7707,14 +7624,31 @@ body.yt-fullscreen-active {
 
 @media (max-width: 768px) {
   .yt-stream-widget {
-    bottom: 82px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
     right: 12px;
-    width: 190px;
-    height: 135px;
+    width: 170px;
+    height: 110px;
+    border-radius: 12px;
   }
   .yt-stream-widget.minimized {
-    height: 34px;
-    width: 180px;
+    height: 30px;
+    width: 145px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 6px);
+    right: 12px;
+    border-radius: 999px;
+    background: rgba(14, 14, 18, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+  }
+  .yt-stream-widget.minimized .yt-stream-header {
+    height: 100%;
+    min-height: unset;
+    padding: 0 10px;
+    background: transparent;
+    border-bottom: none;
+  }
+  .yt-stream-widget.minimized .yt-stream-label {
+    font-size: 0.68rem;
   }
   .yt-stream-widget.fullscreen-video .yt-fullscreen-hud {
     padding: 16px 20px;

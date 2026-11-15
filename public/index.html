@@ -51,33 +51,6 @@
   <!-- Atmospheric Dynamic Background Aura -->
   <div class="ambient-glow" id="ambient-glow"></div>
 
-  <!-- Screen Perimeter Ambilight (Laser Beam Roaming in a Square) -->
-  <div class="screen-ambilight-wrapper" id="screen-ambilight" aria-hidden="true">
-    <svg class="screen-ambilight-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none">
-      <defs>
-        <filter id="ambilight-glow-filter" x="-20%" y="-20%" width="140%" height="140%">
-          <feGaussianBlur in="SourceGraphic" stdDeviation="6" result="blur1" />
-          <feGaussianBlur in="SourceGraphic" stdDeviation="16" result="blur2" />
-          <feMerge>
-            <feMergeNode in="blur2" />
-            <feMergeNode in="blur1" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-      <!-- Base faint perimeter outline -->
-      <rect class="ambilight-track" x="3" y="3" width="994" height="994" rx="10" ry="10" pathLength="1000" />
-      <!-- Wide diffused trailing aura -->
-      <rect class="ambilight-beam-wide" x="3" y="3" width="994" height="994" rx="10" ry="10" pathLength="1000" filter="url(#ambilight-glow-filter)" />
-      <!-- Primary vibrant roaming beam -->
-      <rect class="ambilight-beam" x="3" y="3" width="994" height="994" rx="10" ry="10" pathLength="1000" />
-      <!-- High-intensity laser core -->
-      <rect class="ambilight-core" x="3" y="3" width="994" height="994" rx="10" ry="10" pathLength="1000" />
-    </svg>
-    <!-- Traveling ambient bloom spot -->
-    <div class="ambilight-traveling-bloom" id="ambilight-bloom"></div>
-  </div>
-
   <div id="app-container" class="app-container">
     <!-- ====================================================================
          COLUMN 1: LEFT SIDEBAR NAVIGATION
@@ -1701,7 +1674,7 @@
   <audio id="audio-engine" preload="auto"></audio>
 
   <!-- YouTube Official Player Audio Driver & Stream Widget -->
-  <div id="yt-player-wrapper" class="yt-stream-widget">
+  <div id="yt-player-wrapper" class="yt-stream-widget minimized">
     <div class="yt-stream-header" id="yt-stream-header" title="Click to minimize/expand video stream">
       <div class="yt-stream-status">
         <span class="yt-pulse-dot"></span>
