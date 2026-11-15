@@ -15,7 +15,10 @@ const state = {
   radioQueue: [],
   radioLoading: false,
   autoplay: localStorage.getItem('songbuddy_autoplay') !== 'false',
-  history: [],
+  history: JSON.parse(localStorage.getItem('songbuddy_history') || '[]'),
+  sessionPlayedIds: new Set(),
+  sessionPlayedSignatures: [],
+  recentSkipIds: new Set(),
   featuredTracks: [],
   likedTracks: JSON.parse(localStorage.getItem('songbuddy_liked_tracks') || '[]'),
   volume: parseFloat(localStorage.getItem('songbuddy_volume') || '0.8'),
@@ -37,6 +40,48 @@ const state = {
   keepScreenAwake: localStorage.getItem('songbuddy_keepawake') === 'true',
   user: JSON.parse(localStorage.getItem('songbuddy_user') || 'null')
 };
+
+// ============================================================================
+// Intelligent Anti-Repetition & Track Signature Engine
+// ============================================================================
+function getCleanTrackTitle(title) {
+  if (!title) return '';
+  return String(title)
+    .toLowerCase()
+    .replace(/\s*[\(\[](?:official\s*(?:video|audio|music\s*video|lyric\s*video|visualizer|session|full\s*song|live)?|lyrics?|4k|hd|remastered|audio|hq|video)[\)\]]/gi, '')
+    .replace(/\s*\|\s*.*$/gi, '')
+    .replace(/\s*\b(ft\.?|feat\.?)\b.*$/gi, '')
+    .replace(/[^a-z0-9]/gi, '')
+    .trim();
+}
+
+function markTrackAsPlayed(track) {
+  if (!track) return;
+  if (track.id) {
+    state.sessionPlayedIds.add(String(track.id));
+  }
+  const cleanTitle = getCleanTrackTitle(track.title);
+  if (cleanTitle && cleanTitle.length >= 3) {
+    if (!state.sessionPlayedSignatures.includes(cleanTitle)) {
+      state.sessionPlayedSignatures.push(cleanTitle);
+      if (state.sessionPlayedSignatures.length > 200) {
+        state.sessionPlayedSignatures.shift();
+      }
+    }
+  }
+}
+
+function isTrackRecentlyPlayed(track) {
+  if (!track) return false;
+  if (track.id && (state.sessionPlayedIds.has(String(track.id)) || state.recentSkipIds.has(String(track.id)))) {
+    return true;
+  }
+  const cleanTitle = getCleanTrackTitle(track.title);
+  if (cleanTitle && cleanTitle.length >= 3 && state.sessionPlayedSignatures.includes(cleanTitle)) {
+    return true;
+  }
+  return false;
+}
 
 // ============================================================================
 // Cross-Platform Native API Resolver & Playback Broadcaster
@@ -668,6 +713,11 @@ async function initApp() {
     initYouTubeAudioDriver();
   }
 
+  // Seed session anti-repetition memory from recent history
+  if (Array.isArray(state.history)) {
+    state.history.forEach(t => markTrackAsPlayed(t));
+  }
+
   // Load live trending tracks from server
   await loadTrendingTracks();
   renderLikedTracks();
@@ -814,7 +864,7 @@ function createTrackRow(track, rankNumber) {
   });
 
   row.addEventListener('click', () => {
-    playTrack(track);
+    playTrack(track, { startRadio: true, append: false, force: true });
   });
 
   return row;
@@ -875,6 +925,11 @@ function clearQueue() {
 function removeFromRadioQueue(index) {
   if (state.radioQueue && index >= 0 && index < state.radioQueue.length) {
     const removed = state.radioQueue.splice(index, 1)[0];
+    if (removed) {
+      markTrackAsPlayed(removed);
+      if (removed.id) state.recentSkipIds.add(String(removed.id));
+    }
+    updateQueueBadge();
     renderQueueDrawer();
     showToastNotification(`Removed "${removed?.title || 'track'}" from Auto Playlist`);
   }
@@ -882,7 +937,14 @@ function removeFromRadioQueue(index) {
 
 function clearRadioQueue() {
   if (!state.radioQueue || state.radioQueue.length === 0) return;
+  state.radioQueue.forEach(t => {
+    if (t) {
+      markTrackAsPlayed(t);
+      if (t.id) state.recentSkipIds.add(String(t.id));
+    }
+  });
   state.radioQueue = [];
+  updateQueueBadge();
   renderQueueDrawer();
   showToastNotification('Auto Playlist cleared');
 }
@@ -1084,7 +1146,7 @@ function renderMobileSearchResults(tracks, label) {
       </button>
     `;
     row.addEventListener('click', () => {
-      playTrack(track);
+      playTrack(track, { startRadio: true, append: false, force: true });
       closeMobileSearch();
       showToastNotification(`Playing: ${track.title} 🎵`);
     });
@@ -1095,8 +1157,12 @@ function renderMobileSearchResults(tracks, label) {
 function playRadioTrack(index) {
   if (index >= 0 && index < state.radioQueue.length) {
     const track = state.radioQueue.splice(index, 1)[0];
+    updateQueueBadge();
     renderQueueDrawer();
-    playTrack(track, { startRadio: true });
+    playTrack(track, { startRadio: false });
+    if (state.radioQueue.length < 8) {
+      loadRadioQueue(track.id, { append: true });
+    }
     showToastNotification(`Playing: ${track.title} 🎵`);
   }
 }
@@ -1380,10 +1446,21 @@ async function playTrack(track, options = { startRadio: true }) {
   state.currentTrack = track;
   state.isPlaying = true;
 
-  // Add to history
-  if (!state.history.some(t => t.id === track.id)) {
-    state.history.unshift(track);
+  // Add to history (maintain recency order) and persist to storage
+  const existingHistIdx = state.history.findIndex(t => t.id === track.id);
+  if (existingHistIdx !== -1) {
+    state.history.splice(existingHistIdx, 1);
   }
+  state.history.unshift(track);
+  if (state.history.length > 50) {
+    state.history.pop();
+  }
+  try {
+    localStorage.setItem('songbuddy_history', JSON.stringify(state.history));
+  } catch (e) {}
+
+  // Mark as played in current session tracker
+  markTrackAsPlayed(track);
 
   // Handle local user audio files directly with native engine
   if (track.isLocal || (track.id && String(track.id).startsWith('local-'))) {
@@ -1451,7 +1528,7 @@ async function playTrack(track, options = { startRadio: true }) {
 
   // Fetch automix recommendations in the background
   if (options.startRadio) {
-    loadRadioQueue(track.id);
+    loadRadioQueue(track.id, { append: options.append !== false, force: !!options.force });
   }
 
   // Update ambient glow with soft color shift
@@ -1656,29 +1733,89 @@ function togglePlayPause() {
 }
 
 function playNextTrack(isManual = false) {
+  // If manual skip, mark current song as played and skipped immediately
+  if (state.currentTrack) {
+    markTrackAsPlayed(state.currentTrack);
+    if (isManual && state.currentTrack.id) {
+      state.recentSkipIds.add(String(state.currentTrack.id));
+    }
+  }
+
+  // 1. User Priority Queue (state.queue)
   if (state.queue && state.queue.length > 0) {
-    const next = state.isShuffle
-      ? state.queue.splice(Math.floor(Math.random() * state.queue.length), 1)[0]
-      : state.queue.shift();
+    let next = null;
+    if (state.isShuffle) {
+      const idx = Math.floor(Math.random() * state.queue.length);
+      next = state.queue.splice(idx, 1)[0];
+    } else {
+      next = state.queue.shift();
+    }
     saveQueueToStorage();
     updateQueueBadge();
     renderQueueDrawer();
-    playTrack(next, { startRadio: false });
-    showToastNotification(`Playing from queue: ${next.title} 🎵`);
-  } else if ((state.autoplay !== false || isManual) && state.radioQueue && state.radioQueue.length > 0) {
-    // Auto Playlist: Seamlessly autoplay next recommended track & keep radio feed flowing
-    const next = state.isShuffle
-      ? state.radioQueue.splice(Math.floor(Math.random() * state.radioQueue.length), 1)[0]
-      : state.radioQueue.shift();
-    updateQueueBadge();
-    renderQueueDrawer();
-    // Pass { startRadio: true } so the new song seeds the next set of recommendations!
-    playTrack(next, { startRadio: true });
-    showToastNotification(`Autoplaying recommendation: ${next.title} 📻`);
-  } else if ((state.autoplay !== false || isManual) && state.featuredTracks.length > 0) {
-    const currentIdx = state.featuredTracks.findIndex(t => t.id === state.currentTrack?.id);
-    const nextIdx = (currentIdx + 1) % state.featuredTracks.length;
-    playTrack(state.featuredTracks[nextIdx], { startRadio: true });
+    if (next) {
+      const prewarm = state.queue.length <= 1;
+      playTrack(next, { startRadio: prewarm, append: true });
+      showToastNotification(`Playing from queue: ${next.title} 🎵`);
+      return;
+    }
+  }
+
+  // 2. Continuous Auto Playlist / Radio Queue (state.radioQueue)
+  if (state.autoplay !== false || isManual) {
+    // Purge any stale/already played tracks from head of radioQueue
+    state.radioQueue = state.radioQueue.filter(t => !isTrackRecentlyPlayed(t));
+
+    if (state.radioQueue.length > 0) {
+      let next = null;
+      if (state.isShuffle) {
+        const idx = Math.floor(Math.random() * state.radioQueue.length);
+        next = state.radioQueue.splice(idx, 1)[0];
+      } else {
+        next = state.radioQueue.shift();
+      }
+
+      updateQueueBadge();
+      renderQueueDrawer();
+
+      if (next) {
+        // Replenish radio queue in background if running low (< 8 tracks)
+        if (state.radioQueue.length < 8) {
+          loadRadioQueue(next.id, { append: true });
+        }
+        playTrack(next, { startRadio: false });
+        showToastNotification(`Autoplaying recommendation: ${next.title} 📻`);
+        return;
+      }
+    }
+
+    // 3. Fallback: Find unplayed track from featuredTracks
+    const unplayedFeatured = state.featuredTracks.filter(t => !isTrackRecentlyPlayed(t));
+    if (unplayedFeatured.length > 0) {
+      const next = state.isShuffle
+        ? unplayedFeatured[Math.floor(Math.random() * unplayedFeatured.length)]
+        : unplayedFeatured[0];
+      playTrack(next, { startRadio: true, append: true });
+      showToastNotification(`Discovering: ${next.title} ✨`);
+      return;
+    }
+
+    // 4. Fallback: Find unplayed track from HERO_SLIDES
+    const unplayedHero = HERO_SLIDES.filter(t => !isTrackRecentlyPlayed(t));
+    if (unplayedHero.length > 0) {
+      playTrack(unplayedHero[0], { startRadio: true, append: true });
+      return;
+    }
+
+    // 5. If all available tracks were played/skipped in this session:
+    // Reset recent session trackers to loop cleanly without stalling
+    state.sessionPlayedIds.clear();
+    state.sessionPlayedSignatures = [];
+    state.recentSkipIds.clear();
+    if (state.featuredTracks.length > 0) {
+      playTrack(state.featuredTracks[0], { startRadio: true, append: false, force: true });
+      return;
+    }
   } else if (state.autoplay === false && !isManual) {
     state.isPlaying = false;
     updatePlayPauseIcons(false);
@@ -1697,7 +1834,11 @@ function playPrevTrack() {
   if (state.history.length > 1) {
     state.history.shift(); // Remove current
     const prev = state.history.shift();
-    if (prev) playTrack(prev);
+    if (prev) {
+      if (prev.id) state.recentSkipIds.delete(String(prev.id));
+      playTrack(prev, { startRadio: false });
+      showToastNotification(`Playing previous: ${prev.title} ⏮`);
+    }
   } else {
     seekPlayerTo(0);
   }
@@ -1706,40 +1847,89 @@ function playPrevTrack() {
 // ============================================================================
 // Radio & Automix (Auto Playlist Recommendation Driver)
 // ============================================================================
-async function loadRadioQueue(seedId) {
+let radioFetchSeq = 0;
+
+async function loadRadioQueue(seedId, options = {}) {
   if (!seedId) return;
+  const append = options.append !== false;
+  const force = !!options.force;
+  const seq = ++radioFetchSeq;
+
+  // If append is requested, check if we already have plenty of unplayed tracks ahead
+  const unplayedCount = state.radioQueue.filter(t => !isTrackRecentlyPlayed(t)).length;
+  if (append && unplayedCount >= 12 && !force) {
+    return;
+  }
+
   state.radioLoading = true;
   renderQueueDrawer();
 
   try {
-    const res = await fetch(apiUrl(`/api/radio?id=${encodeURIComponent(seedId)}`));
+    const excludeIds = Array.from(state.sessionPlayedIds).slice(-25).join(',');
+    const seedArtist = state.currentTrack?.artist || '';
+    const seedTitle = state.currentTrack?.title || '';
+
+    const url = apiUrl(`/api/radio?id=${encodeURIComponent(seedId)}&exclude=${encodeURIComponent(excludeIds)}&artist=${encodeURIComponent(seedArtist)}&title=${encodeURIComponent(seedTitle)}`);
+    const res = await fetch(url);
     if (!res.ok) {
       state.radioLoading = false;
       renderQueueDrawer();
       return;
     }
-    const tracks = await res.json();
+    const rawTracks = await res.json();
+    if (seq !== radioFetchSeq && unplayedCount >= 8) {
+      return;
+    }
 
-    // 1. Exclude the seed track itself so it never repeats the current song
-    let filtered = Array.isArray(tracks) ? tracks.filter(t => t && t.id && t.id !== seedId) : [];
+    const existingIds = new Set([
+      seedId,
+      ...(state.currentTrack ? [String(state.currentTrack.id)] : []),
+      ...state.queue.map(t => String(t.id)),
+      ...state.radioQueue.map(t => String(t.id))
+    ]);
 
-    // 2. Intelligent discovery fallback if automix returns fewer than 6 songs
-    if (filtered.length < 6 && state.currentTrack) {
+    const existingTitles = new Set([
+      ...(state.currentTrack ? [getCleanTrackTitle(state.currentTrack.title)] : []),
+      ...state.queue.map(t => getCleanTrackTitle(t.title)),
+      ...state.radioQueue.map(t => getCleanTrackTitle(t.title))
+    ]);
+
+    let incoming = [];
+    if (Array.isArray(rawTracks)) {
+      for (const t of rawTracks) {
+        if (!t || !t.id || t.id === seedId) continue;
+        if (isTrackRecentlyPlayed(t)) continue;
+        if (existingIds.has(String(t.id))) continue;
+        const cleanT = getCleanTrackTitle(t.title);
+        if (cleanT && cleanT.length >= 3 && existingTitles.has(cleanT)) continue;
+
+        existingIds.add(String(t.id));
+        if (cleanT && cleanT.length >= 3) existingTitles.add(cleanT);
+        incoming.push(t);
+      }
+    }
+
+    // Dynamic discovery fallback if fewer than 6 valid incoming tracks
+    if (incoming.length < 6) {
       try {
-        const queryTerm = state.currentTrack.artist
-          ? `${state.currentTrack.artist} top hits`
+        const queryTerm = seedArtist
+          ? `${seedArtist} songs`
           : 'Trending Music Hits';
-        const searchRes = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(queryTerm)}`));
+        const searchRes = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(queryTerm)}&limit=15`));
         if (searchRes.ok) {
           const searchData = await searchRes.json();
           if (Array.isArray(searchData)) {
-            const existingIds = new Set([seedId, ...filtered.map(t => t.id)]);
-            searchData.forEach(st => {
-              if (st && st.id && !existingIds.has(st.id)) {
-                existingIds.add(st.id);
-                filtered.push(st);
-              }
-            });
+            for (const st of searchData) {
+              if (!st || !st.id || st.id === seedId) continue;
+              if (isTrackRecentlyPlayed(st)) continue;
+              if (existingIds.has(String(st.id))) continue;
+              const cleanT = getCleanTrackTitle(st.title);
+              if (cleanT && cleanT.length >= 3 && existingTitles.has(cleanT)) continue;
+
+              existingIds.add(String(st.id));
+              if (cleanT && cleanT.length >= 3) existingTitles.add(cleanT);
+              incoming.push(st);
+            }
           }
         }
       } catch (fbErr) {
@@ -1747,7 +1937,16 @@ async function loadRadioQueue(seedId) {
       }
     }
 
-    state.radioQueue = filtered;
+    if (append) {
+      const validExisting = state.radioQueue.filter(t => !isTrackRecentlyPlayed(t));
+      state.radioQueue = [...validExisting, ...incoming];
+      if (state.radioQueue.length > 25) {
+        state.radioQueue = state.radioQueue.slice(0, 25);
+      }
+    } else {
+      state.radioQueue = incoming.slice(0, 25);
+    }
+
     state.radioLoading = false;
 
     // Update Radio Automix view if user navigated there

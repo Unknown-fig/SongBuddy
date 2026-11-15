@@ -903,8 +903,14 @@ def is_blatant_western_track(title: str, artist: str) -> bool:
             return True
     return False
 
-def fetch_automix_radio(video_id: str, seed_artist: Optional[str] = None, seed_title: Optional[str] = None) -> List[Dict[str, Any]]:
+def fetch_automix_radio(
+    video_id: str,
+    seed_artist: Optional[str] = None,
+    seed_title: Optional[str] = None,
+    exclude_ids: Optional[List[str]] = None
+) -> List[Dict[str, Any]]:
     """Fetches YouTube Music Automix queue with artist diversity, language coherence & related recommendations."""
+    exclude_set = set(exclude_ids or [])
     if not seed_title and not seed_artist:
         for entry in SEARCH_CACHE._cache.values():
             val = entry.get("value")
@@ -921,7 +927,7 @@ def fetch_automix_radio(video_id: str, seed_artist: Optional[str] = None, seed_t
     cache_key = f"{video_id}:{norm_seed_artist}:{'in' if is_indian else 'en'}" if norm_seed_artist else f"{video_id}:{'in' if is_indian else 'en'}"
     cached = RADIO_CACHE.get(cache_key)
     if cached:
-        return cached
+        return [t for t in cached if t.get("id") and t.get("id") not in exclude_set and t.get("id") != video_id]
 
     url = "https://music.youtube.com/youtubei/v1/next"
     payload = {
@@ -1000,8 +1006,8 @@ def fetch_automix_radio(video_id: str, seed_artist: Optional[str] = None, seed_t
     except Exception as e:
         logger.error(f"Error fetching YouTube Music Automix for {video_id}: {e}")
 
-    # Exclude seed video itself from recommendations so autoplay won't immediately repeat the current track
-    seen_ids = {video_id}
+    # Exclude seed video itself and recently played tracks from recommendations so autoplay won't immediately repeat
+    seen_ids = {video_id}.union(exclude_set)
     deduped_raw = []
     for t in raw_tracks:
         tid = t.get("id")
@@ -2513,9 +2519,16 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             vid = params.get("id", [""])[0]
             artist = params.get("artist", [""])[0]
             title = params.get("title", [""])[0]
+            exclude_raw = params.get("exclude", [""])[0]
+            exclude_ids = [x.strip() for x in exclude_raw.split(",") if x.strip()]
             try:
                 validator = VideoIDValidator(id=vid)
-                tracks = fetch_automix_radio(validator.id, seed_artist=artist, seed_title=title)
+                tracks = fetch_automix_radio(
+                    validator.id,
+                    seed_artist=artist,
+                    seed_title=title,
+                    exclude_ids=exclude_ids
+                )
                 self.send_json_response(tracks)
             except ValidationError:
                 self.send_json_error(400, "Invalid YouTube video ID parameter format.")
