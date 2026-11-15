@@ -907,73 +907,161 @@
         </div>
       </div>
 
-      <!-- Sunken Circular Disc Well with Floating Polygonal Chips -->
-      <div class="neu-artwork-stage">
-        <div class="neu-disc-well" id="neu-disc-well">
-          <img id="player-cover-art" src="/assets/artists/travis_scott.jpg" alt="Now Playing Album Art" class="neu-disc-img">
-        </div>
+      <!-- Turntable Deck (1:1 Winter Bear Vinyl Record Player Aesthetic) -->
+      <div class="neu-artwork-stage turntable-stage">
+        <div class="turntable-deck" id="turntable-deck">
+          <!-- Top Left Monogram / Turntable Brand -->
+          <div class="turntable-brand" title="SongBuddy Hi-Fi Turntable">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M12 8v4l3 2"/>
+            </svg>
+          </div>
 
-        <!-- Floating Polygonal Action Badges on the right side of artwork -->
-        <div class="neu-floating-chips">
-          <button class="neu-chip-btn chip-equalizer" id="chip-equalizer" title="Equalizer Frequency Visualizer">
+          <!-- Sunken Circular Platter Well with Stepped Metallic Rim -->
+          <div class="turntable-platter-well">
+            <div class="turntable-platter-rim">
+              <!-- Vinyl Record with Concentric Grooves & Light Sheen -->
+              <div class="turntable-vinyl neu-disc-well" id="neu-disc-well">
+                <div class="vinyl-groove-lines"></div>
+                <div class="vinyl-sheen-overlay"></div>
+                <!-- Center Album Art Label -->
+                <div class="vinyl-center-label">
+                  <img id="player-cover-art" src="/assets/artists/travis_scott.jpg" alt="Now Playing Album Art" class="neu-disc-img vinyl-label-img">
+                  <!-- Center metallic spindle hole -->
+                  <div class="vinyl-spindle-hole"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Turntable Tonearm (Stylus / Needle) with Realistic Pivot & Arm -->
+          <div class="turntable-tonearm-assembly" id="turntable-tonearm">
+            <div class="tonearm-pivot-base">
+              <div class="tonearm-pivot-cap"></div>
+              <div class="tonearm-counterweight"></div>
+            </div>
+            <div class="tonearm-rod-wrapper">
+              <div class="tonearm-rod"></div>
+              <div class="tonearm-headshell">
+                <div class="tonearm-cartridge"></div>
+                <div class="tonearm-stylus"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Left: Speed Switch 33 / 45 -->
+          <div class="turntable-speed-switch">
+            <span class="tt-switch-text">33</span>
+            <div class="tt-switch-slot">
+              <div class="tt-switch-knob"></div>
+            </div>
+            <span class="tt-switch-text">45</span>
+          </div>
+
+          <!-- Bottom Right: Pitch Slider -->
+          <div class="turntable-pitch-slider">
+            <div class="tt-pitch-marks">
+              <span>+</span>
+              <span>•</span>
+              <span>-</span>
+            </div>
+            <div class="tt-pitch-groove">
+              <div class="tt-pitch-thumb"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Track Information & Like Button (Pinterest Side-by-Side Layout) -->
+      <div class="neu-track-meta pinterest-track-meta">
+        <div class="track-title-column">
+          <h4 class="neu-track-title" id="player-track-name">Treat You Better</h4>
+          <div class="track-artist-row">
+            <span class="neu-track-artist" id="player-track-artist">Shawn Mendes</span>
+            <span class="track-badge-pill" id="track-quality-badge">Lossless</span>
+            <span class="track-subtitle-info" id="player-track-submeta">Master Audio</span>
+          </div>
+        </div>
+        <button class="neu-sub-btn pinterest-heart-btn" id="btn-neu-heart" title="Save to Favourites" aria-label="Favourite">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="heart-icon-outline" width="24" height="24">
+            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Pinterest 5-Icon Utility Bar (Lyrics, Equalizer, Download/Share, Comments, More) -->
+      <div class="pinterest-utility-row">
+        <!-- 1. Lyrics / Mic -->
+        <button class="pinterest-util-btn chip-lyrics" id="chip-lyrics" title="Open Synchronized Lyrics" aria-label="Lyrics">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+            <line x1="12" y1="19" x2="12" y2="23"/>
+            <line x1="8" y1="23" x2="16" y2="23"/>
+          </svg>
+        </button>
+
+        <!-- 2. Equalizer / Sound FX -->
+        <button class="pinterest-util-btn chip-equalizer" id="chip-equalizer" title="Equalizer Sound FX" aria-label="Equalizer">
+          <div class="pinterest-eq-wrapper">
             <div class="neu-eq-bars">
               <span class="eq-bar bar-1"></span>
               <span class="eq-bar bar-2"></span>
               <span class="eq-bar bar-3"></span>
               <span class="eq-bar bar-4"></span>
             </div>
-          </button>
-          <button class="neu-chip-btn chip-lyrics" id="chip-lyrics" title="Open Synchronized Lyrics">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
-              <path d="M9 18V5l12-2v13"></path>
-              <circle cx="6" cy="18" r="3"></circle>
-              <circle cx="18" cy="16" r="3"></circle>
-            </svg>
-          </button>
-        </div>
+            <span class="eq-status-tag">FX</span>
+          </div>
+        </button>
+
+        <!-- 3. Share / Export -->
+        <button class="pinterest-util-btn" id="btn-neu-share" title="Share Track" aria-label="Share">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+        </button>
+
+        <!-- 4. Comments / Social Jukebox -->
+        <button class="pinterest-util-btn" id="btn-neu-comments" title="Buddy Feed & Live Comments" aria-label="Comments">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+            <line x1="9" y1="10" x2="9.01" y2="10"></line>
+            <line x1="12" y1="10" x2="12.01" y2="10"></line>
+            <line x1="15" y1="10" x2="15.01" y2="10"></line>
+          </svg>
+        </button>
+
+        <!-- 5. More Options / Settings -->
+        <button class="pinterest-util-btn" id="btn-neu-more" title="Audio Settings & Quick Menu" aria-label="More Options">
+          <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
+            <circle cx="12" cy="5" r="2"></circle>
+            <circle cx="12" cy="12" r="2"></circle>
+            <circle cx="12" cy="19" r="2"></circle>
+          </svg>
+        </button>
       </div>
 
-      <!-- Track Information -->
-      <div class="neu-track-meta">
-        <h4 class="neu-track-title" id="player-track-name">Treat You Better</h4>
-        <p class="neu-track-artist" id="player-track-artist">Shawn Mendes</p>
-      </div>
-
-      <!-- Sunken Inset Scrubber Pill -->
-      <div class="neu-scrubber-section">
-        <div class="neu-time-row">
-          <span class="neu-time-text" id="scrub-current-time">01.38</span>
-          <span class="neu-time-text" id="scrub-total-time">03.06</span>
-        </div>
+      <!-- Pinterest Scrubber & Timestamps -->
+      <div class="neu-scrubber-section pinterest-scrubber-section">
         <div class="neu-scrubber-groove" id="scrubber-track-container">
           <div class="neu-scrubber-fill" id="scrubber-played-bar"></div>
           <div class="neu-scrubber-thumb" id="scrubber-knob"></div>
-          <!-- Floating Hover Tooltip -->
           <div class="scrubber-tooltip hidden" id="scrubber-tooltip">0:00</div>
+        </div>
+        <div class="neu-time-row">
+          <span class="neu-time-text" id="scrub-current-time">0:00</span>
+          <span class="neu-time-text" id="scrub-total-time">3:45</span>
         </div>
       </div>
 
-      <!-- Sub Actions Row: Share & Heart -->
-      <div class="neu-sub-row">
-        <button class="neu-sub-btn" id="btn-neu-share" title="Share Track">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17">
-            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-            <polyline points="15 3 21 3 21 9"></polyline>
-            <line x1="10" y1="14" x2="21" y2="3"></line>
-          </svg>
-        </button>
-        <button class="neu-sub-btn" id="btn-neu-heart" title="Save to Favourites">
-          <svg viewBox="0 0 24 24" fill="currentColor" width="17" height="17">
-            <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
-          </svg>
-        </button>
-      </div>
-
-      <!-- Concentric Tactile Playback Controls -->
-      <div class="neu-controls-row">
+      <!-- Concentric Tactile Playback Controls (Pinterest 5-Button Transport Row) -->
+      <div class="neu-controls-row pinterest-controls-row">
         <!-- Repeat -->
-        <button class="neu-ctrl-btn neu-btn-repeat" id="btn-ctrl-repeat" title="Repeat Track">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
+        <button class="neu-ctrl-btn neu-btn-repeat" id="btn-ctrl-repeat" title="Repeat Track" aria-label="Repeat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" width="20" height="20">
             <polyline points="17 1 21 5 17 9"></polyline>
             <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
             <polyline points="7 23 3 19 7 15"></polyline>
@@ -981,24 +1069,24 @@
           </svg>
         </button>
 
-        <!-- Previous (Concentric Circle) -->
-        <button class="neu-ctrl-btn neu-btn-prev" id="btn-ctrl-prev" title="Previous Track (Ctrl + B)" aria-keyshortcuts="Control+B">
+        <!-- Previous -->
+        <button class="neu-ctrl-btn neu-btn-prev" id="btn-ctrl-prev" title="Previous Track (Ctrl + B)" aria-keyshortcuts="Control+B" aria-label="Previous">
           <div class="neu-ctrl-inner">
-            <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
               <polygon points="19 20 9 12 19 4 19 20"></polygon>
               <line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.5"></line>
             </svg>
           </div>
         </button>
 
-        <!-- Play/Pause (Center Double Concentric Disc) -->
-        <button class="neu-ctrl-btn neu-btn-play" id="btn-ctrl-play" title="Play / Pause (P or Space)" aria-keyshortcuts="P Space">
+        <!-- Play / Pause Center Hero Button -->
+        <button class="neu-ctrl-btn neu-btn-play pinterest-btn-play" id="btn-ctrl-play" title="Play / Pause (Space)" aria-keyshortcuts="Space" aria-label="Play/Pause">
           <div class="neu-play-rim">
             <div class="neu-play-center">
-              <svg id="play-svg" viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
+              <svg id="play-svg" viewBox="0 0 24 24" fill="currentColor" width="26" height="26">
                 <polygon points="8 5 19 12 8 19 8 5"></polygon>
               </svg>
-              <svg id="pause-svg" class="hidden" viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
+              <svg id="pause-svg" class="hidden" viewBox="0 0 24 24" fill="currentColor" width="26" height="26">
                 <rect x="7" y="5" width="3.5" height="14" rx="1"></rect>
                 <rect x="13.5" y="5" width="3.5" height="14" rx="1"></rect>
               </svg>
@@ -1006,18 +1094,30 @@
           </div>
         </button>
 
-        <!-- Next (Concentric Circle) -->
-        <button class="neu-ctrl-btn neu-btn-next" id="btn-ctrl-next" title="Next Track (Ctrl + N)" aria-keyshortcuts="Control+N">
+        <!-- Next -->
+        <button class="neu-ctrl-btn neu-btn-next" id="btn-ctrl-next" title="Next Track (Ctrl + N)" aria-keyshortcuts="Control+N" aria-label="Next">
           <div class="neu-ctrl-inner">
-            <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
               <polygon points="5 4 15 12 5 20 5 4"></polygon>
               <line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.5"></line>
             </svg>
           </div>
         </button>
 
-        <!-- Shuffle / Automix -->
-        <button class="neu-ctrl-btn neu-btn-shuffle" id="btn-ctrl-shuffle" title="Continuous Automix">
+        <!-- Queue / Playlist -->
+        <button class="neu-ctrl-btn neu-btn-queue-row" id="btn-neu-queue-row" title="Now Playing Queue / Up Next" aria-label="Queue" style="position: relative;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" width="20" height="20">
+            <line x1="4" y1="6" x2="16" y2="6"></line>
+            <line x1="4" y1="12" x2="13" y2="12"></line>
+            <line x1="4" y1="18" x2="10" y2="18"></line>
+            <path d="M17 14v4a2 2 0 1 1-4 0 2 2 0 0 1 4 0z"></path>
+            <path d="M17 14V9l4-1v6"></path>
+          </svg>
+          <span class="queue-badge hidden" id="queue-count-badge-row">0</span>
+        </button>
+
+        <!-- Shuffle / Automix (Compatibility) -->
+        <button class="neu-ctrl-btn neu-btn-shuffle" id="btn-ctrl-shuffle" title="Shuffle / Automix" aria-label="Shuffle" style="display: none;">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
             <polyline points="16 3 21 3 21 8"></polyline>
             <line x1="4" y1="20" x2="21" y2="3"></line>
@@ -1374,7 +1474,7 @@
             <span class="q-bar bar-2"></span>
             <span class="q-bar bar-3"></span>
           </div>
-          <button class="queue-np-stop-btn" id="btn-queue-stop-now-playing" title="Stop &amp; Remove current song" aria-label="Stop &amp; Remove current song">
+          <button class="queue-np-stop-btn btn-queue-skip-np" id="btn-queue-stop-now-playing" title="Stop &amp; Remove current song" aria-label="Stop &amp; Remove current song">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
               <line x1="18" y1="6" x2="6" y2="18"></line>
               <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -1401,6 +1501,7 @@
               </svg>
               Continuous Radio
             </span>
+            <button type="button" class="btn-clear-auto-queue" id="btn-clear-auto-queue" title="Clear auto recommendations">Clear</button>
           </div>
           <span class="queue-auto-desc" id="queue-auto-desc">Recommended songs matching your vibe</span>
         </div>

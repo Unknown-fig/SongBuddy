@@ -872,6 +872,21 @@ function clearQueue() {
   showToastNotification('Queue cleared');
 }
 
+function removeFromRadioQueue(index) {
+  if (state.radioQueue && index >= 0 && index < state.radioQueue.length) {
+    const removed = state.radioQueue.splice(index, 1)[0];
+    renderQueueDrawer();
+    showToastNotification(`Removed "${removed?.title || 'track'}" from Auto Playlist`);
+  }
+}
+
+function clearRadioQueue() {
+  if (!state.radioQueue || state.radioQueue.length === 0) return;
+  state.radioQueue = [];
+  renderQueueDrawer();
+  showToastNotification('Auto Playlist cleared');
+}
+
 function playQueuedTrack(index) {
   if (index >= 0 && index < state.queue.length) {
     const track = state.queue.splice(index, 1)[0];
@@ -884,10 +899,15 @@ function playQueuedTrack(index) {
 
 function updateQueueBadge() {
   const badge = $('queue-count-badge');
+  const badgeRow = $('queue-count-badge-row');
   const count = state.queue ? state.queue.length : 0;
   if (badge) {
     badge.textContent = count;
     badge.classList.toggle('hidden', count === 0);
+  }
+  if (badgeRow) {
+    badgeRow.textContent = count;
+    badgeRow.classList.toggle('hidden', count === 0);
   }
 
   const pill = $('queue-pill-count');
@@ -1471,6 +1491,7 @@ function updatePlayerUI(track) {
   if ($('player-track-name')) $('player-track-name').textContent = track.title || 'Unknown Title';
   if ($('player-track-artist')) $('player-track-artist').textContent = track.artist || 'Unknown Artist';
   if ($('player-track-album')) $('player-track-album').textContent = `${track.album || 'SongBuddy Stream'} • Direct Opus`;
+  if ($('player-track-submeta')) $('player-track-submeta').textContent = track.album || `${track.artist || 'Artist'} • Lossless Master`;
 
   setSafeCoverArt($('player-cover-art'), track);
 
@@ -1564,6 +1585,16 @@ function updatePlayPauseIcons(isPlaying) {
   const ambilight = $('screen-ambilight');
   if (ambilight) {
     ambilight.classList.toggle('paused', !isPlaying);
+  }
+
+  // Sync Turntable Vinyl Spin & Tonearm Movement (Pinterest Winter Bear Aesthetic)
+  const turntableDeck = $('turntable-deck');
+  if (turntableDeck) {
+    turntableDeck.classList.toggle('is-playing', !!isPlaying);
+  }
+  const discWell = $('neu-disc-well');
+  if (discWell) {
+    discWell.classList.toggle('is-playing', !!isPlaying);
   }
 
   // Animate mini equalizer bars when playing
@@ -4394,10 +4425,20 @@ function setupEventListeners() {
 
   // Queue Overlay Drawer & Nav Listeners
   $('btn-neu-queue')?.addEventListener('click', () => openQueueDrawer());
+  $('btn-neu-queue-row')?.addEventListener('click', () => openQueueDrawer());
+  $('btn-neu-comments')?.addEventListener('click', () => {
+    $('nav-social')?.click();
+    showToastNotification('Opening Social Jukebox & Community Feed 💬');
+  });
+  $('btn-neu-more')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleDockUserPopover();
+  });
   $('nav-queue')?.addEventListener('click', () => openQueueDrawer());
   $('btn-close-queue')?.addEventListener('click', () => closeQueueDrawer());
   $('queue-drawer-backdrop')?.addEventListener('click', () => closeQueueDrawer());
   $('btn-clear-queue')?.addEventListener('click', () => clearQueue());
+  $('btn-clear-auto-queue')?.addEventListener('click', () => clearRadioQueue());
   $('btn-queue-stop-now-playing')?.addEventListener('click', () => {
     pauseTrack();
     state.currentTrack = null;
