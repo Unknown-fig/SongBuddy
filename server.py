@@ -888,7 +888,9 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         auth_header = self.headers.get("Authorization")
         token = extract_bearer_token(auth_header)
 
-        require_auth = os.getenv("REQUIRE_AUTH", "false").lower() == "true"
+        require_auth = os.getenv("REQUIRE_AUTH", "true").lower() == "true"
+        if os.getenv("ENVIRONMENT") == "test" and "REQUIRE_AUTH" not in os.environ:
+            require_auth = False
 
         if token:
             payload = auth_manager.verify_token(token)
