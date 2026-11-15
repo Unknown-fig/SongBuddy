@@ -7,20 +7,9 @@
   <meta name="description" content="Stream high-fidelity music ad-free with direct in-memory audio buffering, YouTube Music Automix continuous queue, and synchronized lyrics.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,300..900;1,14..32,300..900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <script>
-    (function() {
-      try {
-        if (!localStorage.getItem('songbuddy_theme_v2')) {
-          localStorage.setItem('songbuddy_theme', 'dark');
-          localStorage.setItem('songbuddy_theme_v2', 'true');
-        }
-        document.documentElement.setAttribute('data-theme', localStorage.getItem('songbuddy_theme') || 'dark');
-      } catch (e) {}
-    })();
-  </script>
-  <link rel="stylesheet" href="styles.css?v=90">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=63">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fa2d48'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
 
   <!-- Progressive Web App (PWA) Manifest & Meta Tags -->
   <link rel="manifest" href="/manifest.json">
@@ -35,15 +24,32 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/assets/icons/icon-512.png">
 </head>
 <body>
+  <!-- Native Electron Desktop Drag Titlebar -->
+  <header id="desktop-titlebar" class="desktop-titlebar" aria-label="Window Title Bar">
+    <div class="desktop-titlebar-drag">
+      <div class="desktop-titlebar-brand">
+        <svg class="titlebar-logo" viewBox="0 0 24 24" fill="currentColor" width="14" height="14">
+          <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
+        </svg>
+        <span class="titlebar-title">SongBuddy Studio</span>
+      </div>
+      <div class="desktop-titlebar-track" id="titlebar-track-ticker"></div>
+    </div>
+    <div class="desktop-titlebar-controls">
+      <button class="win-btn win-minimize" id="win-min-btn" title="Minimize" aria-label="Minimize">
+        <svg viewBox="0 0 12 12" width="10" height="10"><rect y="5" width="10" height="1" fill="currentColor"/></svg>
+      </button>
+      <button class="win-btn win-maximize" id="win-max-btn" title="Maximize" aria-label="Maximize">
+        <svg viewBox="0 0 12 12" width="10" height="10"><rect x="1.5" y="1.5" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+      </button>
+      <button class="win-btn win-close" id="win-close-btn" title="Close" aria-label="Close">
+        <svg viewBox="0 0 12 12" width="10" height="10"><path d="M1 1l8 8m0-8L1 9" stroke="currentColor" stroke-width="1.2"/></svg>
+      </button>
+    </div>
+  </header>
+
   <!-- Atmospheric Dynamic Background Aura -->
   <div class="ambient-glow" id="ambient-glow"></div>
-  <!-- Living Glassmorphic Aurora Mesh Canvas -->
-  <div class="ambient-aurora-mesh" id="ambient-aurora-mesh" aria-hidden="true">
-    <div class="aurora-orb aurora-orb-1"></div>
-    <div class="aurora-orb aurora-orb-2"></div>
-    <div class="aurora-orb aurora-orb-3"></div>
-    <div class="aurora-orb aurora-orb-4"></div>
-  </div>
 
   <!-- Screen Perimeter Ambilight (Laser Beam Roaming in a Square) -->
   <div class="screen-ambilight-wrapper" id="screen-ambilight" aria-hidden="true">
@@ -101,13 +107,6 @@
               </svg>
               <span class="nav-label">Explore</span>
             </li>
-            <li class="nav-item" data-view="search" id="nav-search">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-              </svg>
-              <span class="nav-label">Search</span>
-            </li>
             <li class="nav-item" data-view="genres" id="nav-genres">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="3" y="3" width="7" height="7"></rect>
@@ -137,23 +136,6 @@
                 <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"></path>
               </svg>
               <span class="nav-label">Radio</span>
-            </li>
-            <li class="nav-item" data-view="jukebox" id="nav-jukebox">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-              </svg>
-              <span class="nav-label">Party Jukebox</span>
-            </li>
-            <li class="nav-item" data-view="buddy-feed" id="nav-buddy-feed">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-                <circle cx="9" cy="7" r="4"></circle>
-                <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-              </svg>
-              <span class="nav-label">Friend Activity</span>
-              <span class="buddy-nav-badge" id="buddy-nav-badge">3</span>
             </li>
           </ul>
         </div>
@@ -215,6 +197,14 @@
               </svg>
               <span class="nav-label">Create New</span>
             </li>
+            <li class="nav-item drop-playlist-nav" id="btn-sidebar-drop-music" title="Drop or import audio files &amp; playlists">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span class="nav-label">Drop / Import Music</span>
+            </li>
             <li class="nav-item playlist-item" data-query="Chill Electronic Beats Focus Study">
               <span class="bullet-dot"></span>
               <span class="nav-label">Design Flow</span>
@@ -269,16 +259,15 @@
       <!-- Sticky Top Navigation Bar -->
       <header class="top-nav-bar" id="top-nav-bar">
         <div class="top-nav-left">
-          <!-- SongBuddy Home Button -->
-          <button class="songbuddy-nav-home-btn active" id="btn-top-home" title="Explore Feed" aria-label="Home">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18">
-              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-              <polyline points="9 22 9 12 15 12 15 22"></polyline>
+          <!-- Circular Home Button (Exact Spotify Style) -->
+          <button class="spotify-top-home-btn" id="btn-top-home" title="Home" aria-label="Home">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
+              <path d="M12.5 3.247a1 1 0 0 0-1 0L4 7.577V20h4.5v-6a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v6H20V7.577l-7.5-4.33z"></path>
             </svg>
           </button>
         </div>
 
-        <!-- Search Bar -->
+        <!-- Search Bar with Spotify Pill Styling -->
         <div class="search-box-wrapper" id="search-box-wrapper">
           <button type="button" class="search-box-submit-btn" id="search-submit-btn" title="Search" aria-label="Search">
             <svg class="search-box-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -290,7 +279,7 @@
             type="search"
             id="search-input"
             class="search-box-input"
-            placeholder="Search songs, artists, albums..."
+            placeholder="What do you want to play?"
             autocomplete="off"
             autocorrect="off"
             autocapitalize="none"
@@ -313,94 +302,11 @@
               <rect x="3" y="14" width="7" height="7"></rect>
             </svg>
           </button>
-
-          <!-- Expanded Search Popover Dropdown (Expands smoothly on tap / focus) -->
-          <div class="search-dropdown-popover hidden" id="search-dropdown-popover" role="region" aria-label="Search suggestions">
-            <!-- Quick Trend Chips -->
-            <div class="search-popover-section">
-              <div class="search-popover-section-title">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13">
-                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-                </svg>
-                <span>Trending Searches</span>
-              </div>
-              <div class="search-popover-tags" id="desktop-search-tags">
-                <button type="button" class="popover-tag" data-query="Travis Scott">Travis Scott</button>
-                <button type="button" class="popover-tag" data-query="The Weeknd">The Weeknd</button>
-                <button type="button" class="popover-tag" data-query="Arijit Singh">Arijit Singh</button>
-                <button type="button" class="popover-tag" data-query="Billie Eilish">Billie Eilish</button>
-                <button type="button" class="popover-tag" data-query="Taylor Swift">Taylor Swift</button>
-                <button type="button" class="popover-tag" data-query="Lo-Fi Chill">Lo-Fi Beats</button>
-                <button type="button" class="popover-tag" data-query="Bollywood Hits">Bollywood</button>
-              </div>
-            </div>
-
-            <!-- Recent Searches Section -->
-            <div class="search-popover-section hidden" id="desktop-recent-section">
-              <div class="search-popover-section-header">
-                <span class="search-popover-section-title">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <polyline points="12 6 12 12 16 14"></polyline>
-                  </svg>
-                  <span>Recent Searches</span>
-                </span>
-                <button type="button" class="clear-recent-btn" id="btn-clear-recent-search">Clear All</button>
-              </div>
-              <ul class="recent-searches-list" id="desktop-recent-list"></ul>
-            </div>
-
-            <!-- Quick Live Matches Section -->
-            <div class="search-popover-section hidden" id="desktop-live-results-section">
-              <div class="search-popover-section-title">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13">
-                  <circle cx="11" cy="11" r="8"></circle>
-                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                </svg>
-                <span>Quick Matches</span>
-              </div>
-              <div class="desktop-live-results" id="desktop-live-results"></div>
-            </div>
-          </div>
         </div>
 
-        <!-- Right User Actions + Studio Hi-Fi Badge -->
+        <!-- Right User Actions + Explore Premium -->
         <div class="top-user-actions">
-          <button class="songbuddy-studio-badge chip-buddy-feed" id="btn-top-buddy-feed" title="Friend Activity / Buddy Feed (Press 'B' or tap here)" aria-label="Toggle Friend Activity Feed" aria-keyshortcuts="B">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="14" height="14">
-              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-              <circle cx="9" cy="7" r="4"></circle>
-              <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-            </svg>
-            <span>Friend Activity</span>
-            <span class="buddy-badge-pulse" id="buddy-top-count">3</span>
-          </button>
-          <button class="songbuddy-studio-badge chip-jukebox" id="btn-top-jukebox" title="Party Jukebox &amp; Guest Voting Mode">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="14" height="14">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-              <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-            </svg>
-            <span>Party Jukebox</span>
-          </button>
-          <button class="songbuddy-studio-badge" id="btn-studio-subsonic" title="OpenSubsonic Mobile Sync (Symfonium / Feishin / Amperfy)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="14" height="14">
-              <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
-              <line x1="12" y1="18" x2="12.01" y2="18"></line>
-            </svg>
-            <span>Subsonic Sync</span>
-          </button>
-          <button class="songbuddy-studio-badge" id="btn-studio-eq-top" title="Open 5-Band Studio Equalizer">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="14" height="14">
-              <line x1="4" y1="21" x2="4" y2="14"></line>
-              <line x1="4" y1="10" x2="4" y2="3"></line>
-              <line x1="12" y1="21" x2="12" y2="12"></line>
-              <line x1="12" y1="8" x2="12" y2="3"></line>
-              <line x1="20" y1="21" x2="20" y2="16"></line>
-              <line x1="20" y1="12" x2="20" y2="3"></line>
-            </svg>
-            <span>Studio Hi-Fi</span>
-          </button>
+          <button class="spotify-premium-pill-btn" id="btn-explore-premium">Explore Premium</button>
           <button class="action-btn theme-toggle-btn" id="btn-theme-toggle" title="Switch Theme (Neumorphic Sage / Obsidian Dark)">
             <svg id="theme-icon-sage" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
               <path d="M12 3a9 9 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
@@ -443,6 +349,14 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
               <circle cx="12" cy="12" r="3"></circle>
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+          <button class="action-btn" id="btn-server-connection" title="Backend Server Connection" onclick="window.openServerSettings && window.openServerSettings()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+              <rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect>
+              <rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect>
+              <line x1="6" y1="6" x2="6.01" y2="6"></line>
+              <line x1="6" y1="18" x2="6.01" y2="18"></line>
             </svg>
           </button>
           <div class="user-profile-container" id="user-profile-container">
@@ -496,534 +410,310 @@
         </div>
       </header>
 
-      <!-- VIEW CONTAINER: HOME / SONGBUDDY STUDIO FEED -->
-      <div id="view-home" class="view-panel active songbuddy-feed-container">
-        <!-- Top Atmospheric Sound Capsule Filters -->
-        <div class="songbuddy-feed-filters" id="spotify-feed-filters">
-          <button class="songbuddy-feed-pill active" data-feed-filter="all">For You</button>
-          <button class="songbuddy-feed-pill" data-feed-filter="trending">Trending Hits</button>
-          <button class="songbuddy-feed-pill" data-feed-filter="automix">Continuous Automix</button>
-          <button class="songbuddy-feed-pill" data-feed-filter="lofi">Lo-Fi &amp; Chill</button>
-          <button class="songbuddy-feed-pill" data-feed-filter="hiphop">Hip-Hop &amp; Rap</button>
-          <button class="songbuddy-feed-pill" data-feed-filter="punjabi">Punjabi Wave</button>
-          <button class="songbuddy-feed-pill" data-feed-filter="bollywood">Bollywood Classics</button>
+      <!-- VIEW CONTAINER: HOME / SPOTIFY FEED -->
+      <div id="view-home" class="view-panel active spotify-feed-container">
+        <!-- Top Atmospheric Filter Pills -->
+        <div class="spotify-feed-filters" id="spotify-feed-filters">
+          <button class="spotify-feed-pill active" data-feed-filter="all">All</button>
+          <button class="spotify-feed-pill" data-feed-filter="music">Music</button>
+          <button class="spotify-feed-pill" data-feed-filter="podcasts">Podcasts</button>
         </div>
 
-        <!-- Studio Spotlight Hero Banner -->
-        <div class="songbuddy-hero-banner" id="getting-started-card">
-          <div class="hero-banner-glass">
-            <div class="hero-left-col">
-              <div class="hero-tag-row">
-                <span class="hero-tag-pill">
-                  <span class="hero-live-dot"></span>
-                  HIGH-FIDELITY AUTOMIX ENGINE
-                </span>
-                <div class="hero-nav-arrows">
-                  <button class="hero-arrow-btn" id="btn-getting-started-prev" title="Previous station highlight" aria-label="Previous station highlight">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14">
-                      <polyline points="15 18 9 12 15 6"></polyline>
-                    </svg>
-                  </button>
-                  <button class="hero-arrow-btn" id="btn-getting-started-next" title="Next station highlight" aria-label="Next station highlight">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14">
-                      <polyline points="9 18 15 12 9 6"></polyline>
-                    </svg>
-                  </button>
-                </div>
-              </div>
-
-              <h2 class="hero-main-title" id="getting-started-title">Continuous Audio Workstation</h2>
-              <p class="hero-main-desc" id="getting-started-desc">
-                Lossless in-memory bitstream buffering with continuous YouTube Automix, 5-band graphic equalizer, synced lyrics, and dynamic ambilight.
-              </p>
-
-              <div class="hero-actions-row">
-                <button class="hero-btn-primary" id="btn-browse-videos">
-                  <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
-                    <polygon points="6 4 20 12 6 20 6 4"></polygon>
-                  </svg>
-                  <span>Start Flow Radio</span>
-                </button>
-                <button class="hero-btn-secondary" id="btn-hero-equalizer">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="16" height="16">
-                    <line x1="4" y1="21" x2="4" y2="14"></line>
-                    <line x1="4" y1="10" x2="4" y2="3"></line>
-                    <line x1="12" y1="21" x2="12" y2="12"></line>
-                    <line x1="12" y1="8" x2="12" y2="3"></line>
-                    <line x1="20" y1="21" x2="20" y2="16"></line>
-                    <line x1="20" y1="12" x2="20" y2="3"></line>
-                  </svg>
-                  <span>Studio Equalizer</span>
-                </button>
-                <button class="hero-btn-tv" id="btn-hero-tv" title="Enter TV Mode Fullscreen (F)">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="16" height="16">
-                    <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
-                    <line x1="8" y1="21" x2="16" y2="21"></line>
-                    <line x1="12" y1="17" x2="12" y2="21"></line>
-                  </svg>
-                  <span>TV Mode [F]</span>
-                </button>
-                <button class="hero-link-more" id="btn-show-tips">Explore features &rarr;</button>
-              </div>
-            </div>
-
-            <div class="hero-right-col">
-              <div class="hero-visualizer-orb" id="getting-started-disc" title="Click to launch Cinema Ambilight">
-                <div class="hero-visualizer-glow"></div>
-                <div class="hero-wave-bars">
-                  <span class="hw-bar hw-1"></span>
-                  <span class="hw-bar hw-2"></span>
-                  <span class="hw-bar hw-3"></span>
-                  <span class="hw-bar hw-4"></span>
-                  <span class="hw-bar hw-5"></span>
-                  <span class="hw-bar hw-6"></span>
-                  <span class="hw-bar hw-7"></span>
-                  <span class="hw-bar hw-8"></span>
-                </div>
-                <div class="hero-play-icon-glow">
-                  <svg viewBox="0 0 24 24" fill="currentColor" width="28" height="28">
-                    <polygon points="7 4 20 12 7 20 7 4"></polygon>
-                  </svg>
-                </div>
-                <span class="hero-wave-caption">Live Bitstream Engine</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Spotify-Modeled Dynamic Daylist Station -->
-        <div class="daylist-banner" id="daylist-banner">
-          <div class="daylist-ambient-glow" id="daylist-ambient-glow"></div>
-          <div class="daylist-content">
-            <div class="daylist-left">
-              <div class="daylist-badge-row">
-                <span class="daylist-pill-badge">✦ SPOTIFY-GRADE DAYLIST</span>
-                <span class="daylist-update-time" id="daylist-update-time">Updates this evening</span>
-              </div>
-              <h2 class="daylist-headline" id="daylist-headline">upbeat momentum friday afternoon</h2>
-              <p class="daylist-subtext" id="daylist-subtext">A personalized flow that shifts with the day. Curated from your listening graph and dynamic acoustic energy.</p>
-              <div class="daylist-actions">
-                <button type="button" class="btn-daylist-play" id="btn-daylist-play" title="Play Daylist Station">
-                  <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16">
-                    <polygon points="6 4 20 12 6 20 6 4"></polygon>
-                  </svg>
-                  <span>Play Daylist</span>
-                </button>
-                <button type="button" class="btn-daylist-queue" id="btn-daylist-queue" title="View in Queue">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
-                    <line x1="8" y1="6" x2="21" y2="6"></line>
-                    <line x1="8" y1="12" x2="21" y2="12"></line>
-                    <line x1="8" y1="18" x2="21" y2="18"></line>
-                    <line x1="3" y1="6" x2="3.01" y2="6"></line>
-                    <line x1="3" y1="12" x2="3.01" y2="12"></line>
-                    <line x1="3" y1="18" x2="3.01" y2="18"></line>
-                  </svg>
-                  <span>Tracklist</span>
-                </button>
-              </div>
-            </div>
-            <div class="daylist-right">
-              <div class="daylist-art-card" id="daylist-art-card">
-                <div class="daylist-art-gradient" id="daylist-art-gradient"></div>
-                <div class="daylist-art-inner">
-                  <span class="daylist-art-tag">SONGBUDDY</span>
-                  <div class="daylist-art-vibe-wrap">
-                    <span class="daylist-art-time-label" id="daylist-art-time-label">AFTERNOON</span>
-                    <span class="daylist-art-time-sub" id="daylist-art-time-sub">DAYLIST</span>
-                  </div>
-                  <div class="daylist-waveform-bars">
-                    <span></span><span></span><span></span><span></span><span></span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Section: Quick Flow Jump-In Tiles -->
-        <div class="songbuddy-section-header">
-          <div class="section-title-wrap">
-            <span class="section-eyebrow">QUICK FLOW</span>
-            <h2 class="section-headline">Instant Stations</h2>
-          </div>
-        </div>
-
-        <div class="songbuddy-quick-grid" id="spotify-quick-grid">
+        <!-- 2x4 Quick Play Cards Grid (8 Cards) -->
+        <div class="spotify-quick-grid" id="spotify-quick-grid">
           <!-- Card 1 -->
-          <div class="songbuddy-quick-card spotify-quick-card" data-query="Top Trending Global hits 2026" data-title="Top Chart Hits">
+          <div class="spotify-quick-card" data-query="Daily Mix 1 Punjabi Bollywood hits" data-title="Daily Mix 1">
             <div class="quick-card-cover-wrap">
-              <img src="/assets/spotify_covers/daily_mix_1.svg?v=v3_studio" alt="Top Chart Hits" class="quick-card-img" loading="eager">
+              <img src="/assets/spotify_covers/daily_mix_1.svg" alt="Daily Mix 1" class="quick-card-img" loading="eager">
             </div>
-            <div class="quick-card-body">
-              <span class="quick-card-title">Top Chart Hits</span>
-              <span class="quick-card-sub">Global &amp; Regional</span>
-            </div>
-            <button class="quick-card-play-btn" title="Play Top Chart Hits" aria-label="Play Top Chart Hits">
-              <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+            <span class="quick-card-title">Daily Mix 1</span>
+            <button class="quick-card-play-btn" title="Play Daily Mix 1" aria-label="Play Daily Mix 1">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
                 <polygon points="6 4 20 12 6 20 6 4"></polygon>
               </svg>
             </button>
           </div>
 
           <!-- Card 2 -->
-          <div class="songbuddy-quick-card spotify-quick-card" data-query="Mtv Hustle 5 All Songs Episodes" data-title="MTV Hustle Underground">
+          <div class="spotify-quick-card" data-query="Mtv Hustle 5 All Songs Episodes" data-title="Mtv Hustle 5 ~ All Songs ~ All Episodes">
             <div class="quick-card-cover-wrap">
-              <img src="/assets/spotify_covers/mtv_hustle_5.svg?v=v3_studio" alt="MTV Hustle" class="quick-card-img" loading="eager">
+              <img src="/assets/spotify_covers/mtv_hustle_5.svg" alt="Mtv Hustle 5" class="quick-card-img" loading="eager">
             </div>
-            <div class="quick-card-body">
-              <span class="quick-card-title">MTV Hustle 05</span>
-              <span class="quick-card-sub">All Episodes &amp; Rap</span>
-            </div>
-            <button class="quick-card-play-btn" title="Play MTV Hustle" aria-label="Play MTV Hustle">
-              <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+            <span class="quick-card-title">Mtv Hustle 5 ~ All Songs ~ All Episodes</span>
+            <button class="quick-card-play-btn" title="Play Mtv Hustle 5" aria-label="Play Mtv Hustle 5">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
                 <polygon points="6 4 20 12 6 20 6 4"></polygon>
               </svg>
             </button>
           </div>
 
           <!-- Card 3 -->
-          <div class="songbuddy-quick-card spotify-quick-card" data-query="Seedhe Maut top tracks" data-title="Seedhe Maut &amp; DHH">
+          <div class="spotify-quick-card" data-query="Seedhe Maut top tracks" data-title="Seedhe Maut">
             <div class="quick-card-cover-wrap">
-              <img src="/assets/spotify_covers/seedhe_maut.svg?v=v3_studio" alt="Seedhe Maut" class="quick-card-img" loading="eager">
+              <img src="/assets/spotify_covers/seedhe_maut.svg" alt="Seedhe Maut" class="quick-card-img" loading="eager">
             </div>
-            <div class="quick-card-body">
-              <span class="quick-card-title">Seedhe Maut &amp; DHH</span>
-              <span class="quick-card-sub">Lunch Boy &amp; Desi Hip Hop</span>
-            </div>
+            <span class="quick-card-title">Seedhe Maut</span>
             <button class="quick-card-play-btn" title="Play Seedhe Maut" aria-label="Play Seedhe Maut">
-              <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
                 <polygon points="6 4 20 12 6 20 6 4"></polygon>
               </svg>
             </button>
           </div>
 
           <!-- Card 4 -->
-          <div class="songbuddy-quick-card spotify-quick-card" data-query="Discover Weekly trending indie hits" data-title="Indie Wave Radar">
+          <div class="spotify-quick-card" data-query="Discover Weekly trending indie hits" data-title="Discover Weekly">
             <div class="quick-card-cover-wrap">
-              <img src="/assets/spotify_covers/discover_weekly.svg?v=v3_studio" alt="Indie Wave Radar" class="quick-card-img" loading="eager">
+              <img src="/assets/spotify_covers/discover_weekly.svg" alt="Discover Weekly" class="quick-card-img" loading="eager">
             </div>
-            <div class="quick-card-body">
-              <span class="quick-card-title">Indie Wave Radar</span>
-              <span class="quick-card-sub">Curated Independent Artists</span>
-            </div>
-            <button class="quick-card-play-btn" title="Play Indie Wave Radar" aria-label="Play Indie Wave Radar">
-              <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+            <span class="quick-card-title">Discover Weekly</span>
+            <button class="quick-card-play-btn" title="Play Discover Weekly" aria-label="Play Discover Weekly">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
                 <polygon points="6 4 20 12 6 20 6 4"></polygon>
               </svg>
             </button>
           </div>
 
           <!-- Card 5 -->
-          <div class="songbuddy-quick-card spotify-quick-card" data-query="Dhurandhar 2 All Song OST" data-title="Dhurandhar Soundtracks">
+          <div class="spotify-quick-card" data-query="Dhurandhar 2 All Song OST" data-title="Dhurandhar 2 All Song">
             <div class="quick-card-cover-wrap">
-              <img src="/assets/spotify_covers/dhurandhar_2.svg?v=v3_studio" alt="Dhurandhar Soundtracks" class="quick-card-img" loading="eager">
+              <img src="/assets/spotify_covers/dhurandhar_2.svg" alt="Dhurandhar 2 All Song" class="quick-card-img" loading="eager">
             </div>
-            <div class="quick-card-body">
-              <span class="quick-card-title">Dhurandhar OST</span>
-              <span class="quick-card-sub">High-Octane Cinematic OST</span>
-            </div>
-            <button class="quick-card-play-btn" title="Play Dhurandhar Soundtracks" aria-label="Play Dhurandhar Soundtracks">
-              <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+            <span class="quick-card-title">Dhurandhar 2 All Song</span>
+            <button class="quick-card-play-btn" title="Play Dhurandhar 2 All Song" aria-label="Play Dhurandhar 2 All Song">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
                 <polygon points="6 4 20 12 6 20 6 4"></polygon>
               </svg>
             </button>
           </div>
 
           <!-- Card 6 -->
-          <div class="songbuddy-quick-card spotify-quick-card" data-query="New Music Friday India hits" data-title="Fresh Radar India">
+          <div class="spotify-quick-card" data-query="New Music Friday India hits" data-title="New Music Friday India">
             <div class="quick-card-cover-wrap">
-              <img src="/assets/spotify_covers/new_music_friday.svg?v=v3_studio" alt="Fresh Radar India" class="quick-card-img" loading="eager">
+              <img src="/assets/spotify_covers/new_music_friday.svg" alt="New Music Friday India" class="quick-card-img" loading="eager">
             </div>
-            <div class="quick-card-body">
-              <span class="quick-card-title">Fresh Radar India</span>
-              <span class="quick-card-sub">Brand New Friday Drops</span>
-            </div>
-            <button class="quick-card-play-btn" title="Play Fresh Radar India" aria-label="Play Fresh Radar India">
-              <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+            <span class="quick-card-title">New Music Friday India</span>
+            <button class="quick-card-play-btn" title="Play New Music Friday India" aria-label="Play New Music Friday India">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
                 <polygon points="6 4 20 12 6 20 6 4"></polygon>
               </svg>
             </button>
           </div>
 
           <!-- Card 7 -->
-          <div class="songbuddy-quick-card spotify-quick-card" data-query="Trending Now Punjabi top hits" data-title="Punjabi Wave">
+          <div class="spotify-quick-card" data-query="Trending Now Punjabi top hits" data-title="Trending Now Punjabi">
             <div class="quick-card-cover-wrap">
-              <img src="/assets/spotify_covers/trending_punjabi.svg?v=v3_studio" alt="Punjabi Wave" class="quick-card-img" loading="eager">
+              <img src="/assets/spotify_covers/trending_punjabi.svg" alt="Trending Now Punjabi" class="quick-card-img" loading="eager">
             </div>
-            <div class="quick-card-body">
-              <span class="quick-card-title">Punjabi Wave</span>
-              <span class="quick-card-sub">Karan Aujla • Diljit • Shubh</span>
-            </div>
-            <button class="quick-card-play-btn" title="Play Punjabi Wave" aria-label="Play Punjabi Wave">
-              <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+            <span class="quick-card-title">Trending Now Punjabi</span>
+            <button class="quick-card-play-btn" title="Play Trending Now Punjabi" aria-label="Play Trending Now Punjabi">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
                 <polygon points="6 4 20 12 6 20 6 4"></polygon>
               </svg>
             </button>
           </div>
 
           <!-- Card 8 -->
-          <div class="songbuddy-quick-card spotify-quick-card" data-query="Daily Mix 2 Arijit Singh Shreya Ghoshal" data-title="Romantic Melodies">
+          <div class="spotify-quick-card" data-query="Daily Mix 2 Arijit Singh Shreya Ghoshal" data-title="Daily Mix 2">
             <div class="quick-card-cover-wrap">
-              <img src="/assets/spotify_covers/daily_mix_2.svg?v=v3_studio" alt="Romantic Melodies" class="quick-card-img" loading="eager">
+              <img src="/assets/spotify_covers/daily_mix_2.svg" alt="Daily Mix 2" class="quick-card-img" loading="eager">
             </div>
-            <div class="quick-card-body">
-              <span class="quick-card-title">Romantic Melodies</span>
-              <span class="quick-card-sub">Arijit Singh • Shreya Ghoshal</span>
-            </div>
-            <button class="quick-card-play-btn" title="Play Romantic Melodies" aria-label="Play Romantic Melodies">
-              <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+            <span class="quick-card-title">Daily Mix 2</span>
+            <button class="quick-card-play-btn" title="Play Daily Mix 2" aria-label="Play Daily Mix 2">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
                 <polygon points="6 4 20 12 6 20 6 4"></polygon>
               </svg>
             </button>
           </div>
         </div>
 
-        <!-- Section: Curated Studio Stations & Daily Mixes (Spotify BaRT Pipeline) -->
-        <div class="songbuddy-curated-section">
-          <div class="songbuddy-section-header">
-            <div class="section-title-wrap">
-              <div class="bart-header-eyebrow-row">
-                <span class="section-eyebrow">SPOTIFY RECOMMENDATION ENGINE</span>
-                <span class="bart-momentum-indicator" id="bart-momentum-badge" title="BaRT Contextual Multi-Armed Bandit Status">
-                  <span class="bart-status-dot"></span>
-                  <span id="bart-status-text">BaRT Bandit: Exploratory (~10% Novelty)</span>
-                </span>
-              </div>
-              <h2 class="section-headline" id="made-for-user-heading">Made For You &bull; Daily Mixes</h2>
-            </div>
-            <button class="section-action-link" id="btn-show-all-made-for">Explore All Mixes &rarr;</button>
-          </div>
-
-          <!-- Featured Discover Weekly Hero Card -->
-          <div class="discover-weekly-banner" id="discover-weekly-banner">
-            <div class="dw-banner-accent-glow"></div>
-            <div class="dw-banner-content">
-              <div class="dw-tag-badge">DISCOVER WEEKLY &bull; MONDAY REFRESH</div>
-              <h3 class="dw-banner-title">Your Weekly Novelty Mixtape</h3>
-              <p class="dw-banner-desc">Curated via high-novelty exploration candidates across your listening graph, Annoy approximate nearest neighbors, and BaRT contextual multi-armed bandits.</p>
-              <div class="dw-banner-meta">
-                <span class="dw-meta-pill" id="dw-meta-tracks">6 Fresh Discoveries</span>
-                <span class="dw-meta-pill dw-meta-highlight" id="dw-meta-novelty">Avg. Novelty: 84%</span>
-                <span class="dw-meta-pill" id="dw-meta-day">Refreshes Mondays</span>
-              </div>
-              <div class="dw-banner-actions">
-                <button class="dw-btn-play" id="btn-play-discover-weekly" title="Play Discover Weekly">
-                  <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
-                    <polygon points="7 4 20 12 7 20 7 4"></polygon>
+        <!-- Middle Section: Getting Started & Made For Speedrunner -->
+        <div class="spotify-middle-split">
+          <!-- Left: Getting Started Card -->
+          <div class="spotify-getting-started-wrapper">
+            <div class="spotify-section-nav-header">
+              <h2 class="spotify-section-heading">Getting started</h2>
+              <div class="spotify-nav-arrows">
+                <button class="spotify-arrow-btn" id="btn-getting-started-prev" title="Previous tip" aria-label="Previous tip">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="16" height="16">
+                    <polyline points="15 18 9 12 15 6"></polyline>
                   </svg>
-                  <span>Play Discover Weekly</span>
+                </button>
+                <button class="spotify-arrow-btn" id="btn-getting-started-next" title="Next tip" aria-label="Next tip">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="16" height="16">
+                    <polyline points="9 18 15 12 9 6"></polyline>
+                  </svg>
                 </button>
               </div>
             </div>
-            <div class="dw-banner-preview" id="dw-preview-tracks">
-              <!-- Mini track chips populated dynamically via JS -->
+
+            <div class="spotify-getting-started-card" id="getting-started-card">
+              <div class="getting-started-content">
+                <h3 class="getting-started-title" id="getting-started-title">3. Watch a video</h3>
+                <p class="getting-started-desc" id="getting-started-desc">Play videos from your favorite artists and creators.</p>
+                <div class="getting-started-actions">
+                  <button class="spotify-pill-cta" id="btn-browse-videos">Browse videos</button>
+                  <button class="spotify-link-cta" id="btn-show-tips">Show more tips</button>
+                </div>
+              </div>
+              <div class="getting-started-visual">
+                <div class="getting-started-disc" id="getting-started-disc" title="Play Video Spotlight">
+                  <svg viewBox="0 0 24 24" fill="currentColor" width="28" height="28">
+                    <polygon points="7 4 20 12 7 20 7 4"></polygon>
+                  </svg>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div class="songbuddy-cards-grid" id="spotify-made-for-grid">
-            <!-- Station 01 -->
-            <div class="songbuddy-card spotify-album-card" data-query="Diljit Dosanjh AP Dhillon Arijit Singh" data-title="Station Mix 01">
-              <div class="card-artwork-box spotify-album-artwork-wrap">
-                <img src="/assets/spotify_covers/daily_mix_1.svg?v=v3_studio" alt="Station Mix 01" class="card-art-img spotify-album-art" loading="lazy">
-                <div class="card-overlay-actions">
-                  <button class="card-btn-play spotify-floating-play-btn" title="Play Station Mix 01" aria-label="Play Station Mix 01">
-                    <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-                      <polygon points="7 4 20 12 7 20 7 4"></polygon>
-                    </svg>
-                  </button>
-                </div>
+          <!-- Right: Made For Speedrunner Section -->
+          <div class="spotify-made-for-wrapper">
+            <div class="spotify-section-nav-header">
+              <div class="spotify-made-for-titles">
+                <span class="spotify-eyebrow">Made For</span>
+                <h2 class="spotify-section-heading" id="made-for-user-heading">Speedrunner</h2>
               </div>
-              <h4 class="card-title spotify-album-title">Station Mix 01</h4>
-              <p class="card-desc spotify-album-desc">Diljit Dosanjh, AP Dhillon, Arijit Singh...</p>
+              <button class="spotify-show-all-btn" id="btn-show-all-made-for">Show all</button>
             </div>
 
-            <!-- Station 02 -->
-            <div class="songbuddy-card spotify-album-card" data-query="Arijit Singh Shreya Ghoshal Jasleen" data-title="Station Mix 02">
-              <div class="card-artwork-box spotify-album-artwork-wrap">
-                <img src="/assets/spotify_covers/daily_mix_2.svg?v=v3_studio" alt="Station Mix 02" class="card-art-img spotify-album-art" loading="lazy">
-                <div class="card-overlay-actions">
-                  <button class="card-btn-play spotify-floating-play-btn" title="Play Station Mix 02" aria-label="Play Station Mix 02">
+            <div class="spotify-album-grid" id="spotify-made-for-grid">
+              <!-- Daily Mix 03 -->
+              <div class="spotify-album-card" data-query="Emiway Bantai Dino James rap" data-title="Daily Mix 03">
+                <div class="spotify-album-artwork-wrap">
+                  <img src="/assets/spotify_covers/daily_mix_3.svg" alt="Daily Mix 03" class="spotify-album-art" loading="lazy">
+                  <button class="spotify-floating-play-btn" title="Play Daily Mix 03" aria-label="Play Daily Mix 03">
                     <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
                       <polygon points="7 4 20 12 7 20 7 4"></polygon>
                     </svg>
                   </button>
                 </div>
+                <p class="spotify-album-desc">Emiway Bantai, Dino James, THE U.D and...</p>
               </div>
-              <h4 class="card-title spotify-album-title">Station Mix 02</h4>
-              <p class="card-desc spotify-album-desc">Arijit Singh, Shreya Ghoshal, Jasleen Royal...</p>
-            </div>
 
-            <!-- Station 03 -->
-            <div class="songbuddy-card spotify-album-card" data-query="Emiway Bantai Dino James MC Stan rap" data-title="Station Mix 03">
-              <div class="card-artwork-box spotify-album-artwork-wrap">
-                <img src="/assets/spotify_covers/daily_mix_3.svg?v=v3_studio" alt="Station Mix 03" class="card-art-img spotify-album-art" loading="lazy">
-                <div class="card-overlay-actions">
-                  <button class="card-btn-play spotify-floating-play-btn" title="Play Station Mix 03" aria-label="Play Station Mix 03">
+              <!-- Daily Mix 04 -->
+              <div class="spotify-album-card" data-query="Karan Aujla Sidhu Moose Wala Punjabi" data-title="Daily Mix 04">
+                <div class="spotify-album-artwork-wrap">
+                  <img src="/assets/spotify_covers/daily_mix_4.svg" alt="Daily Mix 04" class="spotify-album-art" loading="lazy">
+                  <button class="spotify-floating-play-btn" title="Play Daily Mix 04" aria-label="Play Daily Mix 04">
                     <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
                       <polygon points="7 4 20 12 7 20 7 4"></polygon>
                     </svg>
                   </button>
                 </div>
+                <p class="spotify-album-desc">Karan Aujla, Sidhu Moose Wala, Preet Harpal and...</p>
               </div>
-              <h4 class="card-title spotify-album-title">Station Mix 03</h4>
-              <p class="card-desc spotify-album-desc">Emiway Bantai, Dino James, MC Stan, Seedhe Maut...</p>
-            </div>
 
-            <!-- Station 04 -->
-            <div class="songbuddy-card spotify-album-card" data-query="Karan Aujla Sidhu Moose Wala Punjabi" data-title="Station Mix 04">
-              <div class="card-artwork-box spotify-album-artwork-wrap">
-                <img src="/assets/spotify_covers/daily_mix_4.svg?v=v3_studio" alt="Station Mix 04" class="card-art-img spotify-album-art" loading="lazy">
-                <div class="card-overlay-actions">
-                  <button class="card-btn-play spotify-floating-play-btn" title="Play Station Mix 04" aria-label="Play Station Mix 04">
+              <!-- Daily Mix 05 -->
+              <div class="spotify-album-card" data-query="Yo Yo Honey Singh Asha Bhosle Glory" data-title="Daily Mix 05">
+                <div class="spotify-album-artwork-wrap">
+                  <img src="/assets/spotify_covers/daily_mix_5.svg" alt="Daily Mix 05" class="spotify-album-art" loading="lazy">
+                  <button class="spotify-floating-play-btn" title="Play Daily Mix 05" aria-label="Play Daily Mix 05">
                     <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
                       <polygon points="7 4 20 12 7 20 7 4"></polygon>
                     </svg>
                   </button>
                 </div>
+                <p class="spotify-album-desc">Yo Yo Honey Singh, Asha Bhosle, Jojo Nathaniel...</p>
               </div>
-              <h4 class="card-title spotify-album-title">Station Mix 04</h4>
-              <p class="card-desc spotify-album-desc">Karan Aujla, Sidhu Moose Wala, Prem Dhillon...</p>
-            </div>
 
-            <!-- Station 05 -->
-            <div class="songbuddy-card spotify-album-card" data-query="Yo Yo Honey Singh Badshah Paradox Glory" data-title="Station Mix 05">
-              <div class="card-artwork-box spotify-album-artwork-wrap">
-                <img src="/assets/spotify_covers/daily_mix_5.svg?v=v3_studio" alt="Station Mix 05" class="card-art-img spotify-album-art" loading="lazy">
-                <div class="card-overlay-actions">
-                  <button class="card-btn-play spotify-floating-play-btn" title="Play Station Mix 05" aria-label="Play Station Mix 05">
+              <!-- Daily Mix 06 -->
+              <div class="spotify-album-card" data-query="Abdul Hannan Hasan Raheem Coke Studio" data-title="Daily Mix 06">
+                <div class="spotify-album-artwork-wrap">
+                  <img src="/assets/spotify_covers/daily_mix_6.svg" alt="Daily Mix 06" class="spotify-album-art" loading="lazy">
+                  <button class="spotify-floating-play-btn" title="Play Daily Mix 06" aria-label="Play Daily Mix 06">
                     <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
                       <polygon points="7 4 20 12 7 20 7 4"></polygon>
                     </svg>
                   </button>
                 </div>
+                <p class="spotify-album-desc">Abdul Hannan, Hasan Raheem, Asim Azhar and...</p>
               </div>
-              <h4 class="card-title spotify-album-title">Station Mix 05</h4>
-              <p class="card-desc spotify-album-desc">Yo Yo Honey Singh, Badshah, Paradox, Bohemia...</p>
-            </div>
-
-            <!-- Station 06 -->
-            <div class="songbuddy-card spotify-album-card" data-query="Abdul Hannan Hasan Raheem Asim Azhar Coke Studio" data-title="Station Mix 06">
-              <div class="card-artwork-box spotify-album-artwork-wrap">
-                <img src="/assets/spotify_covers/daily_mix_6.svg?v=v3_studio" alt="Station Mix 06" class="card-art-img spotify-album-art" loading="lazy">
-                <div class="card-overlay-actions">
-                  <button class="card-btn-play spotify-floating-play-btn" title="Play Station Mix 06" aria-label="Play Station Mix 06">
-                    <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-                      <polygon points="7 4 20 12 7 20 7 4"></polygon>
-                    </svg>
-                  </button>
-                </div>
-              </div>
-              <h4 class="card-title spotify-album-title">Station Mix 06</h4>
-              <p class="card-desc spotify-album-desc">Abdul Hannan, Hasan Raheem, Asim Azhar, Anuv Jain...</p>
             </div>
           </div>
         </div>
 
-        <!-- Section: Soundscapes & Chart Archives -->
-        <div class="songbuddy-soundscapes-section">
-          <div class="songbuddy-section-header">
-            <div class="section-title-wrap">
-              <span class="section-eyebrow">AUDIO ARCHIVES</span>
-              <h2 class="section-headline">Soundscapes &amp; Chartbusters</h2>
-            </div>
-            <button class="section-action-link" id="btn-show-all-recents">View Full Archive &rarr;</button>
+        <!-- Lower Section: Recents -->
+        <div class="spotify-recents-wrapper">
+          <div class="spotify-section-nav-header">
+            <h2 class="spotify-section-heading">Recents</h2>
+            <button class="spotify-show-all-btn" id="btn-show-all-recents">Show all</button>
           </div>
-
-          <div class="songbuddy-cards-grid" id="spotify-recents-grid">
+          <div class="spotify-album-grid spotify-recents-grid" id="spotify-recents-grid">
             <!-- Recent 1 -->
-            <div class="songbuddy-card spotify-album-card" data-query="Coke Studio Pakistan Season 15" data-title="Coke Studio 15">
-              <div class="card-artwork-box spotify-album-artwork-wrap">
-                <img src="/assets/spotify_covers/recent_1.svg?v=v3_studio" alt="Coke Studio 15" class="card-art-img spotify-album-art" loading="lazy">
-                <div class="card-overlay-actions">
-                  <button class="card-btn-play spotify-floating-play-btn" title="Play Coke Studio 15">
-                    <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-                      <polygon points="7 4 20 12 7 20 7 4"></polygon>
-                    </svg>
-                  </button>
-                </div>
+            <div class="spotify-album-card" data-query="Coke Studio Pakistan Season 15" data-title="Coke Studio 15">
+              <div class="spotify-album-artwork-wrap">
+                <img src="/assets/spotify_covers/recent_1.svg" alt="Coke Studio 15" class="spotify-album-art" loading="lazy">
+                <button class="spotify-floating-play-btn" title="Play Coke Studio 15">
+                  <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
+                    <polygon points="7 4 20 12 7 20 7 4"></polygon>
+                  </svg>
+                </button>
               </div>
-              <h4 class="card-title spotify-album-title">Coke Studio 15</h4>
-              <p class="card-desc spotify-album-desc">Season 15 Fusion &amp; Worldwide</p>
+              <p class="spotify-album-desc">Coke Studio Season 15 Fusion</p>
             </div>
 
             <!-- Recent 2 -->
-            <div class="songbuddy-card spotify-album-card" data-query="Top 50 Global Billboard hits" data-title="Global Top 50">
-              <div class="card-artwork-box spotify-album-artwork-wrap">
-                <img src="/assets/spotify_covers/recent_2.svg?v=v3_studio" alt="Global Top 50" class="card-art-img spotify-album-art" loading="lazy">
-                <div class="card-overlay-actions">
-                  <button class="card-btn-play spotify-floating-play-btn" title="Play Global Top 50">
-                    <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-                      <polygon points="7 4 20 12 7 20 7 4"></polygon>
-                    </svg>
-                  </button>
-                </div>
+            <div class="spotify-album-card" data-query="Top 50 Global Billboard hits" data-title="Global Top 50">
+              <div class="spotify-album-artwork-wrap">
+                <img src="/assets/spotify_covers/recent_2.svg" alt="Global Top 50" class="spotify-album-art" loading="lazy">
+                <button class="spotify-floating-play-btn" title="Play Global Top 50">
+                  <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
+                    <polygon points="7 4 20 12 7 20 7 4"></polygon>
+                  </svg>
+                </button>
               </div>
-              <h4 class="card-title spotify-album-title">Global Top 50</h4>
-              <p class="card-desc spotify-album-desc">Worldwide Billboard Charts</p>
+              <p class="spotify-album-desc">The biggest hits right now</p>
             </div>
 
             <!-- Recent 3 -->
-            <div class="songbuddy-card spotify-album-card" data-query="Lofi chill beats study sleep" data-title="Lo-Fi Cafe">
-              <div class="card-artwork-box spotify-album-artwork-wrap">
-                <img src="/assets/spotify_covers/recent_3.svg?v=v3_studio" alt="Lo-Fi Cafe" class="card-art-img spotify-album-art" loading="lazy">
-                <div class="card-overlay-actions">
-                  <button class="card-btn-play spotify-floating-play-btn" title="Play Lo-Fi Cafe">
-                    <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-                      <polygon points="7 4 20 12 7 20 7 4"></polygon>
-                    </svg>
-                  </button>
-                </div>
+            <div class="spotify-album-card" data-query="Lofi chill beats study sleep" data-title="Lo-Fi Cafe">
+              <div class="spotify-album-artwork-wrap">
+                <img src="/assets/spotify_covers/recent_3.svg" alt="Lo-Fi Cafe" class="spotify-album-art" loading="lazy">
+                <button class="spotify-floating-play-btn" title="Play Lo-Fi Cafe">
+                  <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
+                    <polygon points="7 4 20 12 7 20 7 4"></polygon>
+                  </svg>
+                </button>
               </div>
-              <h4 class="card-title spotify-album-title">Lo-Fi Midnight Cafe</h4>
-              <p class="card-desc spotify-album-desc">Rain, Study &amp; Chill Beats</p>
+              <p class="spotify-album-desc">Rainy chill beats and coffee</p>
             </div>
 
             <!-- Recent 4 -->
-            <div class="songbuddy-card spotify-album-card" data-query="Bollywood Retro Classics Kishore Kumar" data-title="Bollywood Retro">
-              <div class="card-artwork-box spotify-album-artwork-wrap">
-                <img src="/assets/spotify_covers/recent_4.svg?v=v3_studio" alt="Bollywood Retro" class="card-art-img spotify-album-art" loading="lazy">
-                <div class="card-overlay-actions">
-                  <button class="card-btn-play spotify-floating-play-btn" title="Play Bollywood Retro">
-                    <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-                      <polygon points="7 4 20 12 7 20 7 4"></polygon>
-                    </svg>
-                  </button>
-                </div>
+            <div class="spotify-album-card" data-query="Bollywood Retro Classics Kishore Kumar" data-title="Bollywood Retro">
+              <div class="spotify-album-artwork-wrap">
+                <img src="/assets/spotify_covers/recent_4.svg" alt="Bollywood Retro" class="spotify-album-art" loading="lazy">
+                <button class="spotify-floating-play-btn" title="Play Bollywood Retro">
+                  <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
+                    <polygon points="7 4 20 12 7 20 7 4"></polygon>
+                  </svg>
+                </button>
               </div>
-              <h4 class="card-title spotify-album-title">Bollywood Retro</h4>
-              <p class="card-desc spotify-album-desc">Golden Kishore &amp; RD Burman Era</p>
+              <p class="spotify-album-desc">Timeless golden melodies</p>
             </div>
 
             <!-- Recent 5 -->
-            <div class="songbuddy-card spotify-album-card" data-query="Punjabi Wave AP Dhillon Diljit Dosanjh" data-title="Punjabi Wave">
-              <div class="card-artwork-box spotify-album-artwork-wrap">
-                <img src="/assets/spotify_covers/recent_5.svg?v=v3_studio" alt="Punjabi Wave" class="card-art-img spotify-album-art" loading="lazy">
-                <div class="card-overlay-actions">
-                  <button class="card-btn-play spotify-floating-play-btn" title="Play Punjabi Wave">
-                    <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-                      <polygon points="7 4 20 12 7 20 7 4"></polygon>
-                    </svg>
-                  </button>
-                </div>
+            <div class="spotify-album-card" data-query="Punjabi Wave AP Dhillon Diljit Dosanjh" data-title="Punjabi Wave">
+              <div class="spotify-album-artwork-wrap">
+                <img src="/assets/spotify_covers/recent_5.svg" alt="Punjabi Wave" class="spotify-album-art" loading="lazy">
+                <button class="spotify-floating-play-btn" title="Play Punjabi Wave">
+                  <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
+                    <polygon points="7 4 20 12 7 20 7 4"></polygon>
+                  </svg>
+                </button>
               </div>
-              <h4 class="card-title spotify-album-title">Punjabi Wave</h4>
-              <p class="card-desc spotify-album-desc">AP • Diljit • Shubh</p>
+              <p class="spotify-album-desc">Fresh drops and viral basslines</p>
             </div>
 
             <!-- Recent 6 -->
-            <div class="songbuddy-card spotify-album-card" data-query="Synthwave 80s Retrowave Neon" data-title="Synthwave 80s">
-              <div class="card-artwork-box spotify-album-artwork-wrap">
-                <img src="/assets/spotify_covers/recent_6.svg?v=v3_studio" alt="Synthwave 80s" class="card-art-img spotify-album-art" loading="lazy">
-                <div class="card-overlay-actions">
-                  <button class="card-btn-play spotify-floating-play-btn" title="Play Synthwave 80s">
-                    <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-                      <polygon points="7 4 20 12 7 20 7 4"></polygon>
-                    </svg>
-                  </button>
-                </div>
+            <div class="spotify-album-card" data-query="Synthwave 80s Retrowave Neon" data-title="Synthwave 80s">
+              <div class="spotify-album-artwork-wrap">
+                <img src="/assets/spotify_covers/recent_6.svg" alt="Synthwave 80s" class="spotify-album-art" loading="lazy">
+                <button class="spotify-floating-play-btn" title="Play Synthwave 80s">
+                  <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
+                    <polygon points="7 4 20 12 7 20 7 4"></polygon>
+                  </svg>
+                </button>
               </div>
-              <h4 class="card-title spotify-album-title">Synthwave 80s</h4>
-              <p class="card-desc spotify-album-desc">Neon Night Drive &amp; Outrun</p>
+              <p class="spotify-album-desc">Neon night drive synthesizers</p>
             </div>
           </div>
         </div>
@@ -1037,45 +727,12 @@
       <!-- VIEW CONTAINER: SEARCH RESULTS -->
       <div id="view-search" class="view-panel">
         <div class="search-view-header">
-          <div class="search-view-title-group">
-            <h2 class="section-title" id="search-view-title">Search Results</h2>
-            <button type="button" class="btn btn-secondary search-again-btn" id="btn-search-again" title="Search another song">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-              </svg>
-              <span>Search Another Song</span>
-            </button>
-          </div>
+          <h2 class="section-title" id="search-view-title">Search Results</h2>
           <div class="search-filter-pills">
-            <button class="filter-pill active" data-filter="all">All</button>
-            <button class="filter-pill" data-filter="songs">🎵 Songs</button>
-            <button class="filter-pill" data-filter="videos">🎬 Videos</button>
+            <button class="filter-pill active" data-filter="all">All Tracks</button>
             <button class="filter-pill" data-filter="artists">Artists</button>
             <button class="filter-pill" data-filter="albums">Albums</button>
           </div>
-        </div>
-
-        <!-- In-view Search Input Bar for Seamless Consecutive Searches -->
-        <div class="in-view-search-box" id="in-view-search-box">
-          <svg class="in-view-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input
-            type="search"
-            id="in-view-search-input"
-            class="in-view-search-input"
-            placeholder="Search another song, artist, album, or playlist..."
-            autocomplete="off"
-            spellcheck="false"
-          >
-          <button type="button" class="in-view-search-clear hidden" id="in-view-search-clear" title="Clear Search">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
-          </button>
         </div>
 
         <div id="search-loading" class="search-loading-state hidden">
@@ -1114,98 +771,73 @@
         </div>
       </div>
 
-      <!-- VIEW CONTAINER: LIBRARY / MULTI-LAYER MANAGEMENT -->
+      <!-- VIEW CONTAINER: LIBRARY / FAVOURITES -->
       <div id="view-library" class="view-panel">
         <div class="library-hero-banner">
-          <div class="library-heart-box" id="library-hero-icon">
+          <div class="library-heart-box" id="library-icon-box">
             <svg viewBox="0 0 24 24" fill="currentColor" width="48" height="48">
               <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
             </svg>
           </div>
           <div class="library-hero-text">
-            <span class="hero-tag" id="library-hero-tag">PERSONAL COLLECTION</span>
-            <h2 class="library-heading" id="library-heading-title">Liked Songs</h2>
-            <p class="library-count" id="liked-count-display">0 tracks saved</p>
+            <span class="hero-tag" id="library-hero-tag">COLLECTION</span>
+            <h2 class="library-heading" id="library-hero-heading">Liked Songs</h2>
+            <p class="library-count" id="liked-count-display">0 songs saved</p>
+            <!-- Playlist Action Bar (visible when viewing a custom playlist) -->
+            <div class="playlist-action-bar hidden" id="playlist-action-bar">
+              <button class="sb-btn sb-btn-primary" id="btn-playlist-play-all" title="Play All Tracks">
+                <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                <span>Play All</span>
+              </button>
+              <button class="sb-btn sb-btn-outline" id="btn-playlist-shuffle" title="Shuffle Play">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg>
+                <span>Shuffle</span>
+              </button>
+              <button class="sb-btn sb-btn-outline" id="btn-playlist-add-tracks" title="Drop or Add More Tracks">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                <span>Add Songs</span>
+              </button>
+              <button class="sb-btn sb-btn-outline sb-btn-danger" id="btn-playlist-delete" title="Delete Playlist">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                <span>Delete</span>
+              </button>
+            </div>
           </div>
-          <div class="library-hero-actions">
-            <button type="button" class="lib-action-btn" id="btn-create-playlist" title="Create a new custom playlist">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg>
-              <span>New Playlist</span>
-            </button>
-            <button type="button" class="lib-action-btn" id="btn-import-url-playlist" title="Import public Spotify, YouTube, or Apple Music playlist">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="2" y1="12" x2="22" y2="12"></line>
-                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-              </svg>
-              <span>Import URL</span>
-            </button>
-            <button type="button" class="lib-action-btn" id="btn-export-m3u" title="Export as M3U Playlist">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+        </div>
+
+        <!-- Quick Drop Music Banner in Library -->
+        <div class="library-drop-banner" id="library-drop-banner">
+          <div class="drop-banner-content">
+            <div class="drop-banner-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="28" height="28">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <line x1="12" y1="15" x2="12" y2="3"></line>
               </svg>
-              <span>Export M3U</span>
-            </button>
-            <button type="button" class="lib-action-btn" id="btn-import-m3u" title="Import M3U / PLS Playlist">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="17 8 12 3 7 8"></polyline>
-                <line x1="12" y1="3" x2="12" y2="15"></line>
-              </svg>
-              <span>Import M3U</span>
-            </button>
-            <button type="button" class="lib-action-btn" id="btn-view-stats" title="View Listening Analytics & Stats">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-                <line x1="18" y1="20" x2="18" y2="10"></line>
-                <line x1="12" y1="20" x2="12" y2="4"></line>
-                <line x1="6" y1="20" x2="6" y2="14"></line>
-              </svg>
-              <span>Stats &amp; Health</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Library Navigation Sub-Tabs -->
-        <div class="library-tabs-nav">
-          <button type="button" class="lib-tab-btn active" data-tab="favourites" id="tab-lib-favs">Favourites</button>
-          <button type="button" class="lib-tab-btn" data-tab="custom" id="tab-lib-custom">Playlists</button>
-          <button type="button" class="lib-tab-btn" data-tab="on-repeat" id="tab-lib-on-repeat">On Repeat</button>
-          <button type="button" class="lib-tab-btn" data-tab="recent" id="tab-lib-recent">Recently Played</button>
-          <button type="button" class="lib-tab-btn" data-tab="most-played" id="tab-lib-most">Most Played</button>
-          <button type="button" class="lib-tab-btn" data-tab="offline" id="tab-lib-offline">Saved Offline</button>
-          <button type="button" class="lib-tab-btn" data-tab="local" id="tab-lib-local">Local Audio &amp; ID3</button>
-        </div>
-
-        <!-- Custom User Playlists Grid Shelf (shown when Playlists sub-tab active) -->
-        <div class="custom-playlists-shelf hidden" id="custom-playlists-shelf">
-          <div class="custom-playlists-grid" id="custom-playlists-grid">
-            <!-- Dynamically populated -->
-          </div>
-        </div>
-
-        <!-- Local Music Dropzone Container (shown when Local tab is selected) -->
-        <div class="local-dropzone-container hidden" id="local-dropzone-container">
-          <div class="local-dropzone" id="local-dropzone">
-            <div class="dropzone-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="36" height="36">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="17 8 12 3 7 8"></polyline>
-                <line x1="12" y1="3" x2="12" y2="15"></line>
-              </svg>
             </div>
-            <h4 class="dropzone-title">Drop Audio Files (MP3, FLAC, WAV, AAC, OGG)</h4>
-            <p class="dropzone-sub">Extracts ID3v2 tags, embedded album covers &amp; builds your offline library</p>
-            <button type="button" class="btn-browse-local" id="btn-browse-local">Browse Local Files</button>
+            <div class="drop-banner-info">
+              <span class="drop-banner-title">Drop Music or Notepad (.txt) Lists</span>
+              <span class="drop-banner-desc">Write songs in Notepad and drop the file, or upload audio files to auto-scrape &amp; play instantly!</span>
+            </div>
+          </div>
+          <div class="drop-banner-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="sb-btn sb-btn-outline" id="btn-library-upload-notepad" title="Upload a Notepad (.txt) song list to scrape &amp; play">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="16" y1="13" x2="8" y2="13"></line>
+                <line x1="16" y1="17" x2="8" y2="17"></line>
+              </svg>
+              <span>Upload Notepad (.txt)</span>
+            </button>
+            <button type="button" class="sb-btn sb-btn-primary" id="btn-library-open-drop" title="Open Drop &amp; Import Studio">
+              <span>Drop / Import</span>
+            </button>
           </div>
         </div>
 
         <div class="top-charts-list" id="liked-tracks-list">
-          <!-- Populated dynamically based on active library tab -->
+          <!-- Populated from LocalStorage -->
         </div>
       </div>
 
@@ -1239,13 +871,22 @@
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
           </button>
-          <button class="neu-menu-btn tv-mode-trigger-btn" id="btn-cinema-mode" title="TV Mode — Fullscreen Ambilight (Press 'F' or tap here)" aria-label="Enter TV Mode" aria-keyshortcuts="F">
+          <button class="neu-menu-btn tv-mode-trigger-btn" id="btn-yt-fullscreen" title="Full Screen Video Stream (Press 'F' or tap here)" aria-label="Full Screen Video" aria-keyshortcuts="F">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <polyline points="9 21 3 21 3 15"></polyline>
+              <line x1="21" y1="3" x2="14" y2="10"></line>
+              <line x1="3" y1="21" x2="10" y2="14"></line>
+            </svg>
+            <span class="header-key-badge">F</span>
+          </button>
+          <button class="neu-menu-btn tv-mode-trigger-btn" id="btn-cinema-mode" title="TV Mode — Fullscreen Ambilight (Press 'C' or tap here)" aria-label="Enter TV Mode" aria-keyshortcuts="C">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
               <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
               <line x1="8" y1="21" x2="16" y2="21"></line>
               <line x1="12" y1="17" x2="12" y2="21"></line>
             </svg>
-            <span class="header-key-badge">F</span>
+            <span class="header-key-badge">C</span>
           </button>
           <button class="neu-menu-btn" id="btn-screenoff-mode" title="Screen-Off Audio Mode (Active — Plays when display is off)" aria-label="Screen-Off Audio Mode">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
@@ -1269,7 +910,7 @@
       <!-- Sunken Circular Disc Well with Floating Polygonal Chips -->
       <div class="neu-artwork-stage">
         <div class="neu-disc-well" id="neu-disc-well">
-          <img id="player-cover-art" crossorigin="anonymous" src="/assets/artists/travis_scott.jpg" alt="Now Playing Album Art" class="neu-disc-img">
+          <img id="player-cover-art" src="/assets/artists/travis_scott.jpg" alt="Now Playing Album Art" class="neu-disc-img">
         </div>
 
         <!-- Floating Polygonal Action Badges on the right side of artwork -->
@@ -1289,46 +930,20 @@
               <circle cx="18" cy="16" r="3"></circle>
             </svg>
           </button>
-          <button class="neu-chip-btn chip-karaoke" id="chip-karaoke" title="Toggle Karaoke Vocal Suppression Mode">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path>
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-              <line x1="12" y1="19" x2="12" y2="22"></line>
-            </svg>
-          </button>
-          <button class="neu-chip-btn chip-8d" id="chip-8d" title="Toggle 8D Spatial Audio 360 Orbit (Headphones Recommended)">
-            <span class="chip-8d-text">8D</span>
-          </button>
-          <button class="neu-chip-btn chip-subsonic" id="chip-subsonic" title="OpenSubsonic Mobile Integration">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-              <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
-              <line x1="12" y1="18" x2="12.01" y2="18"></line>
-            </svg>
-          </button>
         </div>
       </div>
 
       <!-- Track Information -->
       <div class="neu-track-meta">
-        <div class="neu-meta-header-row">
-          <h4 class="neu-track-title" id="player-track-name">Treat You Better</h4>
-          <span class="player-media-badge tag-song hidden" id="player-media-badge">🎵 Song</span>
-          <span class="player-taste-excluded-badge hidden" id="player-taste-excluded-badge" title="Excluded from Taste Profile &bull; Does not affect your recommendations or Daily Mixes">🚫 Taste Excluded</span>
-        </div>
-        <div class="neu-meta-sub-row">
-          <p class="neu-track-artist" id="player-track-artist">Shawn Mendes</p>
-          <button type="button" class="btn-song-video-toggle hidden" id="btn-song-video-toggle" title="Switch between Audio and Video version">
-            <span class="toggle-icon">🎬</span>
-            <span class="toggle-text">Video</span>
-          </button>
-        </div>
+        <h4 class="neu-track-title" id="player-track-name">Treat You Better</h4>
+        <p class="neu-track-artist" id="player-track-artist">Shawn Mendes</p>
       </div>
 
       <!-- Sunken Inset Scrubber Pill -->
       <div class="neu-scrubber-section">
         <div class="neu-time-row">
-          <span class="neu-time-text" id="scrub-current-time">00:00</span>
-          <span class="neu-time-text time-toggle-btn" id="scrub-total-time" title="Click to toggle Elapsed / Remaining time" style="cursor:pointer;">03:06</span>
+          <span class="neu-time-text" id="scrub-current-time">01.38</span>
+          <span class="neu-time-text" id="scrub-total-time">03.06</span>
         </div>
         <div class="neu-scrubber-groove" id="scrubber-track-container">
           <div class="neu-scrubber-fill" id="scrubber-played-bar"></div>
@@ -1338,42 +953,8 @@
         </div>
       </div>
 
-      <!-- Sub Actions Row: Speed, Timer, EQ, Share, Heart, Cast & Shortcuts -->
+      <!-- Sub Actions Row: Share & Heart -->
       <div class="neu-sub-row">
-        <button class="neu-sub-btn neu-speed-btn" id="btn-neu-speed" title="Change Playback Speed (Current: 1.0x)" aria-label="Playback Speed">
-          <span class="speed-badge-text" id="speed-badge-text">1.0x</span>
-        </button>
-        <button class="neu-sub-btn" id="btn-neu-timer" title="Set Sleep Timer (T)" aria-label="Sleep Timer">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17">
-            <circle cx="12" cy="12" r="10"></circle>
-            <polyline points="12 6 12 12 16 14"></polyline>
-          </svg>
-          <span class="timer-active-indicator hidden" id="timer-active-indicator"></span>
-        </button>
-        <button class="neu-sub-btn" id="btn-neu-eq" title="Open Studio Equalizer, DSP &amp; FX (E)" aria-label="Open Equalizer">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17">
-            <line x1="4" y1="21" x2="4" y2="14"></line>
-            <line x1="4" y1="10" x2="4" y2="3"></line>
-            <line x1="12" y1="21" x2="12" y2="12"></line>
-            <line x1="12" y1="8" x2="12" y2="3"></line>
-            <line x1="20" y1="21" x2="20" y2="16"></line>
-            <line x1="20" y1="12" x2="20" y2="3"></line>
-            <circle cx="4" cy="12" r="2"></circle>
-            <circle cx="12" cy="10" r="2"></circle>
-            <circle cx="20" cy="14" r="2"></circle>
-          </svg>
-        <button class="neu-sub-btn" id="btn-neu-sponsorblock" title="Auto-Skip Disabled" aria-label="Auto-Skip Disabled" style="display:none;">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17">
-            <polygon points="5 4 15 12 5 20 5 4"></polygon>
-            <line x1="19" y1="5" x2="19" y2="19" stroke-width="2.5"></line>
-          </svg>
-        </button>
-        <button class="neu-sub-btn" id="btn-neu-cast" title="Wireless Stream / Cast (AirPlay, DLNA, Cast)" aria-label="Wireless Cast">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17">
-            <path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"></path>
-            <line x1="2" y1="20" x2="2.01" y2="20" stroke-width="3"></line>
-          </svg>
-        </button>
         <button class="neu-sub-btn" id="btn-neu-share" title="Share Track">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17">
             <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
@@ -1386,22 +967,18 @@
             <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
           </svg>
         </button>
-        <button class="neu-sub-btn" id="btn-neu-shortcuts" title="Keyboard Shortcuts (?)" aria-label="Shortcuts">
-          <span style="font-weight:700;font-size:12px;font-family:var(--font-mono, monospace);">?</span>
-        </button>
       </div>
 
       <!-- Concentric Tactile Playback Controls -->
       <div class="neu-controls-row">
-        <!-- Repeat (3-State: Off / All / 1) -->
-        <button class="neu-ctrl-btn neu-btn-repeat" id="btn-ctrl-repeat" title="Repeat Mode (R): Cycle Off / All / 1" style="position:relative;">
+        <!-- Repeat -->
+        <button class="neu-ctrl-btn neu-btn-repeat" id="btn-ctrl-repeat" title="Repeat Track">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
             <polyline points="17 1 21 5 17 9"></polyline>
             <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
             <polyline points="7 23 3 19 7 15"></polyline>
             <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
           </svg>
-          <span class="repeat-mode-badge hidden" id="repeat-mode-badge">1</span>
         </button>
 
         <!-- Previous (Concentric Circle) -->
@@ -1429,15 +1006,6 @@
           </div>
         </button>
 
-        <!-- Stop Transport Button -->
-        <button class="neu-ctrl-btn neu-btn-stop" id="btn-ctrl-stop" title="Stop Playback &amp; Reset" aria-label="Stop Playback">
-          <div class="neu-ctrl-inner">
-            <svg viewBox="0 0 24 24" fill="currentColor" width="15" height="15">
-              <rect x="6" y="6" width="12" height="12" rx="2"></rect>
-            </svg>
-          </div>
-        </button>
-
         <!-- Next (Concentric Circle) -->
         <button class="neu-ctrl-btn neu-btn-next" id="btn-ctrl-next" title="Next Track (Ctrl + N)" aria-keyshortcuts="Control+N">
           <div class="neu-ctrl-inner">
@@ -1449,7 +1017,7 @@
         </button>
 
         <!-- Shuffle / Automix -->
-        <button class="neu-ctrl-btn neu-btn-shuffle" id="btn-ctrl-shuffle" title="Continuous Automix / Shuffle (S)">
+        <button class="neu-ctrl-btn neu-btn-shuffle" id="btn-ctrl-shuffle" title="Continuous Automix">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
             <polyline points="16 3 21 3 21 8"></polyline>
             <line x1="4" y1="20" x2="21" y2="3"></line>
@@ -1458,23 +1026,6 @@
             <line x1="4" y1="4" x2="9" y2="9"></line>
           </svg>
         </button>
-      </div>
-
-      <!-- Mobile Expandable Search Bar Pill (Tapping expands up into music search drawer) -->
-      <div class="mobile-search-pill-bar" id="mobile-search-pill-bar" role="button" tabindex="0" title="Tap to search songs, artists, albums..." aria-label="Tap to Search Music">
-        <div class="mobile-search-pill-inner">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="mobile-search-pill-icon">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <span class="mobile-search-pill-text">Search songs, artists, albums...</span>
-          <div class="mobile-search-pill-badge">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" width="12" height="12">
-              <polyline points="18 15 12 9 6 15"></polyline>
-            </svg>
-            <span>Expand</span>
-          </div>
-        </div>
       </div>
 
       <!-- Floating Bottom Clay Navigation Dock -->
@@ -1494,20 +1045,13 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
               <span>My Favourites</span>
             </button>
-            <button class="dock-popover-item" id="dock-action-jukebox" type="button">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-              </svg>
-              <span>Party Jukebox</span>
-            </button>
             <button class="dock-popover-item" id="dock-action-cinema" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
                 <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
                 <line x1="8" y1="21" x2="16" y2="21"></line>
                 <line x1="12" y1="17" x2="12" y2="21"></line>
               </svg>
-              <span>TV Mode [F]</span>
+              <span>TV Mode 📺 [F]</span>
             </button>
             <button class="dock-popover-item" id="dock-action-screenoff" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
@@ -1539,12 +1083,6 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
               <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
               <polyline points="9 22 9 12 15 12 15 22"></polyline>
-            </svg>
-          </button>
-          <button class="neu-dock-item" id="dock-btn-search" title="Search & Discover Songs">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
           </button>
           <button class="neu-dock-item" id="dock-btn-music" title="Now Playing & Synced Lyrics">
@@ -1717,19 +1255,6 @@
             <circle cx="18" cy="16" r="3"></circle>
           </svg>
         </button>
-        <button class="cinema-ctrl-btn" id="cinema-btn-eq" title="Studio Equalizer &amp; FX">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18">
-            <line x1="4" y1="21" x2="4" y2="14"></line>
-            <line x1="4" y1="10" x2="4" y2="3"></line>
-            <line x1="12" y1="21" x2="12" y2="12"></line>
-            <line x1="12" y1="8" x2="12" y2="3"></line>
-            <line x1="20" y1="21" x2="20" y2="16"></line>
-            <line x1="20" y1="12" x2="20" y2="3"></line>
-            <circle cx="4" cy="12" r="2"></circle>
-            <circle cx="12" cy="10" r="2"></circle>
-            <circle cx="20" cy="14" r="2"></circle>
-          </svg>
-        </button>
       </div>
     </div>
   </div>
@@ -1737,254 +1262,19 @@
   <!-- ====================================================================
        FULLSCREEN / MODAL SYNCHRONIZED LYRICS DRAWER
        ==================================================================== -->
-  <div id="lyrics-overlay" class="lyrics-overlay hidden" aria-modal="true" role="dialog" aria-label="Synchronized Lyrics Studio">
-    <!-- Spotify-Grade Ambient Aurora Light Orbs -->
-    <div class="lyrics-ambient-glow" aria-hidden="true">
-      <div class="lyrics-orb lyrics-orb-1"></div>
-      <div class="lyrics-orb lyrics-orb-2"></div>
-      <div class="lyrics-orb lyrics-orb-3"></div>
-    </div>
+  <div id="lyrics-overlay" class="lyrics-overlay hidden" aria-modal="true" role="dialog">
     <div class="lyrics-overlay-backdrop" id="lyrics-overlay-backdrop"></div>
-    <div class="lyrics-overlay-card" id="lyrics-overlay-card">
-      <!-- Glassmorphic Studio Navigation Header -->
+    <div class="lyrics-overlay-card">
       <div class="lyrics-overlay-header">
         <div class="lyrics-meta">
-          <div class="lyrics-cover-container" id="lyrics-cover-container">
-            <img class="lyrics-cover-art" id="lyrics-cover-art" src="assets/default-cover.png" alt="Track cover" />
-          </div>
-          <div class="lyrics-meta-text">
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <h3 class="lyrics-track-title" id="lyrics-track-title">Butterfly Effect</h3>
-              <span class="lyrics-synced-badge" id="lyrics-synced-badge">
-                <span class="lyrics-live-dot"></span>
-                <span>Synced Lyrics</span>
-              </span>
-              <span class="karaoke-live-badge hidden" id="karaoke-live-badge">Karaoke Active</span>
-              <span class="karaoke-countdown-badge hidden" id="karaoke-countdown-badge">Singing starts in 5s</span>
-            </div>
-            <p class="lyrics-track-artist" id="lyrics-track-artist">Travis Scott</p>
-          </div>
+          <h3 class="lyrics-track-title" id="lyrics-track-title">Butterfly Effect</h3>
+          <p class="lyrics-track-artist" id="lyrics-track-artist">Travis Scott</p>
         </div>
-        <div class="lyrics-header-actions">
-          <button type="button" class="lyrics-action-btn font-size-btn" id="btn-lyrics-font-size" title="Toggle Lyrics Font Size (Normal / Large / Extra Large)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
-              <path d="M4 19V7a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v12"></path>
-              <path d="M4 13h8"></path>
-              <path d="M16 19v-6a1.5 1.5 0 0 1 1.5-1.5h1a1.5 1.5 0 0 1 1.5 1.5v6"></path>
-              <path d="M16 16h4"></path>
-            </svg>
-            <span id="lyrics-font-size-label">Aa</span>
-          </button>
-          <button type="button" class="lyrics-action-btn fullscreen-toggle-btn" id="btn-lyrics-fullscreen" title="Toggle Fullscreen Theater Mode">
-            <svg class="icon-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
-              <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path>
-            </svg>
-            <svg class="icon-compress hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
-              <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"></path>
-            </svg>
-          </button>
-          <button type="button" class="lyrics-action-btn karaoke-toggle-btn" id="btn-toggle-karaoke" title="Toggle Karaoke Vocal Suppression Mode">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path>
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-              <line x1="12" y1="19" x2="12" y2="22"></line>
-            </svg>
-            <span id="karaoke-btn-label">Karaoke</span>
-          </button>
-          <button type="button" class="lyrics-action-btn" id="btn-load-custom-lrc" title="Load Custom LRC File">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="17 8 12 3 7 8"></polyline>
-              <line x1="12" y1="3" x2="12" y2="15"></line>
-            </svg>
-            <span>Import LRC</span>
-          </button>
-          <button type="button" class="lyrics-action-btn share-lyrics-card-btn" id="btn-share-lyric-card" title="Create Shareable Lyric Card">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-              <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path>
-              <polyline points="16 6 12 2 8 6"></polyline>
-              <line x1="12" y1="2" x2="12" y2="15"></line>
-            </svg>
-            <span>Share Card</span>
-          </button>
-          <input type="file" id="lrc-file-input" accept=".lrc,.txt" style="display:none;">
-          <button class="close-overlay-btn" id="btn-close-lyrics-overlay" title="Close lyrics">&times;</button>
-        </div>
+        <button class="close-overlay-btn" id="btn-close-lyrics-overlay">&times;</button>
       </div>
-
-      <!-- Main Scrollable Lyrics Body with Top/Bottom Gradient Mask -->
       <div class="lyrics-scroll-body" id="lyrics-scroll-body">
         <div class="lyrics-lines-wrapper" id="lyrics-lines-wrapper">
           <p class="lyrics-line-placeholder">Loading synced lyrics from LRCLIB...</p>
-        </div>
-        <!-- Musixmatch & LRCLIB Attribution Footer -->
-        <div class="lyrics-footer-credit" id="lyrics-footer-credit">
-          <div class="lyrics-credit-pill">
-            <span class="lyrics-credit-icon">♫</span>
-            <span>Lyrics provided by Musixmatch &amp; LRCLIB &bull; Real-time synchronized for SongBuddy</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Spotify-Style Floating "Jump to Current" Sync Pill -->
-      <button type="button" id="lyrics-sync-pill" class="lyrics-sync-pill hidden" title="Jump to current playback position">
-        <span class="sync-pulse-dot"></span>
-        <span class="sync-label">Sync to playback</span>
-        <span id="lyrics-sync-time" class="sync-time-badge">0:00</span>
-      </button>
-
-      <!-- Integrated Theater Playback Bar (Visible in Fullscreen Mode) -->
-      <div class="lyrics-fs-player-bar hidden" id="lyrics-fs-player-bar">
-        <div class="lyrics-fs-progress-wrapper" id="lyrics-fs-progress-wrapper">
-          <span class="lyrics-fs-time" id="lyrics-fs-cur-time">0:00</span>
-          <div class="lyrics-fs-scrubber-track" id="lyrics-fs-scrubber-track">
-            <div class="lyrics-fs-scrubber-fill" id="lyrics-fs-scrubber-fill" style="width:0%;"></div>
-            <div class="lyrics-fs-scrubber-thumb" id="lyrics-fs-scrubber-thumb" style="left:0%;"></div>
-          </div>
-          <span class="lyrics-fs-time" id="lyrics-fs-dur-time">0:00</span>
-        </div>
-        <div class="lyrics-fs-controls-row">
-          <div class="lyrics-fs-track-info">
-            <span class="lyrics-fs-title-label" id="lyrics-fs-title-label">Butterfly Effect</span>
-            <span class="lyrics-fs-artist-label" id="lyrics-fs-artist-label">Travis Scott</span>
-          </div>
-          <div class="lyrics-fs-transport">
-            <button type="button" class="lyrics-fs-btn" id="lyrics-fs-btn-prev" title="Previous Track">
-              <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
-                <polygon points="19 20 9 12 19 4 19 20"></polygon>
-                <line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2"></line>
-              </svg>
-            </button>
-            <button type="button" class="lyrics-fs-btn play-btn" id="lyrics-fs-btn-play" title="Play / Pause">
-              <svg class="fs-play-icon" viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-                <polygon points="5 3 19 12 5 21 5 3"></polygon>
-              </svg>
-              <svg class="fs-pause-icon hidden" viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-                <rect x="6" y="4" width="4" height="16"></rect>
-                <rect x="14" y="4" width="4" height="16"></rect>
-              </svg>
-            </button>
-            <button type="button" class="lyrics-fs-btn" id="lyrics-fs-btn-next" title="Next Track">
-              <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
-                <polygon points="5 4 15 12 5 20 5 4"></polygon>
-                <line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2"></line>
-              </svg>
-            </button>
-          </div>
-          <div class="lyrics-fs-extra">
-            <button type="button" class="lyrics-fs-btn" id="lyrics-fs-btn-exit" title="Exit Fullscreen Mode">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
-                <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"></path>
-              </svg>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ====================================================================
-       SPOTIFY-GRADE SHAREABLE LYRIC CARD STUDIO MODAL
-       ==================================================================== -->
-  <div id="lyric-card-modal" class="lyric-card-modal hidden" aria-modal="true" role="dialog" aria-label="Shareable Lyric Card Studio">
-    <div class="lyric-card-backdrop" id="lyric-card-backdrop"></div>
-    <div class="lyric-card-dialog">
-      <div class="lyric-card-header">
-        <div class="lyric-card-header-left">
-          <span class="lyric-card-badge">✦ Spotify-Grade Lyric Card</span>
-          <h3 class="lyric-card-title">Share Lyric Card</h3>
-          <p class="lyric-card-subtitle">Select lines, customize aesthetic theme, and export in HD</p>
-        </div>
-        <button type="button" class="close-overlay-btn" id="btn-close-lyric-card" title="Close Studio">&times;</button>
-      </div>
-
-      <div class="lyric-card-workspace">
-        <!-- Live Card Preview Canvas -->
-        <div class="lyric-card-preview-container">
-          <div class="lyric-card-canvas-wrapper" id="lyric-card-canvas-wrapper">
-            <canvas id="lyric-card-canvas" width="1080" height="1350"></canvas>
-          </div>
-          <span class="lyric-preview-hint">Live 2× Retina Preview &bull; Click card to zoom</span>
-        </div>
-
-        <!-- Customization Controls Panel -->
-        <div class="lyric-card-controls">
-          <!-- Step 1: Select Lyric Lines -->
-          <div class="lyric-ctrl-section">
-            <div class="lyric-ctrl-title-row">
-              <span class="lyric-ctrl-label">Featured Lyrics</span>
-              <span class="lyric-ctrl-counter" id="lyric-selected-count">1 / 4 lines selected</span>
-            </div>
-            <div class="lyric-line-selector-list" id="lyric-line-selector-list">
-              <!-- Populated dynamically with selectable items of track lyrics -->
-            </div>
-          </div>
-
-          <!-- Step 2: Theme Selector -->
-          <div class="lyric-ctrl-section">
-            <span class="lyric-ctrl-label">Aesthetic Theme</span>
-            <div class="lyric-theme-swatches" id="lyric-theme-swatches">
-              <button type="button" class="theme-swatch active" data-theme="emerald" title="Spotify Emerald">
-                <span class="swatch-color" style="background: linear-gradient(135deg, #10b981 0%, #064e3b 100%);"></span>
-                <span class="swatch-name">Emerald</span>
-              </button>
-              <button type="button" class="theme-swatch" data-theme="obsidian" title="Obsidian Dark">
-                <span class="swatch-color" style="background: linear-gradient(135deg, #27272a 0%, #09090b 100%);"></span>
-                <span class="swatch-name">Obsidian</span>
-              </button>
-              <button type="button" class="theme-swatch" data-theme="sunset" title="Sunset Violet">
-                <span class="swatch-color" style="background: linear-gradient(135deg, #8b5cf6 0%, #3b0764 100%);"></span>
-                <span class="swatch-name">Sunset</span>
-              </button>
-              <button type="button" class="theme-swatch" data-theme="cyber" title="Neon Cyber">
-                <span class="swatch-color" style="background: linear-gradient(135deg, #06b6d4 0%, #0f172a 100%);"></span>
-                <span class="swatch-name">Cyber</span>
-              </button>
-              <button type="button" class="theme-swatch" data-theme="crimson" title="Crimson Ember">
-                <span class="swatch-color" style="background: linear-gradient(135deg, #f43f5e 0%, #4c0519 100%);"></span>
-                <span class="swatch-name">Crimson</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Step 3: Aspect Ratio -->
-          <div class="lyric-ctrl-section">
-            <span class="lyric-ctrl-label">Card Format</span>
-            <div class="lyric-ratio-pills" id="lyric-ratio-pills">
-              <button type="button" class="ratio-pill active" data-ratio="portrait">Portrait (4:5)</button>
-              <button type="button" class="ratio-pill" data-ratio="story">Story (9:16)</button>
-              <button type="button" class="ratio-pill" data-ratio="square">Square (1:1)</button>
-            </div>
-          </div>
-
-          <!-- Export Actions -->
-          <div class="lyric-card-actions">
-            <button type="button" class="btn-card-action primary" id="btn-download-lyric-card">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="7 10 12 15 17 10"></polyline>
-                <line x1="12" y1="15" x2="12" y2="3"></line>
-              </svg>
-              <span>Download Image (HD)</span>
-            </button>
-            <button type="button" class="btn-card-action secondary" id="btn-copy-lyric-card">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-              </svg>
-              <span>Copy Image</span>
-            </button>
-            <button type="button" class="btn-card-action secondary" id="btn-native-share-card">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-                <circle cx="18" cy="5" r="3"></circle>
-                <circle cx="6" cy="12" r="3"></circle>
-                <circle cx="18" cy="19" r="3"></circle>
-                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
-                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
-              </svg>
-              <span>Share</span>
-            </button>
-          </div>
         </div>
       </div>
     </div>
@@ -1995,11 +1285,7 @@
        ==================================================================== -->
   <div id="mobile-search-drawer" class="mobile-search-overlay hidden" aria-modal="true" role="dialog" aria-label="Search and Discover Music">
     <div class="mobile-search-backdrop" id="mobile-search-backdrop"></div>
-    <div class="mobile-search-card" id="mobile-search-card">
-      <!-- Swipe-down handle bar -->
-      <div class="mobile-search-drag-handle" id="mobile-search-drag-handle" title="Swipe down to dismiss">
-        <span class="drag-indicator-bar"></span>
-      </div>
+    <div class="mobile-search-card">
       <div class="mobile-search-header">
         <div class="mobile-search-input-wrapper">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" class="mobile-search-icon">
@@ -2013,7 +1299,7 @@
       </div>
 
       <div class="mobile-search-tags" id="mobile-search-tags">
-        <button type="button" class="mobile-tag active" data-query="Trending">Trending</button>
+        <button type="button" class="mobile-tag active" data-query="Trending">🔥 Trending</button>
         <button type="button" class="mobile-tag" data-query="Travis Scott">Travis Scott</button>
         <button type="button" class="mobile-tag" data-query="The Weeknd">The Weeknd</button>
         <button type="button" class="mobile-tag" data-query="Arijit Singh">Arijit Singh</button>
@@ -2056,14 +1342,6 @@
           </div>
         </div>
         <div class="queue-header-actions">
-          <button type="button" class="btn-clear-queue" id="btn-queue-export-m3u" title="Export Queue as M3U">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" y1="15" x2="12" y2="3"></line>
-            </svg>
-            <span>Export M3U</span>
-          </button>
           <label class="queue-autoplay-toggle" title="Autoplay similar songs continuously when queue ends">
             <input type="checkbox" id="queue-autoplay-switch" checked>
             <span class="queue-autoplay-slider"></span>
@@ -2091,19 +1369,17 @@
             <span class="queue-np-title" id="queue-np-title">Butterfly Effect</span>
             <span class="queue-np-artist" id="queue-np-artist">Travis Scott</span>
           </div>
-          <div class="queue-np-actions">
-            <div class="queue-np-eq" id="queue-np-eq">
-              <span class="q-bar bar-1"></span>
-              <span class="q-bar bar-2"></span>
-              <span class="q-bar bar-3"></span>
-            </div>
-            <button class="queue-item-remove-btn" id="btn-queue-skip-np" title="Skip current track" aria-label="Skip track">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" width="15" height="15">
-                <line x1="18" y1="6" x2="6" y2="18"></line>
-                <line x1="6" y1="6" x2="18" y2="18"></line>
-              </svg>
-            </button>
+          <div class="queue-np-eq" id="queue-np-eq">
+            <span class="q-bar bar-1"></span>
+            <span class="q-bar bar-2"></span>
+            <span class="q-bar bar-3"></span>
           </div>
+          <button class="queue-np-stop-btn" id="btn-queue-stop-now-playing" title="Stop &amp; Remove current song" aria-label="Stop &amp; Remove current song">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
         </div>
 
         <!-- Next Up Queue Section -->
@@ -2126,87 +1402,10 @@
               Continuous Radio
             </span>
           </div>
-          <div class="queue-auto-actions-wrap">
-            <span class="queue-auto-desc" id="queue-auto-desc">Recommended songs matching your vibe</span>
-            <button type="button" class="btn-clear-queue btn-clear-auto-queue" id="btn-clear-auto-queue" title="Clear auto recommendations">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13">
-                <polyline points="3 6 5 6 21 6"></polyline>
-                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg>
-              <span>Clear</span>
-            </button>
-          </div>
+          <span class="queue-auto-desc" id="queue-auto-desc">Recommended songs matching your vibe</span>
         </div>
         <div class="queue-auto-list" id="queue-auto-list">
           <!-- Rendered dynamically via JavaScript -->
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ====================================================================
-       BUDDY FEED DRAWER / FRIEND ACTIVITY (SPOTIFY buddy-feed.spa TEARDOWN)
-       ==================================================================== -->
-  <div id="buddy-feed-drawer-overlay" class="buddy-feed-overlay hidden" aria-modal="true" role="dialog" aria-label="Friend Activity">
-    <div class="buddy-feed-backdrop" id="buddy-feed-backdrop"></div>
-    <div class="buddy-feed-card">
-      <div class="buddy-feed-header">
-        <div class="buddy-header-left">
-          <div class="buddy-header-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="20" height="20">
-              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-              <circle cx="9" cy="7" r="4"></circle>
-              <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-            </svg>
-          </div>
-          <div class="buddy-header-titles">
-            <h3 class="buddy-drawer-title">Friend Activity</h3>
-            <span class="buddy-pill-status" id="buddy-header-status">
-              <span class="buddy-live-beacon"></span>
-              <span id="buddy-active-listeners-text">3 listening now</span>
-            </span>
-          </div>
-        </div>
-        <div class="buddy-header-actions">
-          <button type="button" class="btn-buddy-tool" id="btn-buddy-refresh" title="Refresh Live Feed">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-              <polyline points="23 4 23 10 17 10"></polyline>
-              <polyline points="1 20 1 14 7 14"></polyline>
-              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-            </svg>
-          </button>
-          <button type="button" class="btn-buddy-tool" id="btn-buddy-privacy" title="Toggle Private Session (Hide your activity)">
-            <svg id="buddy-privacy-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-              <circle cx="12" cy="12" r="3"></circle>
-            </svg>
-            <span id="buddy-privacy-label">Public</span>
-          </button>
-          <button type="button" class="btn-buddy-tool" id="btn-buddy-add-friend" title="Add / Follow Friend">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-              <circle cx="8.5" cy="7" r="4"></circle>
-              <line x1="20" y1="8" x2="20" y2="14"></line>
-              <line x1="23" y1="11" x2="17" y2="11"></line>
-            </svg>
-          </button>
-          <button type="button" class="btn-close-buddy" id="btn-close-buddy-feed" title="Close Friend Activity (Esc or B)">
-            &times;
-          </button>
-        </div>
-      </div>
-
-      <!-- Add Friend Inline Bar (Collapsible) -->
-      <div class="buddy-add-bar hidden" id="buddy-add-bar">
-        <input type="text" id="input-add-friend" class="buddy-add-input" placeholder="Enter friend username or name...">
-        <button type="button" class="btn-add-friend-submit" id="btn-submit-add-friend">Follow</button>
-      </div>
-
-      <!-- Buddy Feed Body -->
-      <div class="buddy-feed-body" id="buddy-feed-body">
-        <div class="buddy-activity-list" id="buddy-activity-list">
-          <!-- Dynamically populated via JavaScript -->
         </div>
       </div>
     </div>
@@ -2242,7 +1441,7 @@
         <!-- Quick 1-Click Demo Login Banner -->
         <div class="quick-demo-box">
           <button type="button" class="btn-quick-demo" id="btn-quick-demo">
-            <div class="demo-icon-glow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></div>
+            <div class="demo-icon-glow">⚡</div>
             <div class="demo-text-col">
               <span class="demo-title">Instant Demo Access</span>
               <span class="demo-subtitle">Continue as Dave Cooper (Instant)</span>
@@ -2370,442 +1569,6 @@
       </div>
     </div>
   </div>
-
-  <!-- ====================================================================
-       STUDIO EQUALIZER & AUDIO SPECTRUM VISUALIZER MODAL
-       ==================================================================== -->
-  <div id="equalizer-modal" class="equalizer-modal hidden" aria-modal="true" role="dialog" aria-label="Audio Equalizer and Spectrum Visualizer">
-    <div class="equalizer-backdrop" id="equalizer-backdrop"></div>
-    <div class="equalizer-card">
-      <div class="equalizer-header">
-        <div class="equalizer-title-wrap">
-          <div class="equalizer-header-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="22" height="22">
-              <line x1="4" y1="21" x2="4" y2="14"></line>
-              <line x1="4" y1="10" x2="4" y2="3"></line>
-              <line x1="12" y1="21" x2="12" y2="12"></line>
-              <line x1="12" y1="8" x2="12" y2="3"></line>
-              <line x1="20" y1="21" x2="20" y2="16"></line>
-              <line x1="20" y1="12" x2="20" y2="3"></line>
-              <circle cx="4" cy="12" r="2"></circle>
-              <circle cx="12" cy="10" r="2"></circle>
-              <circle cx="20" cy="14" r="2"></circle>
-            </svg>
-          </div>
-          <div>
-            <h3 class="equalizer-title">Studio Equalizer &amp; FX</h3>
-            <p class="equalizer-subtitle">5-Band Acoustic Sculpting &amp; Live Spectrum</p>
-          </div>
-        </div>
-        <div class="equalizer-header-actions">
-          <label class="eq-toggle-label" title="Enable or Bypass Equalizer">
-            <span class="eq-toggle-text" id="eq-toggle-status">EQ ON</span>
-            <input type="checkbox" id="eq-master-toggle" checked>
-            <span class="eq-toggle-slider"></span>
-          </label>
-          <button type="button" class="close-overlay-btn" id="btn-close-equalizer" aria-label="Close Equalizer">&times;</button>
-        </div>
-      </div>
-
-      <!-- Real-Time Frequency Spectrum Visualizer Canvas -->
-      <div class="equalizer-visualizer-container">
-        <canvas id="equalizer-visualizer-canvas" class="equalizer-visualizer-canvas" width="600" height="110"></canvas>
-        <div class="visualizer-overlay-labels">
-          <span>60 Hz</span>
-          <span>230 Hz</span>
-          <span>910 Hz</span>
-          <span>3.6 kHz</span>
-          <span>14 kHz</span>
-        </div>
-      </div>
-
-      <!-- Preset Pills Row -->
-      <div class="equalizer-presets-section">
-        <span class="presets-label">Presets:</span>
-        <div class="presets-pills-row" id="eq-presets-row">
-          <button type="button" class="eq-preset-pill active" data-preset="flat">Flat</button>
-          <button type="button" class="eq-preset-pill" data-preset="bass-boost">Bass Boost</button>
-          <button type="button" class="eq-preset-pill" data-preset="vocal">Vocal Clarity</button>
-          <button type="button" class="eq-preset-pill" data-preset="rock">Rock</button>
-          <button type="button" class="eq-preset-pill" data-preset="pop">Pop</button>
-          <button type="button" class="eq-preset-pill" data-preset="electronic">Electronic</button>
-          <button type="button" class="eq-preset-pill" data-preset="acoustic">Acoustic</button>
-          <button type="button" class="eq-preset-pill" data-preset="treble">Treble Air</button>
-        </div>
-      </div>
-
-      <!-- 5-Band Vertical Faders Grid -->
-      <div class="equalizer-faders-grid">
-        <!-- Band 0: 60Hz -->
-        <div class="eq-fader-column" data-band="0">
-          <span class="eq-gain-val" id="eq-val-0">0 dB</span>
-          <div class="eq-slider-well">
-            <input type="range" class="eq-slider" id="eq-slider-0" min="-12" max="12" step="0.5" value="0" orient="vertical">
-          </div>
-          <span class="eq-freq-label">60 Hz</span>
-          <span class="eq-band-type">Sub-Bass</span>
-        </div>
-
-        <!-- Band 1: 230Hz -->
-        <div class="eq-fader-column" data-band="1">
-          <span class="eq-gain-val" id="eq-val-1">0 dB</span>
-          <div class="eq-slider-well">
-            <input type="range" class="eq-slider" id="eq-slider-1" min="-12" max="12" step="0.5" value="0" orient="vertical">
-          </div>
-          <span class="eq-freq-label">230 Hz</span>
-          <span class="eq-band-type">Bass</span>
-        </div>
-
-        <!-- Band 2: 910Hz -->
-        <div class="eq-fader-column" data-band="2">
-          <span class="eq-gain-val" id="eq-val-2">0 dB</span>
-          <div class="eq-slider-well">
-            <input type="range" class="eq-slider" id="eq-slider-2" min="-12" max="12" step="0.5" value="0" orient="vertical">
-          </div>
-          <span class="eq-freq-label">910 Hz</span>
-          <span class="eq-band-type">Mids</span>
-        </div>
-
-        <!-- Band 3: 3.6kHz -->
-        <div class="eq-fader-column" data-band="3">
-          <span class="eq-gain-val" id="eq-val-3">0 dB</span>
-          <div class="eq-slider-well">
-            <input type="range" class="eq-slider" id="eq-slider-3" min="-12" max="12" step="0.5" value="0" orient="vertical">
-          </div>
-          <span class="eq-freq-label">3.6 kHz</span>
-          <span class="eq-band-type">Presence</span>
-        </div>
-
-        <!-- Band 4: 14kHz -->
-        <div class="eq-fader-column" data-band="4">
-          <span class="eq-gain-val" id="eq-val-4">0 dB</span>
-          <div class="eq-slider-well">
-            <input type="range" class="eq-slider" id="eq-slider-4" min="-12" max="12" step="0.5" value="0" orient="vertical">
-          </div>
-          <span class="eq-freq-label">14 kHz</span>
-          <span class="eq-band-type">Treble</span>
-        </div>
-      </div>
-
-      <!-- Advanced DSP & Sound Tuning Suite -->
-      <div class="eq-dsp-suite">
-        <div class="dsp-grid">
-          <!-- Preamp Gain -->
-          <div class="dsp-card">
-            <div class="dsp-card-header">
-              <span class="dsp-title">Preamp Gain</span>
-              <span class="dsp-val-badge" id="eq-preamp-val">0.0 dB</span>
-            </div>
-            <input type="range" class="dsp-range-slider" id="eq-preamp-slider" min="-12" max="12" step="0.5" value="0">
-            <span class="dsp-hint">Pre-EQ signal attenuation &amp; boost</span>
-          </div>
-
-          <!-- Stereo Spatial Enhancer -->
-          <div class="dsp-card">
-            <div class="dsp-card-header">
-              <span class="dsp-title">Stereo Spatial Pan</span>
-              <span class="dsp-val-badge" id="eq-spatial-val">Center</span>
-            </div>
-            <input type="range" class="dsp-range-slider" id="eq-spatial-slider" min="-1" max="1" step="0.05" value="0">
-            <span class="dsp-hint">3D acoustic field &amp; stereo expansion</span>
-          </div>
-
-          <!-- 8D Spatial Audio 360-Degree Orbit Suite -->
-          <div class="dsp-card dsp-8d-card">
-            <div class="dsp-card-header">
-              <div style="display:flex;align-items:center;gap:8px;">
-                <span class="dsp-title">8D Spatial Audio Orbit</span>
-                <span class="dsp-val-badge" id="eight-d-status-val">Bypass</span>
-              </div>
-              <label class="dsp-toggle-row switch-small" style="padding:0;margin:0;cursor:pointer;" title="Toggle 360-Degree Binaural 8D Audio">
-                <input type="checkbox" id="toggle-8d-audio" class="dsp-switch-input">
-                <span class="dsp-switch-slider"></span>
-              </label>
-            </div>
-            <div class="crossfade-pills-row" id="eight-d-speed-pills">
-              <button type="button" class="dsp-pill" data-speed="15" id="eight-d-speed-15">Relaxed (15s)</button>
-              <button type="button" class="dsp-pill active" data-speed="11" id="eight-d-speed-11">Standard (11s)</button>
-              <button type="button" class="dsp-pill" data-speed="7" id="eight-d-speed-7">Dynamic (7s)</button>
-            </div>
-            <span class="dsp-hint">360° circular panning with acoustic head shadow filtering (Headphones Recommended)</span>
-          </div>
-
-          <!-- Crossfade Transition -->
-          <div class="dsp-card">
-            <div class="dsp-card-header">
-              <span class="dsp-title">Crossfade Transition</span>
-              <span class="dsp-val-badge" id="crossfade-val">Off</span>
-            </div>
-            <div class="crossfade-pills-row" id="crossfade-pills-row">
-              <button type="button" class="dsp-pill active" data-crossfade="0">Off</button>
-              <button type="button" class="dsp-pill" data-crossfade="3">3s</button>
-              <button type="button" class="dsp-pill" data-crossfade="5">5s</button>
-              <button type="button" class="dsp-pill" data-crossfade="8">8s</button>
-              <button type="button" class="dsp-pill" data-crossfade="12">12s</button>
-            </div>
-            <span class="dsp-hint">Smooth gapless crossfade between tracks</span>
-          </div>
-
-          <!-- Audio Stream Quality Selector -->
-          <div class="dsp-card">
-            <div class="dsp-card-header">
-              <span class="dsp-title">Audio Stream Quality</span>
-              <span class="dsp-val-badge" id="audio-quality-val">Studio (160k)</span>
-            </div>
-            <div class="crossfade-pills-row" id="audio-quality-pills-row">
-              <button type="button" class="dsp-pill active" data-quality="high" id="quality-pill-high">Studio (160k)</button>
-              <button type="button" class="dsp-pill" data-quality="low" id="quality-pill-low">Data Saver (64k)</button>
-              <button type="button" class="dsp-pill" data-quality="auto" id="quality-pill-auto">Auto</button>
-            </div>
-            <span class="dsp-hint">High-bitrate M4A/Opus vs bandwidth-saving stream</span>
-          </div>
-
-          <!-- Volume Normalization & Bit-Perfect Toggles -->
-          <div class="dsp-card dsp-toggles-card">
-            <label class="dsp-toggle-row" title="Equalizes song loudness via ReplayGain compressor">
-              <div class="dsp-toggle-info">
-                <span class="dsp-toggle-label">Volume Normalization</span>
-                <span class="dsp-toggle-sub">ReplayGain loudness matching</span>
-              </div>
-              <input type="checkbox" id="eq-normalization-toggle" class="dsp-switch-input">
-              <span class="dsp-switch-slider"></span>
-            </label>
-
-            <label class="dsp-toggle-row" title="Direct raw DAC stream bypassing all DSP filters">
-              <div class="dsp-toggle-info">
-                <span class="dsp-toggle-label">Bit-Perfect Audiophile Mode</span>
-                <span class="dsp-toggle-sub">Bypass DSP &amp; stream pure bitstream</span>
-              </div>
-              <input type="checkbox" id="eq-audiophile-toggle" class="dsp-switch-input">
-              <span class="dsp-switch-slider"></span>
-            </label>
-          </div>
-        </div>
-      </div>
-
-      <!-- Equalizer Footer -->
-      <div class="equalizer-footer">
-        <button type="button" class="eq-btn-reset" id="btn-eq-reset">Reset to Flat</button>
-        <span class="eq-footer-note">Hardware-Accelerated Web Audio Engine</span>
-      </div>
-    </div>
-  </div>
-
-  <!-- ====================================================================
-       OPENSUBSONIC MOBILE INTEGRATION MODAL
-       ==================================================================== -->
-  <div id="subsonic-modal" class="subsonic-modal hidden" aria-modal="true" role="dialog" aria-label="OpenSubsonic Mobile Integration">
-    <div class="subsonic-backdrop" id="subsonic-backdrop"></div>
-    <div class="subsonic-card">
-      <div class="subsonic-header">
-        <div class="subsonic-title-wrap">
-          <div class="subsonic-header-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="22" height="22">
-              <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
-              <line x1="12" y1="18" x2="12.01" y2="18"></line>
-            </svg>
-          </div>
-          <div>
-            <h3 class="subsonic-title">OpenSubsonic Mobile Sync</h3>
-            <p class="subsonic-subtitle">Direct streaming for Symfonium, Feishin, DSub &amp; Amperfy</p>
-          </div>
-        </div>
-        <button type="button" class="close-overlay-btn" id="btn-close-subsonic" aria-label="Close Subsonic Modal">&times;</button>
-      </div>
-
-      <!-- Live Connection Status Strip -->
-      <div class="subsonic-status-strip">
-        <div class="subsonic-status-left">
-          <span class="subsonic-live-indicator" id="subsonic-indicator"></span>
-          <span class="subsonic-status-text" id="subsonic-status-text">Subsonic API v1.16.1 Active</span>
-        </div>
-        <button type="button" class="subsonic-ping-btn" id="btn-test-subsonic-conn">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-          </svg>
-          <span id="subsonic-ping-btn-text">Test Ping</span>
-        </button>
-      </div>
-
-      <!-- Quick Credentials Box -->
-      <div class="subsonic-credentials-grid">
-        <div class="subsonic-field-card">
-          <div class="subsonic-field-label">Server REST URL</div>
-          <div class="subsonic-input-wrap">
-            <input type="text" class="subsonic-field-input" id="subsonic-input-url" readonly value="https://songbuddy-swart.vercel.app/rest">
-            <button type="button" class="subsonic-copy-btn" id="btn-copy-subsonic-url" title="Copy Server URL">Copy</button>
-          </div>
-        </div>
-
-        <div class="subsonic-field-card">
-          <div class="subsonic-field-label">Username</div>
-          <div class="subsonic-input-wrap">
-            <input type="text" class="subsonic-field-input" id="subsonic-input-user" readonly value="admin">
-            <button type="button" class="subsonic-copy-btn" id="btn-copy-subsonic-user" title="Copy Username">Copy</button>
-          </div>
-        </div>
-
-        <div class="subsonic-field-card">
-          <div class="subsonic-field-label">Password / Token</div>
-          <div class="subsonic-input-wrap">
-            <input type="text" class="subsonic-field-input" id="subsonic-input-pass" readonly value="songbuddy">
-            <button type="button" class="subsonic-copy-btn" id="btn-copy-subsonic-pass" title="Copy Password">Copy</button>
-          </div>
-        </div>
-
-        <div class="subsonic-field-card">
-          <div class="subsonic-field-label">Protocol &amp; Auth</div>
-          <div class="subsonic-input-wrap">
-            <input type="text" class="subsonic-field-input" readonly value="Subsonic v1.16.1 (Token+Salt MD5 / OpenSubsonic)">
-          </div>
-        </div>
-      </div>
-
-      <!-- Compatible Mobile & Desktop Clients Grid -->
-      <div class="subsonic-clients-section">
-        <h4 class="subsonic-section-heading">Compatible 3rd-Party Apps</h4>
-        <div class="subsonic-clients-grid">
-          <div class="subsonic-app-item">
-            <div class="subsonic-app-name">Symfonium</div>
-            <div class="subsonic-app-platform">Android / Android Auto</div>
-            <div class="subsonic-app-desc">Full offline caching, auto-tagging, ReplayGain &amp; widget support.</div>
-          </div>
-          <div class="subsonic-app-item">
-            <div class="subsonic-app-name">Feishin</div>
-            <div class="subsonic-app-platform">Windows / macOS / Linux</div>
-            <div class="subsonic-app-desc">High-fidelity desktop player with custom DSP and lyric view.</div>
-          </div>
-          <div class="subsonic-app-item">
-            <div class="subsonic-app-name">Amperfy</div>
-            <div class="subsonic-app-platform">iOS / Apple CarPlay</div>
-            <div class="subsonic-app-desc">Clean native iOS client with lock-screen widget and streaming.</div>
-          </div>
-          <div class="subsonic-app-item">
-            <div class="subsonic-app-name">DSub / Ultrasonic</div>
-            <div class="subsonic-app-platform">Android / F-Droid</div>
-            <div class="subsonic-app-desc">Open-source client with low memory footprint and background stream.</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 3-Step Setup Guide -->
-      <div class="subsonic-guide-section">
-        <h4 class="subsonic-section-heading">3-Step Mobile Setup</h4>
-        <div class="subsonic-steps-list">
-          <div class="subsonic-step-item">
-            <span class="subsonic-step-num">1</span>
-            <span class="subsonic-step-text">Install <strong>Symfonium</strong> (Android) or <strong>Amperfy</strong> (iOS) from the app store.</span>
-          </div>
-          <div class="subsonic-step-item">
-            <span class="subsonic-step-num">2</span>
-            <span class="subsonic-step-text">Choose <strong>Add Media Provider &rarr; Subsonic / OpenSubsonic</strong>.</span>
-          </div>
-          <div class="subsonic-step-item">
-            <span class="subsonic-step-num">3</span>
-            <span class="subsonic-step-text">Paste the <strong>Server REST URL</strong> above with username <code>admin</code> and password <code>songbuddy</code>.</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Subsonic Footer -->
-      <div class="subsonic-footer">
-        <span class="subsonic-footer-spec">Extensions: transcodeOffset, apiKeyAuthentication, formPost, songNotes, lyrics</span>
-        <button type="button" class="subsonic-btn-done" id="btn-done-subsonic">Done</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ====================================================================
-       SLEEP TIMER MODAL
-       ==================================================================== -->
-  <div id="sleep-timer-modal" class="sleep-timer-modal hidden" aria-modal="true" role="dialog" aria-label="Sleep Timer Configuration">
-    <div class="sleep-timer-backdrop" id="sleep-timer-backdrop"></div>
-    <div class="sleep-timer-card">
-      <div class="sleep-timer-header">
-        <div class="sleep-timer-header-left">
-          <div class="sleep-timer-icon-wrap">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="20" height="20">
-              <circle cx="12" cy="12" r="10"></circle>
-              <polyline points="12 6 12 12 16 14"></polyline>
-            </svg>
-          </div>
-          <div>
-            <h3 class="sleep-timer-title">Sleep Timer</h3>
-            <p class="sleep-timer-sub">Fades audio smoothly &amp; auto-pauses</p>
-          </div>
-        </div>
-        <button type="button" class="close-overlay-btn" id="btn-close-sleep-timer" aria-label="Close Sleep Timer">&times;</button>
-      </div>
-
-      <!-- Active Status Display (if timer running) -->
-      <div class="sleep-timer-active-card hidden" id="sleep-timer-active-banner">
-        <div class="sleep-timer-countdown-info">
-          <span class="timer-pulsing-dot"></span>
-          <div>
-            <div class="timer-active-label">Music will stop in</div>
-            <div class="timer-countdown-val" id="sleep-timer-display">30:00</div>
-          </div>
-        </div>
-        <button type="button" class="btn-cancel-timer" id="btn-cancel-timer">Turn Off</button>
-      </div>
-
-      <!-- Duration Options -->
-      <div class="sleep-timer-options" id="sleep-timer-options">
-        <button type="button" class="sleep-option-btn" data-minutes="15">
-          <div class="sleep-option-text">
-            <span class="sleep-option-time">15 Minutes</span>
-            <span class="sleep-option-desc">Quick nap</span>
-          </div>
-          <span class="sleep-option-arrow">&rarr;</span>
-        </button>
-        <button type="button" class="sleep-option-btn" data-minutes="30">
-          <div class="sleep-option-text">
-            <span class="sleep-option-time">30 Minutes</span>
-            <span class="sleep-option-desc">Wind down</span>
-          </div>
-          <span class="sleep-option-arrow">&rarr;</span>
-        </button>
-        <button type="button" class="sleep-option-btn" data-minutes="45">
-          <div class="sleep-option-text">
-            <span class="sleep-option-time">45 Minutes</span>
-            <span class="sleep-option-desc">Bedtime relaxation</span>
-          </div>
-          <span class="sleep-option-arrow">&rarr;</span>
-        </button>
-        <button type="button" class="sleep-option-btn" data-minutes="60">
-          <div class="sleep-option-text">
-            <span class="sleep-option-time">60 Minutes</span>
-            <span class="sleep-option-desc">Deep sleep</span>
-          </div>
-          <span class="sleep-option-arrow">&rarr;</span>
-        </button>
-        <button type="button" class="sleep-option-btn" data-minutes="track">
-          <div class="sleep-option-text">
-            <span class="sleep-option-time">End of Current Track</span>
-            <span class="sleep-option-desc">Finish playing current song</span>
-          </div>
-          <span class="sleep-option-arrow">&rarr;</span>
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ====================================================================
-       PLAYBACK SPEED POPOVER
-       ==================================================================== -->
-  <div id="playback-speed-popover" class="playback-speed-popover hidden" role="dialog" aria-label="Playback Speed Selector">
-    <div class="speed-popover-header">
-      <span>Playback Speed</span>
-    </div>
-    <div class="speed-options-list">
-      <button type="button" class="speed-option" data-speed="0.5">0.5x</button>
-      <button type="button" class="speed-option" data-speed="0.75">0.75x</button>
-      <button type="button" class="speed-option active" data-speed="1.0">1.0x (Normal)</button>
-      <button type="button" class="speed-option" data-speed="1.25">1.25x</button>
-      <button type="button" class="speed-option" data-speed="1.5">1.5x</button>
-      <button type="button" class="speed-option" data-speed="2.0">2.0x</button>
-    </div>
-  </div>
   <!-- Mobile Mini-Player Bar (visible only on phone screens via CSS) -->
   <div class="mobile-mini-player hidden" id="mobile-mini-player">
     <img class="mobile-mini-thumb" id="mobile-mini-thumb" src="/assets/artists/travis_scott.jpg" alt="Now Playing" onerror="this.onerror=null;this.src='/assets/artists/travis_scott.jpg';">
@@ -2836,9 +1599,69 @@
   <!-- Hidden Native In-Memory Streaming Audio Driver -->
   <audio id="audio-engine" preload="auto"></audio>
 
-  <!-- YouTube Official Player Audio Driver for 100% Genuine Song Playback -->
-  <div id="yt-player-wrapper" style="position:fixed;bottom:0;left:0;width:200px;height:120px;opacity:0.001;pointer-events:none;z-index:-999;overflow:hidden;">
-    <div id="yt-audio-player"></div>
+  <!-- YouTube Official Player Audio Driver & Stream Widget -->
+  <div id="yt-player-wrapper" class="yt-stream-widget">
+    <div class="yt-stream-header" id="yt-stream-header" title="Click to minimize/expand video stream">
+      <div class="yt-stream-status">
+        <span class="yt-pulse-dot"></span>
+        <span class="yt-stream-label">SongBuddy Stream Engine</span>
+      </div>
+      <div class="yt-stream-actions">
+        <button type="button" class="yt-stream-btn yt-stream-fullscreen-btn" id="yt-stream-fullscreen-btn" title="Full Screen Video Stream (Press 'F')" aria-label="Full Screen Video">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <line x1="21" y1="3" x2="14" y2="10"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+        </button>
+        <button type="button" class="yt-stream-toggle-btn" id="yt-stream-toggle-btn" title="Minimize / Expand Video Player" aria-label="Toggle Minimize">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <div class="yt-stream-viewport">
+      <div id="yt-audio-player"></div>
+    </div>
+    <!-- Apple Music Full-Screen Video Floating Glass HUD Overlay -->
+    <div class="yt-fullscreen-hud" id="yt-fullscreen-hud">
+      <div class="yt-hud-top">
+        <div class="yt-hud-meta">
+          <span class="yt-hud-live-tag">LIVE STREAM</span>
+          <div class="yt-hud-titles">
+            <span class="yt-hud-track-title" id="yt-hud-title">Now Playing</span>
+            <span class="yt-hud-track-artist" id="yt-hud-artist">YouTube Official Audio</span>
+          </div>
+        </div>
+        <div class="yt-hud-right">
+          <span class="yt-hud-shortcut-badge">Press <b>F</b> or <b>Esc</b> to Exit</span>
+          <button type="button" class="yt-hud-exit-btn" id="yt-hud-exit-btn" title="Exit Full Screen (Esc / F)" aria-label="Exit Full Screen">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="20" height="20">
+              <polyline points="4 14 10 14 10 20"></polyline>
+              <polyline points="20 10 14 10 14 4"></polyline>
+              <line x1="14" y1="10" x2="21" y2="3"></line>
+              <line x1="3" y1="21" x2="10" y2="14"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="yt-hud-bottom">
+        <div class="yt-hud-controls-pill">
+          <button type="button" class="yt-hud-ctrl-btn" id="yt-hud-prev-btn" title="Previous Track (Ctrl + B)">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.5"/></svg>
+          </button>
+          <button type="button" class="yt-hud-play-btn" id="yt-hud-play-btn" title="Play / Pause (Space)">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="24" height="24" id="yt-hud-play-svg"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <svg viewBox="0 0 24 24" fill="currentColor" width="24" height="24" id="yt-hud-pause-svg" style="display:none;"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+          </button>
+          <button type="button" class="yt-hud-ctrl-btn" id="yt-hud-next-btn" title="Next Track (Ctrl + N)">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.5"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- PWA Install Floating Toast Banner -->
@@ -2856,384 +1679,176 @@
     </div>
   </div>
 
-  <!-- Hidden File Input for M3U / PLS Playlists -->
-  <input type="file" id="m3u-file-input" accept=".m3u,.m3u8,.pls" style="display:none;">
+  <!-- Full-Screen Drag-and-Drop Music Overlay -->
+  <div id="music-drop-overlay" class="music-drop-overlay hidden" aria-hidden="true">
+    <div class="drop-overlay-backdrop"></div>
+    <div class="drop-overlay-container">
+      <div class="drop-pulsing-rings">
+        <div class="pulse-ring ring-1"></div>
+        <div class="pulse-ring ring-2"></div>
+        <div class="pulse-ring ring-3"></div>
+      </div>
+      
+      <div class="drop-center-card">
+        <div class="drop-icon-sphere">
+          <svg class="drop-floating-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="48" height="48">
+            <path d="M9 18V5l12-2v13"></path>
+            <circle cx="6" cy="18" r="3"></circle>
+            <circle cx="18" cy="16" r="3"></circle>
+          </svg>
+        </div>
 
-  <!-- ====================================================================
-       KEYBOARD SHORTCUTS MODAL
-       ==================================================================== -->
-  <div id="shortcuts-modal" class="shortcuts-modal hidden" aria-modal="true" role="dialog" aria-label="Keyboard Shortcuts">
-    <div class="shortcuts-backdrop" id="shortcuts-backdrop"></div>
-    <div class="shortcuts-card">
-      <div class="shortcuts-header">
-        <div class="shortcuts-header-title">
-          <span class="shortcuts-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><rect x="2" y="4" width="20" height="16" rx="2"></rect><line x1="6" y1="8" x2="6" y2="8.01"></line><line x1="10" y1="8" x2="10" y2="8.01"></line><line x1="14" y1="8" x2="14" y2="8.01"></line><line x1="18" y1="8" x2="18" y2="8.01"></line><line x1="6" y1="12" x2="6" y2="12.01"></line><line x1="10" y1="12" x2="10" y2="12.01"></line><line x1="14" y1="12" x2="14" y2="12.01"></line><line x1="18" y1="12" x2="18" y2="12.01"></line><line x1="7" y1="16" x2="17" y2="16"></line></svg></span>
-          <div>
-            <h3 class="shortcuts-title">Keyboard Shortcuts</h3>
-            <p class="shortcuts-sub">Studio transport &amp; rapid controls</p>
+        <h2 class="drop-card-title">Drop Music to Make Playlist &amp; Play</h2>
+        <p class="drop-card-subtitle">Release your Notepad (.txt) song list, audio files, folder, or playlist anywhere to automatically create a playlist and start playing immediately!</p>
+
+        <div class="drop-zones-grid">
+          <div class="drop-subzone drop-subzone-playlist active-zone" id="drop-target-playlist">
+            <div class="drop-zone-icon">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="24" height="24">
+                <polygon points="5 3 19 12 5 21 5 3"></polygon>
+              </svg>
+            </div>
+            <div class="drop-zone-text">
+              <strong>Create Playlist &amp; Play Instantly</strong>
+              <span>Generates playlist &amp; starts playing track 1</span>
+            </div>
+          </div>
+
+          <div class="drop-subzone drop-subzone-queue" id="drop-target-queue">
+            <div class="drop-zone-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="24" height="24">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+            </div>
+            <div class="drop-zone-text">
+              <strong>Add to Play Queue</strong>
+              <span>Appends songs to Up Next queue</span>
+            </div>
           </div>
         </div>
-        <button type="button" class="close-overlay-btn" id="btn-close-shortcuts">&times;</button>
-      </div>
-      <div class="shortcuts-grid">
-        <div class="shortcut-item"><span class="shortcut-key">Space / P</span><span class="shortcut-desc">Play / Pause</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">Ctrl + N / N</span><span class="shortcut-desc">Next Track</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">Ctrl + B / B</span><span class="shortcut-desc">Previous Track</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">← / →</span><span class="shortcut-desc">Seek ±5 seconds</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">J / L</span><span class="shortcut-desc">Seek ±10 seconds</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">↑ / ↓</span><span class="shortcut-desc">Volume Up / Down</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">M</span><span class="shortcut-desc">Mute / Unmute</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">S</span><span class="shortcut-desc">Toggle Shuffle</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">R</span><span class="shortcut-desc">Cycle Repeat (Off / All / 1)</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">Q</span><span class="shortcut-desc">Toggle Play Queue</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">L</span><span class="shortcut-desc">Toggle Synced Lyrics</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">E</span><span class="shortcut-desc">Toggle Equalizer &amp; DSP</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">T</span><span class="shortcut-desc">Toggle Sleep Timer</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">F</span><span class="shortcut-desc">Toggle TV Cinema Ambilight</span></div>
-        <div class="shortcut-item"><span class="shortcut-key">?</span><span class="shortcut-desc">Shortcuts Cheat-Sheet</span></div>
-      </div>
-    </div>
-  </div>
 
-  <!-- ====================================================================
-       LISTENING STATS & SCROBBLER MODAL
-       ==================================================================== -->
-  <div id="stats-modal" class="stats-modal hidden" aria-modal="true" role="dialog" aria-label="Listening Statistics">
-    <div class="stats-backdrop" id="stats-backdrop"></div>
-    <div class="stats-card">
-      <div class="stats-header">
-        <div class="stats-header-title">
-          <span class="stats-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg></span>
-          <div>
-            <h3 class="stats-title">Listening Analytics &amp; Scrobbler</h3>
-            <p class="stats-sub">Streaming telemetry, play counts &amp; history</p>
-          </div>
-        </div>
-        <button type="button" class="close-overlay-btn" id="btn-close-stats">&times;</button>
-      </div>
-      <div class="stats-summary-grid">
-        <div class="stat-pill-card">
-          <span class="stat-num" id="stat-tracks-played">0</span>
-          <span class="stat-label">Tracks Played</span>
-        </div>
-        <div class="stat-pill-card">
-          <span class="stat-num" id="stat-minutes-listened">0 min</span>
-          <span class="stat-label">Total Time</span>
-        </div>
-        <div class="stat-pill-card">
-          <span class="stat-num" id="stat-top-artist">None</span>
-          <span class="stat-label">Top Artist</span>
-        </div>
-      </div>
-      <!-- Streaming Resilience & Cookie Health Probe -->
-      <div class="stats-resilience-card" id="stats-resilience-card">
-        <div class="resilience-header">
-          <div class="resilience-indicator-wrap">
-            <span class="resilience-indicator-dot healthy" id="cookie-status-dot"></span>
-            <span class="resilience-title">YouTube Extraction &amp; Cookie Health</span>
-          </div>
-          <span class="resilience-badge" id="cookie-status-badge">Checking Probe...</span>
-        </div>
-        <div class="resilience-details" id="cookie-status-details">
-          <div class="resilience-metric">Source: <strong id="cookie-source-label">Embedded</strong></div>
-          <div class="resilience-metric">Expiry: <strong id="cookie-expiry-label">20 days</strong></div>
-          <div class="resilience-metric">Fallback: <strong id="cookie-fallback-label">Piped / Invidious Active</strong></div>
-        </div>
-      </div>
-
-      <div class="stats-top-tracks-header">
-        <h4 class="stats-section-title">Most Scrobbled Songs</h4>
-        <button type="button" class="btn-export-stats" id="btn-export-stats-json">Export JSON</button>
-      </div>
-      <div class="stats-top-list" id="stats-top-list">
-        <!-- Rendered dynamically -->
-      </div>
-    </div>
-  </div>
-
-  <!-- ====================================================================
-       BULK PLAYLIST IMPORTER MODAL
-       ==================================================================== -->
-  <div id="import-playlist-modal" class="shortcuts-modal hidden" aria-modal="true" role="dialog" aria-label="Import Playlist">
-    <div class="shortcuts-backdrop" id="import-playlist-backdrop"></div>
-    <div class="shortcuts-card import-modal-card">
-      <div class="shortcuts-header">
-        <div class="shortcuts-header-title">
-          <span class="shortcuts-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg></span>
-          <div>
-            <h3 class="shortcuts-title">Bulk Playlist Importer</h3>
-            <p class="shortcuts-sub">Resolve Spotify, YouTube, or Apple Music playlists directly</p>
-          </div>
-        </div>
-        <button type="button" class="close-overlay-btn" id="btn-close-import-modal">&times;</button>
-      </div>
-      <div class="import-modal-body">
-        <label for="import-playlist-url" class="import-label">Public Playlist or Album URL</label>
-        <div class="import-input-wrap">
-          <input type="url" id="import-playlist-url" class="import-input" placeholder="https://open.spotify.com/playlist/... or YouTube / Apple Music link" autocomplete="off">
-        </div>
-        <div class="import-source-badges">
-          <span class="import-badge">Spotify</span>
-          <span class="import-badge">YouTube</span>
-          <span class="import-badge">Apple Music</span>
-        </div>
-        <div class="import-status-message hidden" id="import-status-msg"></div>
-        <div class="import-actions-row">
-          <button type="button" class="btn-import-cancel" id="btn-import-cancel">Cancel</button>
-          <button type="button" class="btn-import-submit" id="btn-import-submit">Import Tracks</button>
+        <div class="drop-badges-row">
+          <span class="drop-chip">🎵 MP3 / WAV / FLAC</span>
+          <span class="drop-chip">🎧 M4A / AAC / OGG</span>
+          <span class="drop-chip">📁 Folders</span>
+          <span class="drop-chip">📝 Notepad (.txt) Lists</span>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- ====================================================================
-       CREATE CUSTOM PLAYLIST MODAL
-       ==================================================================== -->
-  <div id="create-playlist-modal" class="shortcuts-modal hidden" aria-modal="true" role="dialog" aria-label="Create Custom Playlist">
-    <div class="shortcuts-backdrop" id="create-playlist-backdrop"></div>
-    <div class="shortcuts-card import-modal-card">
-      <div class="shortcuts-header">
-        <div class="shortcuts-header-title">
-          <span class="shortcuts-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg></span>
-          <div>
-            <h3 class="shortcuts-title">Create Custom Playlist</h3>
-            <p class="shortcuts-sub">Build a personal playlist saved to your library</p>
-          </div>
-        </div>
-        <button type="button" class="close-overlay-btn" id="btn-close-create-playlist">&times;</button>
-      </div>
-      <div class="import-modal-body">
-        <label for="create-playlist-name" class="import-label">Playlist Name</label>
-        <div class="import-input-wrap">
-          <input type="text" id="create-playlist-name" class="import-input" placeholder="e.g., Midnight Synthwave Focus" autocomplete="off">
-        </div>
-        <label for="create-playlist-desc" class="import-label" style="margin-top:14px;">Description (Optional)</label>
-        <div class="import-input-wrap">
-          <input type="text" id="create-playlist-desc" class="import-input" placeholder="e.g., Deep focus coding tracks" autocomplete="off">
-        </div>
-        <div class="taste-profile-toggle-row">
-          <label class="taste-toggle-switch" for="create-playlist-exclude-taste">
-            <input type="checkbox" id="create-playlist-exclude-taste">
-            <span class="taste-toggle-slider"></span>
-          </label>
-          <div class="taste-toggle-info">
-            <span class="taste-toggle-title">Exclude from your taste profile</span>
-            <span class="taste-toggle-desc">Tracks played won't influence your Daily Mixes, Discover Weekly, or recommendations</span>
-          </div>
-        </div>
-        <div class="import-actions-row">
-          <button type="button" class="btn-import-cancel" id="btn-create-playlist-cancel">Cancel</button>
-          <button type="button" class="btn-import-submit" id="btn-create-playlist-submit">Create Playlist</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ====================================================================
-       PARTY JUKEBOX & GUEST VOTING MODAL (Zero emojis, OLED aesthetic)
-       ==================================================================== -->
-  <div id="jukebox-modal" class="shortcuts-modal hidden" aria-modal="true" role="dialog" aria-label="Party Jukebox &amp; Guest Voting">
-    <div class="shortcuts-backdrop" id="jukebox-backdrop"></div>
-    <div class="shortcuts-card jukebox-modal-card">
-      <!-- Modal Header -->
-      <div class="shortcuts-header">
-        <div class="shortcuts-header-title">
-          <span class="shortcuts-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-              <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+  <!-- Interactive Drop / Import Music Modal -->
+  <div id="music-drop-modal" class="music-drop-modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-drop-title">
+    <div class="drop-modal-backdrop" id="drop-modal-backdrop"></div>
+    <div class="drop-modal-card">
+      <div class="drop-modal-header">
+        <div class="modal-title-wrap">
+          <div class="modal-title-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="22" height="22">
+              <path d="M9 18V5l12-2v13"></path>
+              <circle cx="6" cy="18" r="3"></circle>
+              <circle cx="18" cy="16" r="3"></circle>
             </svg>
-          </span>
-          <div>
-            <h3 class="shortcuts-title">Party Jukebox &amp; Guest Voting</h3>
-            <p class="shortcuts-sub">Collaborative queue with QR guest scan, upvoting &amp; duplicate shield</p>
           </div>
+          <h3 id="modal-drop-title">Drop &amp; Import Music</h3>
         </div>
-        <button type="button" class="close-overlay-btn" id="btn-close-jukebox">&times;</button>
+        <button class="modal-close-btn" id="btn-close-drop-modal" aria-label="Close modal">
+          <svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" width="18" height="18">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
 
-      <!-- Mode Switcher Tabs: Host Station / Guest Mobile View -->
-      <div class="jukebox-tabs-row">
-        <button type="button" class="jukebox-tab-btn active" id="tab-jukebox-host">Host Dashboard</button>
-        <button type="button" class="jukebox-tab-btn" id="tab-jukebox-guest">Guest Queue &amp; Vote</button>
-      </div>
-
-      <!-- Tab 1: Host Dashboard -->
-      <div class="jukebox-tab-pane" id="pane-jukebox-host">
-        <!-- Room Info & QR Section -->
-        <div class="jukebox-hero-box">
-          <div class="jukebox-qr-wrap" id="jukebox-qr-wrap">
-            <div class="jukebox-qr-box" id="jukebox-qr-box">
-              <div class="jukebox-qr-loader">Loading QR...</div>
-            </div>
-            <span class="jukebox-qr-caption">Scan with phone camera to join</span>
-          </div>
-          <div class="jukebox-meta-wrap">
-            <div class="jukebox-code-pill">
-              <span class="jukebox-code-label">PARTY ROOM CODE</span>
-              <span class="jukebox-code-value" id="jukebox-code-val">PARTY1</span>
-            </div>
-            <div class="jukebox-actions-grid">
-              <button type="button" class="btn-jukebox-action" id="btn-copy-party-code">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                <span>Copy Code</span>
-              </button>
-              <button type="button" class="btn-jukebox-action" id="btn-copy-party-link">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
-                <span>Copy Link</span>
-              </button>
-              <button type="button" class="btn-jukebox-action" id="btn-jukebox-new-room">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                <span>New Room</span>
-              </button>
-              <button type="button" class="btn-jukebox-action" id="btn-jukebox-next-top">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
-                <span>Play #1 Top Voted</span>
-              </button>
-            </div>
-            <!-- Host Toggles -->
-            <div class="jukebox-toggles-row">
-              <label class="jukebox-toggle-label">
-                <input type="checkbox" id="chk-jukebox-guest-enqueue" checked>
-                <span>Allow Guest Submissions</span>
-              </label>
-              <label class="jukebox-toggle-label">
-                <input type="checkbox" id="chk-jukebox-auto-advance" checked>
-                <span>Auto-Play Top Voted When Track Ends</span>
-              </label>
-            </div>
+      <div class="drop-modal-body">
+        <!-- Interactive Drop Area inside modal -->
+        <div class="modal-drop-zone" id="modal-drop-zone">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="40" height="40" class="drop-zone-svg">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <p class="modal-drop-primary">Drag &amp; drop your music files or folders here</p>
+          <p class="modal-drop-secondary">Supports MP3, WAV, FLAC, M4A, OGG, M3U playlists, or song list files</p>
+          
+          <div class="modal-browse-buttons">
+            <button type="button" class="sb-btn sb-btn-outline" id="btn-modal-browse-notepad" title="Upload a Notepad (.txt) song list to scrape &amp; play">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="16" y1="13" x2="8" y2="13"></line>
+                <line x1="16" y1="17" x2="8" y2="17"></line>
+              </svg>
+              <span>Upload Notepad (.txt)</span>
+            </button>
+            <button type="button" class="sb-btn sb-btn-outline" id="btn-modal-browse-files">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+              <span>Audio Files</span>
+            </button>
+            <button type="button" class="sb-btn sb-btn-outline" id="btn-modal-browse-folder">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+              <span>Music Folder</span>
+            </button>
           </div>
         </div>
 
-        <!-- Party Queue Section Header -->
-        <div class="jukebox-section-title-row">
-          <div class="jukebox-section-title-wrap">
-            <span class="jukebox-eyebrow">POPULARITY-RANKED</span>
-            <h4 class="jukebox-h4">Party Queue (<span id="jukebox-queue-count">0</span>)</h4>
-          </div>
-          <button type="button" class="btn-jukebox-clear" id="btn-jukebox-clear-queue">Clear Queue</button>
+        <div class="modal-divider">
+          <span>OR WRITE / PASTE SONGS</span>
         </div>
 
-        <!-- Queue Item List -->
-        <div class="jukebox-queue-container" id="jukebox-host-queue-list">
-          <div class="jukebox-empty-state" id="jukebox-host-empty">
-            No guest tracks enqueued yet. Guests can scan the QR code to submit and vote!
-          </div>
+        <!-- Text / List input -->
+        <div class="modal-text-input-group">
+          <label for="drop-modal-text-list">List of songs from Notepad (one per line, e.g. "Song Title", "Artist - Song", or "Song by Artist"):</label>
+          <textarea id="drop-modal-text-list" class="drop-modal-textarea" rows="4" placeholder="Starboy - The Weeknd&#10;Blinding Lights - The Weeknd&#10;Shape of You - Ed Sheeran&#10;Die With A Smile - Lady Gaga, Bruno Mars"></textarea>
+        </div>
+
+        <!-- Optional Playlist Name input -->
+        <div class="modal-name-input-group">
+          <label for="drop-modal-playlist-name">Playlist Name (optional):</label>
+          <input type="text" id="drop-modal-playlist-name" class="drop-modal-name-input" placeholder="Leave blank to auto-generate playlist name">
         </div>
       </div>
 
-      <!-- Tab 2: Guest Queue & Vote View -->
-      <div class="jukebox-tab-pane hidden" id="pane-jukebox-guest">
-        <!-- Guest Search & Add -->
-        <div class="jukebox-guest-search-box">
-          <div class="jukebox-guest-search-input-wrap">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-            </svg>
-            <input type="text" id="jukebox-guest-search" class="jukebox-guest-input" placeholder="Search track or artist to enqueue..." autocomplete="off">
-          </div>
-          <div class="jukebox-search-dropdown hidden" id="jukebox-search-dropdown"></div>
-        </div>
-
-        <!-- Guest Queue List with Upvote/Downvote -->
-        <div class="jukebox-section-title-row" style="margin-top:14px;">
-          <h4 class="jukebox-h4">Live Party Queue &amp; Vote</h4>
-          <span class="jukebox-vote-tip">Tap arrows to vote songs up or down</span>
-        </div>
-        <div class="jukebox-queue-container" id="jukebox-guest-queue-list">
-          <div class="jukebox-empty-state" id="jukebox-guest-empty">
-            Queue is empty. Search a song above to add it to the party!
-          </div>
-        </div>
+      <div class="drop-modal-footer">
+        <button type="button" class="sb-btn sb-btn-outline" id="btn-cancel-drop-modal">Cancel</button>
+        <button type="button" class="sb-btn sb-btn-outline" id="btn-clear-drop-modal" title="Clear all text and reset" style="color: #ef4444; border-color: rgba(239, 68, 68, 0.35);">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+          </svg>
+          <span>Clear</span>
+        </button>
+        <button type="button" class="sb-btn sb-btn-primary" id="btn-submit-drop-modal">
+          <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+          <span>Create Playlist &amp; Play Now</span>
+        </button>
       </div>
     </div>
   </div>
 
-  <!-- ====================================================================
-       EXPIRABLE PUBLIC SHARE LINK MODAL
-       ==================================================================== -->
-  <div id="share-link-modal" class="shortcuts-modal hidden" aria-modal="true" role="dialog" aria-label="Expirable Public Share Link">
-    <div class="shortcuts-backdrop" id="share-link-backdrop"></div>
-    <div class="shortcuts-card import-modal-card">
-      <div class="shortcuts-header">
-        <div class="shortcuts-header-title">
-          <span class="shortcuts-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
-              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
-            </svg>
-          </span>
-          <div>
-            <h3 class="shortcuts-title">Expirable Share Link</h3>
-            <p class="shortcuts-sub">Mint a signed read-only streaming link with custom expiration</p>
-          </div>
-        </div>
-        <button type="button" class="close-overlay-btn" id="btn-close-share-link">&times;</button>
-      </div>
+  <input type="file" id="drop-notepad-input" accept=".txt,.text,.list,.m3u,.m3u8,.csv" style="display:none;">
+  <input type="file" id="drop-file-input" accept="audio/*,.m3u,.m3u8,.pls,.txt,.json,.csv" multiple style="display:none;">
+  <input type="file" id="drop-folder-input" webkitdirectory directory multiple style="display:none;">
 
-      <div class="import-modal-body">
-        <div class="share-track-preview-box" id="share-track-preview-box">
-          <span class="share-track-preview-title" id="share-preview-title">Current Track</span>
-          <span class="share-track-preview-artist" id="share-preview-artist">Artist</span>
-        </div>
-
-        <label class="import-label" style="margin-top:14px;">Link Expiration Horizon</label>
-        <div class="share-duration-pills">
-          <button type="button" class="share-duration-pill" data-hours="1">1 Hour</button>
-          <button type="button" class="share-duration-pill active" data-hours="24">24 Hours</button>
-          <button type="button" class="share-duration-pill" data-hours="48">48 Hours</button>
-          <button type="button" class="share-duration-pill" data-hours="168">7 Days</button>
-        </div>
-
-        <label class="jukebox-toggle-label" style="margin-top:16px;">
-          <input type="checkbox" id="chk-share-allow-download" checked>
-          <span>Allow Guest Audio Downloads</span>
-        </label>
-
-        <div class="share-result-container hidden" id="share-result-container">
-          <label class="import-label">Signed Read-Only Link</label>
-          <div class="import-input-wrap">
-            <input type="text" id="share-result-url" class="import-input" readonly>
-            <button type="button" class="btn-import-submit" id="btn-copy-share-url" style="margin-left:8px;padding:0 16px;">Copy</button>
-          </div>
-        </div>
-
-        <div class="import-actions-row" style="margin-top:20px;">
-          <button type="button" class="btn-import-cancel" id="btn-share-link-cancel">Close</button>
-          <button type="button" class="btn-import-submit" id="btn-generate-share-link">Generate Share Link</button>
-        </div>
-      </div>
-    </div>
-  </div>
-  <!-- SponsorBlock Intelligent Skip Toast Badge (Zero emojis, OLED aesthetic) -->
-  <div class="sponsorblock-toast hidden" id="sponsorblock-toast" role="status" aria-live="polite">
-    <div class="sb-toast-icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="16" height="16">
-        <polygon points="5 4 15 12 5 20 5 4"></polygon>
-        <line x1="19" y1="5" x2="19" y2="19" stroke-width="2.5"></line>
-      </svg>
-    </div>
-    <div class="sb-toast-content">
-      <span class="sb-toast-title" id="sb-toast-title">Skipped Intro Skit</span>
-      <span class="sb-toast-detail" id="sb-toast-detail">+14s saved</span>
-    </div>
-    <button type="button" class="sb-toast-undo" id="btn-sb-undo" title="Revert skip and play section">Undo</button>
-  </div>
-
-  <!-- CDN Stream Auto-Recovery Toast -->
-  <div class="stream-recovery-toast hidden" id="stream-recovery-toast" role="status">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
-      <path d="M23 4v6h-6"></path>
-      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-    </svg>
-    <span id="stream-recovery-msg">Stream token refreshed via CDN fallback</span>
-  </div>
+  <!-- YouTube IFrame API Ready Bootstrap Hook -->
+  <script>
+    window.__ytApiReadyFired = false;
+    window.onYouTubeIframeAPIReady = function() {
+      window.__ytApiReadyFired = true;
+      if (typeof window.initYouTubeAudioDriver === 'function') {
+        window.initYouTubeAudioDriver();
+      }
+    };
+  </script>
 
   <!-- YouTube IFrame API -->
   <script src="https://www.youtube.com/iframe_api"></script>
 
+  <!-- Cross-Platform Native API Bridge -->
+  <script src="api-config.js"></script>
+
   <!-- Application Logic -->
-  <script src="app.js?v=90"></script>
+  <script src="app.js?v=63"></script>
 </body>
 </html>
