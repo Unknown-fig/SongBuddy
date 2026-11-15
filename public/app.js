@@ -2327,11 +2327,37 @@ function createCustomPlaylist(name) {
   showToastNotification(`Playlist "${name}" created! 🎵`);
 }
 
-function deleteCustomPlaylist(idOrName) {
+function deleteCustomPlaylist(idOrName, clearQueueTracks = false) {
   let playlists = getCustomPlaylists();
+  const targetPl = playlists.find(p => p.id === idOrName || p.name === idOrName);
   playlists = playlists.filter(p => p.id !== idOrName && p.name !== idOrName);
   saveCustomPlaylists(playlists);
   renderSidebarPlaylists();
+
+  if (targetPl && clearQueueTracks && targetPl.tracks && targetPl.tracks.length > 0) {
+    const plTrackIds = new Set(targetPl.tracks.map(t => t.id || t.query).filter(Boolean));
+    if (state.queue && state.queue.length > 0) {
+      state.queue = state.queue.filter(t => !plTrackIds.has(t.id || t.query));
+      saveQueueToStorage();
+      updateQueueBadge();
+      renderQueueDrawer();
+    }
+    if (state.currentTrack && plTrackIds.has(state.currentTrack.id || state.currentTrack.query)) {
+      if (state.queue && state.queue.length > 0) {
+        playNextTrack();
+      } else {
+        pauseTrack();
+        state.currentTrack = null;
+        updateMiniPlayer();
+        renderQueueDrawer();
+      }
+    }
+  }
+
+  if (state.currentViewingPlaylist && (state.currentViewingPlaylist.id === idOrName || state.currentViewingPlaylist.name === idOrName)) {
+    state.currentViewingPlaylist = null;
+    switchView('library', 'favourites');
+  }
 }
 
 function removeTrackFromPlaylist(idOrName, trackIndex) {
@@ -2447,9 +2473,9 @@ function renderPlaylist(playlist) {
     const deleteBtn = $('btn-playlist-delete');
     if (deleteBtn) {
       deleteBtn.onclick = () => {
-        if (confirm(`Are you sure you want to delete playlist "${playlist.name}"?`)) {
-          deleteCustomPlaylist(playlist.id || playlist.name);
-          switchView('library', 'favourites');
+        if (confirm(`Are you sure you want to delete playlist "${playlist.name}"?\n(This will also stop and clear any queued songs from this list)`)) {
+          activeScraperSessionId++;
+          deleteCustomPlaylist(playlist.id || playlist.name, true);
           showToastNotification(`Deleted playlist "${playlist.name}" 🗑️`);
         }
       };
@@ -2476,6 +2502,7 @@ function renderPlaylist(playlist) {
 
   tracks.forEach((track, index) => {
     const row = createTrackRow(track, index + 1);
+    row.classList.add('has-remove-btn');
 
     // Clicking row plays this song and queues the remaining tracks in the playlist
     row.addEventListener('click', (e) => {
@@ -2489,14 +2516,13 @@ function renderPlaylist(playlist) {
 
     // Remove button
     const removeBtn = document.createElement('button');
-    removeBtn.className = 'chart-queue-btn btn-remove-track';
+    removeBtn.className = 'btn-remove-track';
     removeBtn.title = 'Remove from playlist';
     removeBtn.setAttribute('aria-label', 'Remove from playlist');
-    removeBtn.style.opacity = '0.7';
     removeBtn.innerHTML = `
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-        <line x1="18" y1="6" x2="6" y2="18"></line>
-        <line x1="6" y1="6" x2="18" y2="18"></line>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
+        <polyline points="3 6 5 6 21 6"></polyline>
+        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
       </svg>
     `;
     removeBtn.addEventListener('click', (e) => {
@@ -2540,12 +2566,23 @@ function renderSidebarPlaylists() {
   const saved = getCustomPlaylists();
   saved.forEach(pl => {
     const li = document.createElement('li');
-    li.className = 'nav-item playlist-item';
+    li.className = 'nav-item playlist-item custom-playlist-item';
     const isCustomWithTracks = pl.tracks && Array.isArray(pl.tracks) && pl.tracks.length > 0;
     const badgeColor = isCustomWithTracks ? 'var(--accent-primary, #6366f1)' : '#10b981';
-    const countBadge = isCustomWithTracks ? `<span style="font-size:0.72rem; opacity:0.75; margin-left:auto; background:rgba(255,255,255,0.08); padding:2px 7px; border-radius:10px;">${pl.tracks.length}</span>` : '';
-    li.innerHTML = `<span class="bullet-dot" style="background:${badgeColor};"></span><span class="nav-label">${escapeHTML(pl.name || pl.title)}</span>${countBadge}`;
-    li.addEventListener('click', () => {
+    const countBadge = isCustomWithTracks ? `<span class="sidebar-pl-count">${pl.tracks.length}</span>` : '';
+    li.innerHTML = `
+      <span class="bullet-dot" style="background:${badgeColor};"></span>
+      <span class="nav-label" title="${escapeHTML(pl.name || pl.title)}">${escapeHTML(pl.name || pl.title)}</span>
+      ${countBadge}
+      <button class="sidebar-pl-del-btn" title="Delete playlist" aria-label="Delete playlist">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="3 6 5 6 21 6"></polyline>
+          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+        </svg>
+      </button>
+    `;
+    li.addEventListener('click', (e) => {
+      if (e.target.closest('.sidebar-pl-del-btn')) return;
       if (isCustomWithTracks) {
         openPlaylist(pl);
       } else {
@@ -2555,6 +2592,17 @@ function renderSidebarPlaylists() {
       }
       showToastNotification(`Opening ${pl.name || pl.title} 🎧`);
     });
+
+    const delBtn = li.querySelector('.sidebar-pl-del-btn');
+    delBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (confirm(`Delete playlist "${pl.name || pl.title}"?\n(This will also stop and clear any queued songs from this list)`)) {
+        activeScraperSessionId++;
+        deleteCustomPlaylist(pl.id || pl.name, true);
+        showToastNotification(`Deleted playlist "${pl.name || pl.title}" 🗑️`);
+      }
+    });
+
     list.appendChild(li);
   });
 }
@@ -3180,6 +3228,13 @@ function initDropMusicFeature() {
       await handleDroppedMusic(e, 'playlist');
     });
   }
+
+  $('btn-clear-drop-modal')?.addEventListener('click', () => {
+    if ($('drop-modal-text-list')) $('drop-modal-text-list').value = '';
+    if ($('drop-modal-playlist-name')) $('drop-modal-playlist-name').value = '';
+    if ($('drop-notepad-input')) $('drop-notepad-input').value = '';
+    showToastNotification('Cleared Notepad list 🗑️');
+  });
 
   $('btn-submit-drop-modal')?.addEventListener('click', () => {
     const text = $('drop-modal-text-list')?.value.trim();
@@ -4343,6 +4398,13 @@ function setupEventListeners() {
   $('btn-close-queue')?.addEventListener('click', () => closeQueueDrawer());
   $('queue-drawer-backdrop')?.addEventListener('click', () => closeQueueDrawer());
   $('btn-clear-queue')?.addEventListener('click', () => clearQueue());
+  $('btn-queue-stop-now-playing')?.addEventListener('click', () => {
+    pauseTrack();
+    state.currentTrack = null;
+    updateMiniPlayer();
+    renderQueueDrawer();
+    showToastNotification('Stopped playback and cleared current song ⏹️');
+  });
 
   // Autoplay Switch in Queue Drawer
   const autoplaySwitch = $('queue-autoplay-switch');

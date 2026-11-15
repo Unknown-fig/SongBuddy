@@ -396,6 +396,65 @@ svg {
 .playlist-item {
   font-size: 0.84rem;
   color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.custom-playlist-item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  position: relative;
+  gap: 8px;
+}
+
+.custom-playlist-item .nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar-pl-count {
+  font-size: 0.72rem;
+  opacity: 0.75;
+  margin-left: auto;
+  margin-right: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 1px 6px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.sidebar-pl-del-btn {
+  display: none;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 3px 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+  line-height: 1;
+}
+
+.custom-playlist-item:hover .sidebar-pl-del-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.custom-playlist-item:hover .sidebar-pl-count {
+  margin-right: 0;
+}
+
+.sidebar-pl-del-btn:hover {
+  color: #ef4444 !important;
+  background: rgba(239, 68, 68, 0.2) !important;
+  transform: scale(1.15);
 }
 
 .bullet-dot {
@@ -1742,6 +1801,35 @@ svg {
   border-radius: var(--r-sm);
   cursor: pointer;
   transition: background var(--t-fast);
+}
+
+.chart-row.has-remove-btn {
+  grid-template-columns: 26px 40px 1fr 46px 28px 28px 28px;
+}
+
+.btn-remove-track {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border-radius: 50%;
+  transition: all var(--t-fast);
+  opacity: 0.6;
+}
+
+.chart-row:hover .btn-remove-track {
+  opacity: 0.9;
+}
+
+.btn-remove-track:hover {
+  opacity: 1 !important;
+  color: #ef4444 !important;
+  background: rgba(239, 68, 68, 0.18) !important;
+  transform: scale(1.18);
 }
 
 .chart-row:hover {
@@ -4290,6 +4378,31 @@ svg {
 .queue-np-eq {
   display: flex;
   align-items: flex-end;
+  gap: 2.5px;
+  height: 18px;
+}
+
+.queue-np-stop-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--t-fast);
+  opacity: 0.6;
+  margin-left: 4px;
+}
+
+.queue-np-stop-btn:hover {
+  opacity: 1;
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.2);
+  transform: scale(1.15);
+}
   gap: 3px;
   height: 18px;
   padding-right: 4px;
