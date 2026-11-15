@@ -1397,10 +1397,7 @@ async function playTrack(track, options = { startRadio: true }) {
         ytPlayer.unMute();
         ytPlayer.setVolume(state.volume * 100);
       } catch (e) {}
-      ytPlayer.loadVideoById({
-        videoId: track.id,
-        startSeconds: 0
-      });
+      ytPlayer.loadVideoById(track.id);
       ytPlayer.playVideo();
       state.isPlaying = true;
       updatePlayPauseIcons(true);
