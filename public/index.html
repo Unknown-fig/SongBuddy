@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=61">
+  <link rel="stylesheet" href="styles.css?v=62">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2352796f'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
 
   <!-- Progressive Web App (PWA) Manifest & Meta Tags -->
@@ -1584,9 +1584,22 @@
   <!-- Hidden Native In-Memory Streaming Audio Driver -->
   <audio id="audio-engine" preload="auto"></audio>
 
-  <!-- YouTube Official Player Audio Driver for 100% Genuine Song Playback -->
-  <div id="yt-player-wrapper" style="position:fixed;bottom:0;left:0;width:200px;height:120px;opacity:0.001;pointer-events:none;z-index:-999;overflow:hidden;">
-    <div id="yt-audio-player"></div>
+  <!-- YouTube Official Player Audio Driver & Stream Widget -->
+  <div id="yt-player-wrapper" class="yt-stream-widget">
+    <div class="yt-stream-header" id="yt-stream-header" title="Click to minimize/expand video stream">
+      <div class="yt-stream-status">
+        <span class="yt-pulse-dot"></span>
+        <span class="yt-stream-label">SongBuddy Stream Engine</span>
+      </div>
+      <button type="button" class="yt-stream-toggle-btn" id="yt-stream-toggle-btn" title="Minimize / Expand Video Player">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </button>
+    </div>
+    <div class="yt-stream-viewport">
+      <div id="yt-audio-player"></div>
+    </div>
   </div>
 
   <!-- PWA Install Floating Toast Banner -->
@@ -1749,6 +1762,17 @@
   <input type="file" id="drop-file-input" accept="audio/*,.m3u,.m3u8,.pls,.txt,.json,.csv" multiple style="display:none;">
   <input type="file" id="drop-folder-input" webkitdirectory directory multiple style="display:none;">
 
+  <!-- YouTube IFrame API Ready Bootstrap Hook -->
+  <script>
+    window.__ytApiReadyFired = false;
+    window.onYouTubeIframeAPIReady = function() {
+      window.__ytApiReadyFired = true;
+      if (typeof window.initYouTubeAudioDriver === 'function') {
+        window.initYouTubeAudioDriver();
+      }
+    };
+  </script>
+
   <!-- YouTube IFrame API -->
   <script src="https://www.youtube.com/iframe_api"></script>
 
@@ -1756,6 +1780,6 @@
   <script src="api-config.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=61"></script>
+  <script src="app.js?v=62"></script>
 </body>
 </html>

@@ -6809,5 +6809,136 @@ html.is-capacitor body {
   background: rgba(0, 0, 0, 0.2);
 }
 
+/* ============================================================================
+   YouTube Official Player Audio Driver & Stream Widget
+   ========================================================================== */
+.yt-stream-widget {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  width: 250px;
+  height: 175px;
+  background: rgba(18, 20, 29, 0.95);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), height 0.3s ease, width 0.3s ease;
+}
+
+.yt-stream-widget.minimized {
+  height: 38px;
+  width: 220px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+}
+
+.yt-stream-widget.minimized .yt-stream-viewport {
+  opacity: 0.001;
+  pointer-events: none;
+  height: 0;
+}
+
+.yt-stream-widget.minimized .yt-stream-toggle-btn svg {
+  transform: rotate(180deg);
+}
+
+.yt-stream-header {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: rgba(25, 28, 40, 0.95);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  user-select: none;
+}
+
+.yt-stream-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.yt-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #1db954;
+  box-shadow: 0 0 10px #1db954;
+  flex-shrink: 0;
+  animation: pulseGreenStream 2s infinite ease-in-out;
+}
+
+@keyframes pulseGreenStream {
+  0%, 100% { opacity: 0.7; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+.yt-stream-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yt-stream-toggle-btn {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 0.15s ease, transform 0.25s ease;
+}
+
+.yt-stream-toggle-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.yt-stream-viewport {
+  flex: 1;
+  width: 100%;
+  height: calc(100% - 38px);
+  background: #000000;
+  position: relative;
+  overflow: hidden;
+}
+
+.yt-stream-viewport iframe,
+.yt-stream-viewport #yt-audio-player {
+  width: 100% !important;
+  height: 100% !important;
+  border: none;
+  display: block;
+}
+
+@media (max-width: 768px) {
+  .yt-stream-widget {
+    bottom: 82px;
+    right: 12px;
+    width: 190px;
+    height: 135px;
+  }
+  .yt-stream-widget.minimized {
+    height: 34px;
+    width: 180px;
+  }
+}
+
 
 
