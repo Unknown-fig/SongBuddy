@@ -448,13 +448,13 @@ function checkAuthState() {
     if ($('dropdown-user-name')) $('dropdown-user-name').textContent = user.name;
     if ($('dropdown-user-email')) $('dropdown-user-email').textContent = user.email;
     if ($('dropdown-avatar')) $('dropdown-avatar').src = user.avatar;
-    if ($('made-for-user-heading')) $('made-for-user-heading').textContent = user.name;
+    if ($('made-for-user-heading')) $('made-for-user-heading').textContent = user.name ? `Made for ${user.name}` : 'Made for You';
   } else {
     if ($('user-name')) $('user-name').textContent = 'Guest';
     if ($('user-avatar')) $('user-avatar').src = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80';
     if ($('dropdown-user-name')) $('dropdown-user-name').textContent = 'Guest Listener';
     if ($('dropdown-user-email')) $('dropdown-user-email').textContent = 'Click to sign in';
-    if ($('made-for-user-heading')) $('made-for-user-heading').textContent = 'Speedrunner';
+    if ($('made-for-user-heading')) $('made-for-user-heading').textContent = 'Made for You';
   }
 }
 
