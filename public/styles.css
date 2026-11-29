@@ -749,6 +749,31 @@ svg {
   color: var(--text-primary);
 }
 
+.action-btn.labeled-action-btn {
+  width: auto;
+  height: 36px;
+  padding: 0 12px;
+  gap: 6px;
+  border-radius: 18px;
+  white-space: nowrap;
+}
+
+.top-action-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+@media (max-width: 768px) {
+  .action-btn.labeled-action-btn {
+    width: 36px;
+    padding: 0;
+  }
+  .top-action-label {
+    display: none;
+  }
+}
+
 .unread-dot {
   position: absolute;
   top: 8px;
@@ -4190,6 +4215,26 @@ svg {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   opacity: 0.8;
+}
+
+.player-audio-quality-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+[data-theme="neumorphic"] .player-audio-quality-badge {
+  background: var(--neu-base);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  color: var(--text-secondary);
 }
 
 /* ==========================================================================
