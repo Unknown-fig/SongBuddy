@@ -1023,13 +1023,12 @@ svg {
   display: flex;
   align-items: center;
   background: rgba(255, 255, 255, 0.08);
-  border-radius: 6px;
+  border-radius: 4px;
   overflow: hidden;
   height: 56px;
   cursor: pointer;
   position: relative;
-  transition: background-color 0.2s ease, transform 0.15s ease;
-  backdrop-filter: blur(8px);
+  transition: background-color 0.2s ease;
 }
 
 .spotify-quick-card:hover {
@@ -1040,7 +1039,6 @@ svg {
   width: 56px;
   height: 56px;
   flex-shrink: 0;
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
   background: #282828;
 }
 
@@ -1099,7 +1097,7 @@ svg {
 }
 
 /* ==========================================================================
-   MIDDLE SPLIT: GETTING STARTED & MADE FOR SPEEDRUNNER
+   MIDDLE SPLIT: GETTING STARTED & MADE FOR YOU
    ========================================================================== */
 /* Curated Mixes & Studio Modes Stacked Layout */
 .spotify-made-for-wrapper {
@@ -1301,16 +1299,16 @@ svg {
 /* Album Grid (Used for Made For and Recents) */
 .spotify-album-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .spotify-album-card {
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  padding: 12px;
-  border-radius: 12px;
-  transition: background-color 0.2s ease, border-color 0.2s ease;
+  background: transparent;
+  border: none;
+  padding: 8px;
+  border-radius: 8px;
+  transition: background-color 0.2s ease;
   cursor: pointer;
   position: relative;
   display: flex;
@@ -1319,17 +1317,17 @@ svg {
 }
 
 .spotify-album-card:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .spotify-album-artwork-wrap {
   width: 100%;
   aspect-ratio: 1 / 1;
-  border-radius: 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   overflow: hidden;
   position: relative;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
   background: #14151b;
   flex-shrink: 0;
 }
@@ -1339,6 +1337,11 @@ svg {
   height: 100%;
   object-fit: cover;
   display: block;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.spotify-album-card:hover .spotify-album-art {
+  transform: scale(1.03);
 }
 
 .spotify-floating-play-btn {
@@ -1376,12 +1379,23 @@ svg {
   transform: scale(1.06) !important;
 }
 
+.spotify-album-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 10px 0 3px 0;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .spotify-album-desc {
-  font-size: 0.8rem;
+  font-size: 0.775rem;
   color: var(--text-secondary);
-  margin: 10px 0 0 0;
+  margin: 0;
   line-height: 1.35;
-  font-weight: 500;
+  font-weight: 400;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1396,13 +1410,19 @@ svg {
 }
 
 .spotify-recents-grid {
-  grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 
 /* Responsive adjustments */
 @media (max-width: 1360px) {
   .spotify-quick-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1180px) {
+  .spotify-recents-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
