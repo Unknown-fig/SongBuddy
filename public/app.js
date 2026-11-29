@@ -38,6 +38,7 @@ const state = {
   currentHeroIndex: 0,
   screenOffPlayback: localStorage.getItem('songbuddy_screenoff') !== 'false',
   keepScreenAwake: localStorage.getItem('songbuddy_keepawake') === 'true',
+  vinylSpin: localStorage.getItem('songbuddy_vinyl_spin') !== 'false',
   user: JSON.parse(localStorage.getItem('songbuddy_user') || 'null')
 };
 
@@ -445,15 +446,25 @@ function checkAuthState() {
   if (user) {
     if ($('user-name')) $('user-name').textContent = user.name;
     if ($('user-avatar')) $('user-avatar').src = user.avatar;
+    if ($('user-local-sub')) $('user-local-sub').classList.add('hidden');
     if ($('dropdown-user-name')) $('dropdown-user-name').textContent = user.name;
     if ($('dropdown-user-email')) $('dropdown-user-email').textContent = user.email;
     if ($('dropdown-avatar')) $('dropdown-avatar').src = user.avatar;
+    if ($('dropdown-badge')) $('dropdown-badge').textContent = 'Hi-Fi Studio VIP';
+    if ($('guest-storage-note')) $('guest-storage-note').classList.add('hidden');
+    if ($('btn-menu-switch-account-label')) $('btn-menu-switch-account-label').textContent = 'Switch Account';
+    if ($('btn-menu-logout')) $('btn-menu-logout').classList.remove('hidden');
     if ($('made-for-user-heading')) $('made-for-user-heading').textContent = user.name ? `Made for ${user.name}` : 'Made for You';
   } else {
     if ($('user-name')) $('user-name').textContent = 'Guest';
     if ($('user-avatar')) $('user-avatar').src = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80';
+    if ($('user-local-sub')) $('user-local-sub').classList.remove('hidden');
     if ($('dropdown-user-name')) $('dropdown-user-name').textContent = 'Guest Listener';
     if ($('dropdown-user-email')) $('dropdown-user-email').textContent = 'Click to sign in';
+    if ($('dropdown-badge')) $('dropdown-badge').textContent = 'Saved Locally';
+    if ($('guest-storage-note')) $('guest-storage-note').classList.remove('hidden');
+    if ($('btn-menu-switch-account-label')) $('btn-menu-switch-account-label').textContent = 'Sign In / Switch Account';
+    if ($('btn-menu-logout')) $('btn-menu-logout').classList.add('hidden');
     if ($('made-for-user-heading')) $('made-for-user-heading').textContent = 'Made for You';
   }
 }
@@ -497,9 +508,36 @@ function logoutUser() {
   showToastNotification('Logged out of SongBuddy Studio');
 }
 
+function exportLibraryBackup() {
+  const customPlaylists = getCustomPlaylists();
+  const payload = {
+    app: 'SongBuddy',
+    exportedAt: new Date().toISOString(),
+    storage: 'localStorage',
+    likedTracks: state.likedTracks || [],
+    customPlaylists,
+    history: state.history || [],
+    queue: state.queue || []
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  link.href = url;
+  link.download = `songbuddy-library-backup-${dateStamp}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToastNotification(
+    `Exported library backup (${payload.likedTracks.length} favourites, ${customPlaylists.length} playlists).`
+  );
+}
+
 function closeUserDropdown() {
   $('user-profile-container')?.classList.remove('open');
   $('user-dropdown-menu')?.classList.add('hidden');
+  $('user-profile-pill')?.setAttribute('aria-expanded', 'false');
 }
 
 function toggleUserDropdown() {
@@ -510,9 +548,11 @@ function toggleUserDropdown() {
   if (isHidden) {
     menu.classList.remove('hidden');
     container.classList.add('open');
+    $('user-profile-pill')?.setAttribute('aria-expanded', 'true');
   } else {
     menu.classList.add('hidden');
     container.classList.remove('open');
+    $('user-profile-pill')?.setAttribute('aria-expanded', 'false');
   }
 }
 
@@ -1682,13 +1722,16 @@ function updatePlayPauseIcons(isPlaying) {
   }
 
   // Sync Turntable Vinyl Spin & Tonearm Movement (Pinterest Winter Bear Aesthetic)
+  const spinEnabled = state.vinylSpin !== false;
   const turntableDeck = $('turntable-deck');
   if (turntableDeck) {
     turntableDeck.classList.toggle('is-playing', !!isPlaying);
+    turntableDeck.classList.toggle('vinyl-spin-disabled', !spinEnabled);
   }
   const discWell = $('neu-disc-well');
   if (discWell) {
     discWell.classList.toggle('is-playing', !!isPlaying);
+    discWell.classList.toggle('vinyl-spin-disabled', !spinEnabled);
   }
 
   // Animate mini equalizer bars when playing
@@ -1701,6 +1744,18 @@ function updatePlayPauseIcons(isPlaying) {
   if (queueEq) {
     queueEq.style.opacity = isPlaying ? '1' : '0.4';
   }
+}
+
+function syncVinylSpinPreference() {
+  const enabled = state.vinylSpin !== false;
+  const toggleBtn = $('btn-toggle-vinyl-spin');
+  if (toggleBtn) {
+    toggleBtn.classList.toggle('is-on', enabled);
+    toggleBtn.setAttribute('aria-checked', enabled ? 'true' : 'false');
+    toggleBtn.title = enabled ? 'Disable spinning vinyl animation' : 'Enable spinning vinyl animation';
+  }
+  $('turntable-deck')?.classList.toggle('vinyl-spin-disabled', !enabled);
+  $('neu-disc-well')?.classList.toggle('vinyl-spin-disabled', !enabled);
 }
 
 function togglePlayPause() {
@@ -5009,14 +5064,29 @@ function setupEventListeners() {
     handleAuthFormSubmit();
   });
 
-  // User Dropdown interactions
+  syncVinylSpinPreference();
+  $('btn-toggle-vinyl-spin')?.addEventListener('click', () => {
+    state.vinylSpin = !(state.vinylSpin !== false);
+    localStorage.setItem('songbuddy_vinyl_spin', state.vinylSpin ? 'true' : 'false');
+    syncVinylSpinPreference();
+  });
+
+  // Export Library & User Dropdown interactions
   $('user-profile-pill')?.addEventListener('click', (e) => {
     e.stopPropagation();
+    toggleUserDropdown();
+  });
+
+  $('dropdown-user-email')?.addEventListener('click', () => {
     if (!state.user) {
+      closeUserDropdown();
       openAuthModal();
-    } else {
-      toggleUserDropdown();
     }
+  });
+
+  $('btn-export-library')?.addEventListener('click', () => {
+    exportLibraryBackup();
+    closeUserDropdown();
   });
 
   document.addEventListener('click', (e) => {

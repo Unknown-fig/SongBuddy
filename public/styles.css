@@ -823,10 +823,41 @@ svg {
   object-fit: cover;
 }
 
+.user-pill-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.1;
+}
+
 .user-name {
   font-size: 0.84rem;
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.user-local-sub {
+  font-size: 0.64rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  letter-spacing: 0.01em;
+}
+
+.guest-storage-note {
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 0 2px 8px;
+}
+
+.guest-storage-note code {
+  font-family: inherit;
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 /* User Profile Dropdown Menu */
@@ -3747,6 +3778,63 @@ svg {
   animation: spinTurntableVinyl 16s linear infinite;
 }
 
+.turntable-deck.vinyl-spin-disabled .turntable-vinyl,
+.neu-disc-well.vinyl-spin-disabled {
+  animation: none !important;
+}
+
+.turntable-motion-row {
+  width: 100%;
+  max-width: 272px;
+  margin: -6px auto 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+  flex-shrink: 0;
+}
+
+.turntable-motion-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.turntable-motion-toggle {
+  position: relative;
+  width: 34px;
+  height: 19px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+  flex-shrink: 0;
+}
+
+.turntable-motion-toggle.is-on {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+.motion-toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  transition: transform 0.2s ease;
+}
+
+.turntable-motion-toggle.is-on .motion-toggle-thumb {
+  transform: translateX(15px);
+}
+
 /* Center Album Art Label */
 .vinyl-center-label {
   width: 50%;
@@ -5489,6 +5577,7 @@ svg {
     padding: 7px 12px;
   }
 
+  body.mobile-tab-explore .user-pill-text,
   body.mobile-tab-explore .user-name {
     display: none;
   }

@@ -281,9 +281,12 @@
             <span class="top-action-label">Install</span>
           </button>
           <div class="user-profile-container" id="user-profile-container">
-            <button class="user-profile-pill" id="user-profile-pill" title="Current User Menu" aria-haspopup="true" aria-expanded="false">
+            <button class="user-profile-pill" id="user-profile-pill" title="Guest menu — songs stay saved locally without logging in" aria-haspopup="true" aria-expanded="false">
               <img src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80" alt="User Avatar" class="user-avatar" id="user-avatar">
-              <span class="user-name" id="user-name">Dave Cooper</span>
+              <span class="user-pill-text">
+                <span class="user-name" id="user-name">Dave Cooper</span>
+                <span class="user-local-sub" id="user-local-sub">Saved locally</span>
+              </span>
               <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
                 <polyline points="6 9 12 15 18 9"></polyline>
               </svg>
@@ -296,9 +299,12 @@
                 <div class="dropdown-user-info">
                   <span class="dropdown-name" id="dropdown-user-name">Dave Cooper</span>
                   <span class="dropdown-email" id="dropdown-user-email">dave@songbuddy.studio</span>
-                  <span class="dropdown-badge">Hi-Fi Studio VIP</span>
+                  <span class="dropdown-badge" id="dropdown-badge">Hi-Fi Studio VIP</span>
                 </div>
               </div>
+              <p class="guest-storage-note" id="guest-storage-note">
+                Songs, playlists, and favourites stay saved locally in browser <code>localStorage</code> without logging in. Clearing browser site data removes <code>localStorage</code>.
+              </p>
               <div class="dropdown-divider"></div>
               <div class="dropdown-menu-list">
                 <button class="dropdown-item" id="btn-menu-liked">
@@ -306,6 +312,14 @@
                     <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
                   </svg>
                   <span>My Favourites</span>
+                </button>
+                <button class="dropdown-item" id="btn-export-library" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="7 10 12 15 17 10"></polyline>
+                    <line x1="12" y1="15" x2="12" y2="3"></line>
+                  </svg>
+                  <span>Export Library</span>
                 </button>
                 <button class="dropdown-item" id="btn-server-connection" onclick="window.openServerSettings && window.openServerSettings()">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
@@ -323,7 +337,7 @@
                     <line x1="20" y1="8" x2="20" y2="14"></line>
                     <line x1="23" y1="11" x2="17" y2="11"></line>
                   </svg>
-                  <span>Switch Account</span>
+                  <span id="btn-menu-switch-account-label">Switch Account</span>
                 </button>
                 <div class="dropdown-divider"></div>
                 <button class="dropdown-item dropdown-logout" id="btn-menu-logout">
@@ -908,6 +922,21 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <div class="turntable-motion-row">
+        <span class="turntable-motion-label">Spinning Vinyl</span>
+        <button
+          type="button"
+          class="turntable-motion-toggle is-on"
+          id="btn-toggle-vinyl-spin"
+          role="switch"
+          aria-checked="true"
+          aria-label="Toggle spinning vinyl animation"
+          title="Disable or enable spinning vinyl animation"
+        >
+          <span class="motion-toggle-thumb"></span>
+        </button>
       </div>
 
       <!-- Track Information & Like Button (Pinterest Side-by-Side Layout) -->
