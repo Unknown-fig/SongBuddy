@@ -722,6 +722,10 @@ async function initApp() {
 
   updateQueueBadge();
 
+  if (window.innerWidth <= 768 && !document.body.classList.contains('mobile-tab-explore')) {
+    updateDockActive('dock-btn-music');
+  }
+
   // Rotate Hero slide every 10 seconds if not currently playing
   setInterval(() => {
     if (!state.isPlaying) {
@@ -998,7 +1002,9 @@ function closeQueueDrawer() {
   if (overlay) {
     overlay.classList.add('hidden');
   }
-  if (state.activeView === 'home' && window.innerWidth > 768) {
+  if (window.innerWidth <= 768) {
+    updateDockActive(document.body.classList.contains('mobile-tab-explore') ? 'dock-btn-home' : 'dock-btn-music');
+  } else if (state.activeView === 'home') {
     updateDockActive('dock-btn-home');
   } else {
     updateDockActive('dock-btn-music');
@@ -1034,7 +1040,11 @@ function closeMobileSearch() {
   if (overlay) {
     overlay.classList.add('hidden');
   }
-  updateDockActive('dock-btn-music');
+  if (window.innerWidth <= 768) {
+    updateDockActive(document.body.classList.contains('mobile-tab-explore') ? 'dock-btn-home' : 'dock-btn-music');
+  } else {
+    updateDockActive(state.activeView === 'home' ? 'dock-btn-home' : 'dock-btn-music');
+  }
 }
 
 let mobileSearchAbort = null;
@@ -1258,13 +1268,13 @@ function renderQueueDrawer() {
       });
     } else {
       // Manual queue is empty
-      if (state.radioQueue && state.radioQueue.length > 0) {
+      if ((state.radioQueue && state.radioQueue.length > 0) || state.radioLoading) {
         listContainer.innerHTML = `
           <div class="queue-manual-empty-hint">
             Priority queue is empty. Recommended tracks in <strong>Auto Playlist</strong> below will play next.
           </div>
         `;
-      } else if (!state.radioLoading) {
+      } else {
         listContainer.innerHTML = `
           <div class="queue-empty-state">
             <div class="queue-empty-icon">
@@ -1569,7 +1579,13 @@ function updatePlayerUI(track) {
   if ($('player-track-name')) $('player-track-name').textContent = track.title || 'Unknown Title';
   if ($('player-track-artist')) $('player-track-artist').textContent = track.artist || 'Unknown Artist';
   if ($('player-track-album')) $('player-track-album').textContent = `${track.album || 'SongBuddy Stream'} • Direct Opus`;
-  if ($('player-track-submeta')) $('player-track-submeta').textContent = track.album || `${track.artist || 'Artist'} • Lossless Master`;
+  if ($('player-track-submeta')) {
+    const albumClean = (track.album || '').trim();
+    const artistClean = (track.artist || '').trim();
+    $('player-track-submeta').textContent = (albumClean && albumClean.toLowerCase() !== artistClean.toLowerCase())
+      ? albumClean
+      : 'Studio Master';
+  }
 
   setSafeCoverArt($('player-cover-art'), track);
 
@@ -2320,8 +2336,16 @@ function switchView(viewName, subMode = 'favourites') {
     }
   });
 
+  // Sync mobile quick nav ribbon
+  document.querySelectorAll('.mq-pill[data-mq-view]').forEach(pill => {
+    const matchesView = pill.dataset.mqView === viewName || (viewName === 'library' && pill.dataset.mqView === subMode);
+    pill.classList.toggle('active', matchesView);
+  });
+
   // Sync floating dock active status
-  if (viewName === 'home') {
+  if (window.innerWidth <= 768) {
+    updateDockActive(document.body.classList.contains('mobile-tab-explore') ? 'dock-btn-home' : 'dock-btn-music');
+  } else if (viewName === 'home') {
     updateDockActive('dock-btn-home');
   } else {
     updateDockActive('dock-btn-music');
@@ -4508,10 +4532,24 @@ function setupEventListeners() {
     tooltip?.classList.add('hidden');
   });
 
-  // YouTube Stream Widget Minimizer / Toggle & Fullscreen Mode
+  // YouTube Stream Widget Minimizer / Toggle, PiP Preview & Fullscreen Mode
+  function syncVideoPipButtonState() {
+    const wrapper = $('yt-player-wrapper');
+    const pipBtn = $('btn-toggle-video-pip');
+    if (wrapper && pipBtn) {
+      pipBtn.classList.toggle('active-mode', !wrapper.classList.contains('minimized'));
+    }
+  }
+  $('btn-toggle-video-pip')?.addEventListener('click', () => {
+    const wrapper = $('yt-player-wrapper');
+    if (!wrapper) return;
+    wrapper.classList.toggle('minimized');
+    syncVideoPipButtonState();
+  });
   $('yt-stream-toggle-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     $('yt-player-wrapper')?.classList.toggle('minimized');
+    syncVideoPipButtonState();
   });
   $('yt-stream-fullscreen-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -4523,6 +4561,7 @@ function setupEventListeners() {
     if (e.target.closest('button')) return;
     if ($('yt-player-wrapper')?.classList.contains('fullscreen-video')) return;
     $('yt-player-wrapper')?.classList.toggle('minimized');
+    syncVideoPipButtonState();
   });
   $('yt-stream-header')?.addEventListener('dblclick', () => {
     toggleYTVideoFullscreen();
@@ -4702,20 +4741,25 @@ function setupEventListeners() {
     }
   });
 
-  // Floating Bottom Clay Dock
-  // 1. Music / Now Playing & Lyrics Button
+  // Floating Bottom Dock
+  // 1. Music / Now Playing Studio Button
   $('dock-btn-music')?.addEventListener('click', () => {
     toggleDockUserPopover(true);
+    closeMobileSearch();
+    closeQueueDrawer();
+    if (window.innerWidth <= 768) {
+      document.body.classList.remove('mobile-tab-explore');
+      updateDockActive('dock-btn-music');
+      return;
+    }
     updateDockActive('dock-btn-music');
     if (state.lyrics.isOpen) {
       closeLyrics();
-      closeMobileSearch();
-      closeQueueDrawer();
+    } else {
       if (!state.currentTrack) {
         playTrack(HERO_SLIDES[0]);
       }
       openLyrics();
-      showToastNotification(`Now Playing: ${state.currentTrack ? state.currentTrack.title : 'Lyrics & Audio'}`);
     }
   });
 
@@ -4725,10 +4769,13 @@ function setupEventListeners() {
     if (state.lyrics.isOpen) {
       closeLyrics();
     }
+    closeMobileSearch();
     closeQueueDrawer();
-    // On mobile devices, open the smooth instant search & discover drawer
     if (window.innerWidth <= 768) {
-      openMobileSearch();
+      document.body.classList.add('mobile-tab-explore');
+      switchView(state.activeView || 'home');
+      updateDockActive('dock-btn-home');
+      $('main-feed')?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     switchView('home');
@@ -4736,7 +4783,17 @@ function setupEventListeners() {
     const feed = $('main-feed');
     if (feed) feed.scrollTo({ top: 0, behavior: 'smooth' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    showToastNotification('Exploring Home Feed');
+  });
+
+  // Tablet & Mobile Quick Nav Ribbon inside Feed
+  document.querySelectorAll('.mq-pill[data-mq-view]').forEach(pill => {
+    pill.addEventListener('click', () => {
+      const targetView = pill.dataset.mqView;
+      if (targetView) handleNavigationClick(targetView);
+    });
+  });
+  $('btn-mq-drop')?.addEventListener('click', () => {
+    $('btn-sidebar-drop-music')?.click();
   });
 
   // Mobile Header Search Button
@@ -4786,6 +4843,12 @@ function setupEventListeners() {
   // Actions inside Dock User Popover
   $('dock-action-favs')?.addEventListener('click', () => {
     toggleDockUserPopover(true);
+    if (window.innerWidth <= 768) {
+      document.body.classList.add('mobile-tab-explore');
+      switchView('library', 'favourites');
+      updateDockActive('dock-btn-home');
+      return;
+    }
     switchView('library');
     updateDockActive('dock-btn-music');
   });
@@ -4855,12 +4918,22 @@ function setupEventListeners() {
   });
 
   $('mobile-mini-info-tap')?.addEventListener('click', () => {
+    if (window.innerWidth <= 768) {
+      document.body.classList.remove('mobile-tab-explore');
+      updateDockActive('dock-btn-music');
+      return;
+    }
     if (state.currentTrack) {
       openQueueDrawer();
     }
   });
 
   $('mobile-mini-thumb')?.addEventListener('click', () => {
+    if (window.innerWidth <= 768) {
+      document.body.classList.remove('mobile-tab-explore');
+      updateDockActive('dock-btn-music');
+      return;
+    }
     if (state.currentTrack) {
       openLyrics();
     }
