@@ -466,24 +466,32 @@ function checkAuthState() {
   if (user) {
     if ($('user-name')) $('user-name').textContent = user.name;
     if ($('user-avatar')) $('user-avatar').src = user.avatar;
-    if ($('user-local-sub')) $('user-local-sub').classList.add('hidden');
+    if ($('user-local-sub')) {
+      $('user-local-sub').textContent = 'Cloud Synced';
+      $('user-local-sub').classList.remove('hidden');
+    }
     if ($('dropdown-user-name')) $('dropdown-user-name').textContent = user.name;
     if ($('dropdown-user-email')) $('dropdown-user-email').textContent = user.email;
     if ($('dropdown-avatar')) $('dropdown-avatar').src = user.avatar;
-    if ($('dropdown-badge')) $('dropdown-badge').textContent = 'Hi-Fi Studio VIP';
+    if ($('dropdown-badge')) $('dropdown-badge').textContent = 'Cloud Synced';
     if ($('guest-storage-note')) $('guest-storage-note').classList.add('hidden');
+    if ($('btn-sync-cloud')) $('btn-sync-cloud').classList.remove('hidden');
     if ($('btn-menu-switch-account-label')) $('btn-menu-switch-account-label').textContent = 'Switch Account';
     if ($('btn-menu-logout')) $('btn-menu-logout').classList.remove('hidden');
     if ($('made-for-user-heading')) $('made-for-user-heading').textContent = user.name ? `Made for ${user.name}` : 'Made for You';
   } else {
     if ($('user-name')) $('user-name').textContent = 'Guest';
     if ($('user-avatar')) $('user-avatar').src = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80';
-    if ($('user-local-sub')) $('user-local-sub').classList.remove('hidden');
+    if ($('user-local-sub')) {
+      $('user-local-sub').textContent = 'Sign in to sync';
+      $('user-local-sub').classList.remove('hidden');
+    }
     if ($('dropdown-user-name')) $('dropdown-user-name').textContent = 'Guest Listener';
-    if ($('dropdown-user-email')) $('dropdown-user-email').textContent = 'Click to sign in';
-    if ($('dropdown-badge')) $('dropdown-badge').textContent = 'Saved Locally';
+    if ($('dropdown-user-email')) $('dropdown-user-email').textContent = 'Sign in for cloud backup';
+    if ($('dropdown-badge')) $('dropdown-badge').textContent = 'Local Only';
     if ($('guest-storage-note')) $('guest-storage-note').classList.remove('hidden');
-    if ($('btn-menu-switch-account-label')) $('btn-menu-switch-account-label').textContent = 'Sign In / Switch Account';
+    if ($('btn-sync-cloud')) $('btn-sync-cloud').classList.add('hidden');
+    if ($('btn-menu-switch-account-label')) $('btn-menu-switch-account-label').textContent = 'Sign In / Cloud Sync';
     if ($('btn-menu-logout')) $('btn-menu-logout').classList.add('hidden');
     if ($('made-for-user-heading')) $('made-for-user-heading').textContent = 'Made for You';
   }
@@ -518,14 +526,144 @@ function loginUser(userData, remember = true) {
   showToastNotification(`Welcome back, ${userData.name}`);
 }
 
-function logoutUser() {
+async function logoutUser() {
+  try {
+    await window.SongBuddyCloud?.signOutUser();
+  } catch (err) {
+    console.warn('[SongBuddy Cloud] Sign out warning:', err);
+  }
   state.user = null;
   localStorage.removeItem('songbuddy_user');
   sessionStorage.removeItem('songbuddy_user');
   closeUserDropdown();
   closeAuthModal();
   checkAuthState();
-  showToastNotification('Logged out of SongBuddy Studio');
+  showToastNotification('Signed out of SongBuddy Cloud');
+}
+
+let _cloudSyncTimer = null;
+let _cloudHydrating = false;
+
+function mergeUniqueById(primary = [], secondary = [], limit = 200) {
+  const seen = new Set();
+  const out = [];
+  for (const list of [primary, secondary]) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const key = item.id || item.query || item.name;
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
+}
+
+function getCurrentCloudLibraryPayload(user = state.user) {
+  return {
+    likedTracks: state.likedTracks || [],
+    customPlaylists: getCustomPlaylists(),
+    history: state.history || [],
+    email: user?.email || '',
+    displayName: user?.name || ''
+  };
+}
+
+function scheduleCloudSync() {
+  const uid = state.user?.uid || state.user?.id;
+  if (_cloudHydrating || !uid || !window.SongBuddyCloud?.isConfigured()) return;
+  clearTimeout(_cloudSyncTimer);
+  _cloudSyncTimer = setTimeout(async () => {
+    try {
+      await window.SongBuddyCloud.syncLibraryToCloud(uid, getCurrentCloudLibraryPayload());
+    } catch (err) {
+      console.warn('[SongBuddy Cloud] Background sync failed:', err);
+    }
+  }, 800);
+}
+
+async function syncCloudNow() {
+  const uid = state.user?.uid || state.user?.id;
+  if (!uid) {
+    openAuthModal();
+    return false;
+  }
+  if (!window.SongBuddyCloud?.isConfigured()) {
+    showToastNotification('Firebase is not configured yet (see public/firebase-config.js).');
+    return false;
+  }
+  try {
+    await window.SongBuddyCloud.syncLibraryToCloud(uid, getCurrentCloudLibraryPayload());
+    showToastNotification('Cloud library synced.');
+    return true;
+  } catch (err) {
+    showToastNotification(`Cloud sync failed: ${err?.message || 'Unknown error'}`);
+    return false;
+  }
+}
+
+async function hydrateFromCloud(user) {
+  const uid = user?.uid || user?.id;
+  if (!uid || !window.SongBuddyCloud?.isConfigured()) return;
+  _cloudHydrating = true;
+  try {
+    const remote = await window.SongBuddyCloud.loadLibraryFromCloud(uid);
+    const localLiked = state.likedTracks || [];
+    const localPlaylists = getCustomPlaylists();
+    const localHistory = state.history || [];
+
+    if (remote && typeof remote === 'object') {
+      const mergedLiked = mergeUniqueById(remote.likedTracks, localLiked, 500);
+      const mergedPlaylists = mergeUniqueById(remote.customPlaylists, localPlaylists, 100);
+      const mergedHistory = mergeUniqueById(remote.history, localHistory, 50);
+
+      state.likedTracks = mergedLiked;
+      state.history = mergedHistory;
+      localStorage.setItem('songbuddy_liked_tracks', JSON.stringify(mergedLiked));
+      localStorage.setItem('songbuddy_custom_playlists', JSON.stringify(mergedPlaylists));
+      localStorage.setItem('songbuddy_history', JSON.stringify(mergedHistory));
+
+      renderLikedTracks();
+      if (state.activeView === 'library') renderLibraryHistory();
+      renderSidebarPlaylists();
+      renderPersonalizedHomeFeed();
+
+      const localHadExtra =
+        mergedLiked.length > (remote.likedTracks?.length || 0) ||
+        mergedPlaylists.length > (remote.customPlaylists?.length || 0) ||
+        mergedHistory.length > (remote.history?.length || 0);
+      if (localHadExtra) {
+        await window.SongBuddyCloud.syncLibraryToCloud(uid, getCurrentCloudLibraryPayload(user));
+      }
+    } else {
+      await window.SongBuddyCloud.syncLibraryToCloud(uid, getCurrentCloudLibraryPayload(user));
+    }
+  } catch (err) {
+    console.warn('[SongBuddy Cloud] Failed to load cloud library:', err);
+  } finally {
+    _cloudHydrating = false;
+  }
+}
+
+let _cloudListenerBound = false;
+function initCloudAuthSync() {
+  if (_cloudListenerBound || !window.SongBuddyCloud) return;
+  _cloudListenerBound = true;
+  window.SongBuddyCloud.onAuthChange((cloudUser) => {
+    if (cloudUser) {
+      state.user = cloudUser;
+      localStorage.setItem('songbuddy_user', JSON.stringify(cloudUser));
+      checkAuthState();
+      hydrateFromCloud(cloudUser);
+    } else if (window.SongBuddyCloud.isConfigured()) {
+      state.user = null;
+      localStorage.removeItem('songbuddy_user');
+      sessionStorage.removeItem('songbuddy_user');
+      checkAuthState();
+    }
+  });
 }
 
 function exportLibraryBackup() {
@@ -626,12 +764,12 @@ function setAuthMode(mode) {
   }
 }
 
-function handleAuthFormSubmit() {
+async function handleAuthFormSubmit() {
   const isRegister = $('tab-register')?.classList.contains('active');
   const emailInput = $('auth-input-email');
   const pwInput = $('auth-input-password');
   const nameInput = $('auth-input-name');
-  const remember = $('auth-remember-me')?.checked ?? true;
+  const submitBtn = $('btn-auth-submit');
 
   const emailVal = emailInput?.value.trim();
   const pwVal = pwInput?.value;
@@ -641,32 +779,33 @@ function handleAuthFormSubmit() {
     return;
   }
 
-  if (pwVal.length < 4) {
-    showAuthAlert('Password must be at least 4 characters.');
+  if (pwVal.length < 6) {
+    showAuthAlert('Password must be at least 6 characters.');
     return;
   }
 
-  if (isRegister) {
-    const nameVal = nameInput?.value.trim() || emailVal.split('@')[0];
-    const newUser = {
-      id: 'usr_' + Date.now(),
-      name: nameVal,
-      email: emailVal.includes('@') ? emailVal : `${emailVal}@songbuddy.studio`,
-      avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80',
-      plan: 'Hi-Fi Studio Member'
-    };
-    loginUser(newUser, remember);
-  } else {
-    const displayName = emailVal.includes('@') ? emailVal.split('@')[0] : emailVal;
-    const formattedName = displayName.charAt(0).toUpperCase() + displayName.slice(1);
-    const user = {
-      id: 'usr_' + Math.random().toString(36).substring(2, 9),
-      name: formattedName,
-      email: emailVal.includes('@') ? emailVal : `${emailVal}@songbuddy.studio`,
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80',
-      plan: 'Hi-Fi Studio VIP'
-    };
-    loginUser(user, remember);
+  if (!window.SongBuddyCloud) {
+    showAuthAlert('Authentication service is still loading. Please try again.');
+    return;
+  }
+
+  hideAuthAlert();
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    let userData;
+    if (isRegister) {
+      const nameVal = nameInput?.value.trim() || emailVal.split('@')[0];
+      userData = await window.SongBuddyCloud.registerWithEmail(nameVal, emailVal, pwVal);
+    } else {
+      userData = await window.SongBuddyCloud.signInWithEmail(emailVal, pwVal);
+    }
+    loginUser(userData, true);
+    await hydrateFromCloud(userData);
+  } catch (err) {
+    showAuthAlert(window.SongBuddyCloud.formatAuthError(err));
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 
@@ -2091,6 +2230,7 @@ async function playTrack(track, options = { startRadio: true }) {
   } catch (e) {
     console.debug('History persistence warning:', e);
   }
+  scheduleCloudSync();
 
   // Mark as played in current session tracker
   markTrackAsPlayed(track);
@@ -3117,6 +3257,7 @@ function toggleLike(track) {
   }
 
   localStorage.setItem('songbuddy_liked_tracks', JSON.stringify(state.likedTracks));
+  scheduleCloudSync();
   renderLikedTracks();
   renderPersonalizedHomeFeed();
 
@@ -3230,6 +3371,7 @@ function getCustomPlaylists() {
 
 function saveCustomPlaylists(playlists) {
   localStorage.setItem('songbuddy_custom_playlists', JSON.stringify(playlists));
+  scheduleCloudSync();
 }
 
 function createCustomPlaylist(name) {
@@ -5638,9 +5780,20 @@ function setupEventListeners() {
   // Authentication & Login Modal Listeners
   $('tab-sign-in')?.addEventListener('click', () => setAuthMode('sign-in'));
   $('tab-register')?.addEventListener('click', () => setAuthMode('register'));
-  $('btn-quick-demo')?.addEventListener('click', () => loginUser(DEFAULT_USER, true));
-  $('btn-social-spotify')?.addEventListener('click', () => loginUser(SPOTIFY_USER, true));
-  $('btn-social-google')?.addEventListener('click', () => loginUser(GOOGLE_USER, true));
+  $('btn-social-google')?.addEventListener('click', async () => {
+    if (!window.SongBuddyCloud) {
+      showAuthAlert('Authentication service is still loading. Please try again.');
+      return;
+    }
+    hideAuthAlert();
+    try {
+      const userData = await window.SongBuddyCloud.signInWithGoogle();
+      loginUser(userData, true);
+      await hydrateFromCloud(userData);
+    } catch (err) {
+      showAuthAlert(window.SongBuddyCloud.formatAuthError(err));
+    }
+  });
 
   // Dynamically hide demo account button in production if disabled on backend
   fetch(apiUrl('/api/health'))
@@ -5672,10 +5825,24 @@ function setupEventListeners() {
     }
   });
 
-  // Forgot password hint
-  $('link-forgot-pw')?.addEventListener('click', (e) => {
+  // Forgot password reset email
+  $('link-forgot-pw')?.addEventListener('click', async (e) => {
     e.preventDefault();
-    showAuthAlert('Reset instructions sent to your registered address (Demo).', 'success');
+    const emailVal = $('auth-input-email')?.value.trim();
+    if (!emailVal) {
+      showAuthAlert('Enter your email address above first to receive a password reset link.');
+      return;
+    }
+    if (!window.SongBuddyCloud) {
+      showAuthAlert('Authentication service is still loading.');
+      return;
+    }
+    try {
+      await window.SongBuddyCloud.sendPasswordReset(emailVal);
+      showAuthAlert(`Password reset email sent to ${emailVal}.`, 'success');
+    } catch (err) {
+      showAuthAlert(window.SongBuddyCloud.formatAuthError(err));
+    }
   });
 
   // Form submission
@@ -5704,9 +5871,25 @@ function setupEventListeners() {
     }
   });
 
+  $('btn-sync-cloud')?.addEventListener('click', async () => {
+    await syncCloudNow();
+    closeUserDropdown();
+  });
+
   $('btn-export-library')?.addEventListener('click', () => {
     exportLibraryBackup();
     closeUserDropdown();
+  });
+
+  const navExportLibrary = $('nav-export-library');
+  navExportLibrary?.addEventListener('click', () => {
+    exportLibraryBackup();
+  });
+  navExportLibrary?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      exportLibraryBackup();
+    }
   });
 
   document.addEventListener('click', (e) => {
@@ -5739,6 +5922,9 @@ function setupEventListeners() {
     closeUserDropdown();
     switchView('library');
   });
+
+  initCloudAuthSync();
+  window.addEventListener('songbuddy:cloud-ready', initCloudAuthSync);
 }
 
 // ============================================================================

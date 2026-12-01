@@ -1,0 +1,20 @@
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "auth": {
+    "providers": {
+      "anonymous": false,
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "SongBuddy",
+        "supportEmail": "support@songbuddy.studio",
+        "authorizedRedirectUris": [
+          "https://songbuddy-swart.vercel.app/__/auth/handler",
+          "http://localhost:8000/__/auth/handler",
+          "http://127.0.0.1:8000/__/auth/handler"
+        ]
+      }
+    }
+  }
+}

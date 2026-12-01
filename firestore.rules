@@ -1,0 +1,109 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId} (matches Firebase Auth request.auth.uid)
+    // Fields:
+    //   - likedTracks: list (optional, max 500 items) - user's liked track objects
+    //   - customPlaylists: list (optional, max 100 items) - user's custom playlist objects
+    //   - history: list (optional, max 200 items) - user's recently played track objects
+    //   - email: string (optional, max 320 chars) - user's email address
+    //   - displayName: string (optional, max 120 chars) - user's display name
+    //   - updatedAt: timestamp or string (optional, string max 64 chars) - last sync time
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the document at {userId}
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Validate that the document contains only the allowed top-level fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that a list is a list and enforces size limits
+    function isValidList(listData, maxSize) {
+      return listData is list && listData.size() <= maxSize;
+    }
+
+    // Validate optional string (if present, must be string within min/max length)
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string &&
+         data[field].size() >= minLen &&
+         data[field].size() <= maxLen);
+    }
+
+    // Validate optional list (if present, must be list within maxSize)
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data) || isValidList(data[field], maxSize);
+    }
+
+    // Validate optional updatedAt field (timestamp or bounded ISO date string)
+    function isValidOptionalUpdatedAt(data) {
+      return !('updatedAt' in data) ||
+        data.updatedAt is timestamp ||
+        (data.updatedAt is string && data.updatedAt.size() <= 64);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in both create and update)
+    // ===============================================================
+
+    function isValidUserLibrary(data) {
+      return hasOnlyAllowedFields([
+               'likedTracks',
+               'customPlaylists',
+               'history',
+               'email',
+               'displayName',
+               'updatedAt'
+             ]) &&
+             isValidOptionalList(data, 'likedTracks', 500) &&
+             isValidOptionalList(data, 'customPlaylists', 100) &&
+             isValidOptionalList(data, 'history', 200) &&
+             isValidOptionalString(data, 'email', 0, 320) &&
+             isValidOptionalString(data, 'displayName', 0, 120) &&
+             isValidOptionalUpdatedAt(data);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // Users can only read their own document; collection listing is denied
+      allow get: if isOwner(userId);
+      allow list: if false;
+
+      // Users can only create/update their own document with schema & size validation
+      allow create: if isOwner(userId) && isValidUserLibrary(request.resource.data);
+      allow update: if isOwner(userId) && isValidUserLibrary(request.resource.data);
+
+      // Users can only delete their own document
+      allow delete: if isOwner(userId);
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

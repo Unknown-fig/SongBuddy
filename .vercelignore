@@ -34,3 +34,5 @@ node_modules
 /nginx
 /assets
 /dist-desktop
+/firebase.json
+/firestore.rules
