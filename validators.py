@@ -1,6 +1,6 @@
 import re
-from typing import Optional
-from pydantic import BaseModel, Field, field_validator
+from typing import List, Optional
+from pydantic import BaseModel, Field, StrictStr, field_validator
 
 class SearchQueryValidator(BaseModel):
     q: str = Field(..., min_length=1, max_length=200)
@@ -43,3 +43,30 @@ class UserCredentialsValidator(BaseModel):
         if not any(c.isdigit() for c in v):
             raise ValueError("Password must contain at least one number.")
         return v
+
+
+class RecommendationProfileValidator(BaseModel):
+    history_ids: List[StrictStr] = Field(default_factory=list, max_length=50)
+    liked_artists: List[StrictStr] = Field(default_factory=list, max_length=20)
+
+    @field_validator("history_ids")
+    @classmethod
+    def validate_history_ids(cls, items: List[str]) -> List[str]:
+        cleaned: List[str] = []
+        for raw in items:
+            s = re.sub(r'[\x00-\x1f<>]', "", raw.strip())
+            if not s or len(s) > 64:
+                raise ValueError("Each history_id must be 1..64 valid characters.")
+            cleaned.append(s)
+        return cleaned
+
+    @field_validator("liked_artists")
+    @classmethod
+    def validate_liked_artists(cls, items: List[str]) -> List[str]:
+        cleaned: List[str] = []
+        for raw in items:
+            s = re.sub(r'[\x00-\x1f<>]', "", raw.strip())
+            if not s or len(s) > 100:
+                raise ValueError("Each liked_artist must be 1..100 valid characters.")
+            cleaned.append(s)
+        return cleaned

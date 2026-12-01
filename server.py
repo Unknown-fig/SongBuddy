@@ -33,9 +33,11 @@ from validators import (
     SearchQueryValidator,
     VideoIDValidator,
     LyricsQueryValidator,
-    UserCredentialsValidator
+    UserCredentialsValidator,
+    RecommendationProfileValidator
 )
 from rate_limiter import AdvancedRateLimiter
+from recommender import recommendation_engine
 
 # Track server start time
 SERVER_START_TIME = time.time()
@@ -968,7 +970,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         client_ip = self.get_client_ip()
 
         if os.getenv("ENVIRONMENT") != "test":
-            allowed, rate_info = RATE_LIMITER.is_allowed(client_ip, endpoint="api_auth")
+            rl_endpoint = "api_recommendations" if path == "/api/recommendations" else "api_auth"
+            allowed, rate_info = RATE_LIMITER.is_allowed(client_ip, endpoint=rl_endpoint)
             if not allowed:
                 self.send_response(429)
                 self.send_header("Retry-After", str(rate_info.get("retry_after", 60)))
@@ -984,6 +987,30 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             post_data = json.loads(body_bytes.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError):
             self.send_json_error(400, "Invalid JSON body.")
+            return
+
+        if not isinstance(post_data, dict):
+            self.send_json_error(400, "JSON body must be an object.")
+            return
+
+        if path == "/api/recommendations":
+            try:
+                validator = RecommendationProfileValidator(**post_data)
+            except ValidationError as ve:
+                errors = [e["msg"] for e in ve.errors()]
+                self.send_json_error(400, f"Validation error: {'; '.join(errors)}")
+                return
+
+            try:
+                tracks = recommendation_engine.recommend_for_profile(
+                    history_ids=validator.history_ids,
+                    liked_artists=validator.liked_artists,
+                    limit=12,
+                )
+                self.send_json_response(tracks)
+            except Exception as e:
+                logger.error(f"Recommendation profile failure: {e}")
+                self.send_json_error(500, "Recommendation generation failure.")
             return
 
         if path == "/api/auth/register":

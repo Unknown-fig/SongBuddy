@@ -6,21 +6,35 @@
 // ============================================================================
 // State Definition
 // ============================================================================
+function safeParseStorageJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(fallback)) {
+      return Array.isArray(parsed) ? parsed : fallback;
+    }
+    return parsed === null || parsed === undefined ? fallback : parsed;
+  } catch (err) {
+    return fallback;
+  }
+}
+
 const state = {
   theme: localStorage.getItem('songbuddy_theme') || 'dark',
   ytWasMinimized: true,
   currentTrack: null,
   isPlaying: false,
-  queue: JSON.parse(localStorage.getItem('songbuddy_queue') || '[]'),
+  queue: safeParseStorageJSON('songbuddy_queue', []),
   radioQueue: [],
   radioLoading: false,
   autoplay: localStorage.getItem('songbuddy_autoplay') !== 'false',
-  history: JSON.parse(localStorage.getItem('songbuddy_history') || '[]'),
+  history: safeParseStorageJSON('songbuddy_history', []),
   sessionPlayedIds: new Set(),
   sessionPlayedSignatures: [],
   recentSkipIds: new Set(),
   featuredTracks: [],
-  likedTracks: JSON.parse(localStorage.getItem('songbuddy_liked_tracks') || '[]'),
+  likedTracks: safeParseStorageJSON('songbuddy_liked_tracks', []),
   volume: parseFloat(localStorage.getItem('songbuddy_volume') || '0.8'),
   isMuted: false,
   isShuffle: false,
@@ -39,7 +53,8 @@ const state = {
   screenOffPlayback: localStorage.getItem('songbuddy_screenoff') !== 'false',
   keepScreenAwake: localStorage.getItem('songbuddy_keepawake') === 'true',
   vinylSpin: localStorage.getItem('songbuddy_vinyl_spin') !== 'false',
-  user: JSON.parse(localStorage.getItem('songbuddy_user') || 'null')
+  resumeAt: 0,
+  user: safeParseStorageJSON('songbuddy_user', null)
 };
 
 // ============================================================================
@@ -269,7 +284,7 @@ function onYTPlayerReady() {
   if (pendingYTTrack) {
     const t = pendingYTTrack;
     pendingYTTrack = null;
-    playTrack(t);
+    playTrack(t, { startRadio: false, resumeAt: t._resumeAt || 0 });
   }
 }
 
@@ -363,6 +378,11 @@ function updateProgressUI(cur, dur) {
   }
   updateLyricsSync(cur);
   syncMediaSessionPosition(cur, dur);
+  if (state.isPlaying && state.currentTrack && Date.now() - lastPlaybackSnapshotAt >= 5000) {
+    lastPlaybackSnapshotAt = Date.now();
+    saveNowPlayingToStorage(cur);
+    saveRadioQueueToStorage();
+  }
 }
 
 function startYTProgressTracker() {
@@ -735,10 +755,12 @@ async function initApp() {
 
   // Render static components FIRST
   renderTopArtists();
+  renderPersonalizedHomeFeed();
+  loadPersonalizedRecommendations();
   updateHeroSlide(0);
 
-  // Set default player preview
-  setTrackPreview(HERO_SLIDES[3]); // Butterfly Effect by default
+  // Restore saved playback track, timestamp & radio queue (UI only; no autoplay)
+  restoreSavedPlaybackState();
 
   // Attach event listeners safely
   setupEventListeners();
@@ -826,14 +848,461 @@ function renderTopArtists() {
 }
 
 // ============================================================================
+// Personalized "Made for You" Home Feed
+// ============================================================================
+let staticHomeCardsCache = null;
+let isHomeFeedPersonalized = false;
+
+function extractPrimaryArtist(rawArtist) {
+  if (!rawArtist || typeof rawArtist !== 'string') return '';
+  const first = rawArtist
+    .split(/,|;|\s+(?:feat\.?|ft\.?|featuring)\s+/i)[0]
+    .trim();
+  if (!first || first.toLowerCase() === 'unknown artist') return '';
+  return first;
+}
+
+function getTopArtists(history, liked, limit = 8) {
+  const safeLiked = Array.isArray(liked) ? liked : [];
+  const safeHistory = Array.isArray(history) ? history : [];
+  const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 8;
+  const counts = new Map();
+
+  const tally = (list, weight, offset) => {
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      if (!item || typeof item !== 'object') continue;
+      const artist = extractPrimaryArtist(item.artist);
+      if (!artist) continue;
+      const key = artist.toLowerCase();
+      const recencyRank = i * 2 + offset;
+      const rawThumb = typeof item.thumbnail === 'string' ? item.thumbnail : '';
+      const cleanThumb = rawThumb.includes('hq720.jpg')
+        ? rawThumb.replace('hq720.jpg', 'hqdefault.jpg')
+        : rawThumb;
+
+      const existing = counts.get(key);
+      if (existing) {
+        existing.score += weight;
+        if (recencyRank < existing.bestRecency) {
+          existing.bestRecency = recencyRank;
+          existing.artist = artist;
+        }
+        if (!existing.thumbnail && cleanThumb) {
+          existing.thumbnail = cleanThumb;
+        }
+      } else {
+        counts.set(key, {
+          artist,
+          score: weight,
+          bestRecency: recencyRank,
+          thumbnail: cleanThumb
+        });
+      }
+    }
+  };
+
+  tally(safeLiked, 2, 0);
+  tally(safeHistory, 1, 1);
+
+  return Array.from(counts.values())
+    .sort((a, b) => (b.score - a.score) || (a.bestRecency - b.bestRecency))
+    .slice(0, cap)
+    .map(({ artist, score, thumbnail }) => ({ artist, score, thumbnail }));
+}
+
+function snapshotStaticHomeCards() {
+  if (staticHomeCardsCache) return staticHomeCardsCache;
+  const quickCards = Array.from(document.querySelectorAll('#spotify-quick-grid .spotify-quick-card'));
+  const madeForCards = Array.from(document.querySelectorAll('#spotify-made-for-grid .spotify-album-card'));
+  const recentCards = Array.from(document.querySelectorAll('#spotify-recents-grid .spotify-album-card'));
+  const all = [...quickCards, ...madeForCards, ...recentCards];
+  if (all.length === 0) return [];
+
+  staticHomeCardsCache = all.map(el => {
+    const img = el.querySelector('img');
+    const titleEl = el.querySelector('.quick-card-title') || el.querySelector('.spotify-album-title');
+    const descEl = el.querySelector('.spotify-album-desc');
+    return {
+      personalized: false,
+      query: el.dataset.query || '',
+      title: el.dataset.title || titleEl?.textContent?.trim() || 'Playlist',
+      quickTitle: titleEl?.textContent?.trim() || el.dataset.title || 'Playlist',
+      desc: descEl?.textContent?.trim() || '',
+      imgSrc: img?.getAttribute('src') || '/assets/spotify_covers/daily_mix_1.jpg',
+      fallbackImgSrc: img?.getAttribute('src') || '/assets/spotify_covers/daily_mix_1.jpg',
+      imgAlt: img?.getAttribute('alt') || 'Playlist',
+      loading: img?.getAttribute('loading') || 'lazy'
+    };
+  });
+  return staticHomeCardsCache;
+}
+
+function createPlayPolygonSvg(size) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'currentColor');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+  poly.setAttribute('points', size <= 20 ? '6 4 20 12 6 20 6 4' : '7 4 20 12 7 20 7 4');
+  svg.appendChild(poly);
+  return svg;
+}
+
+function buildQuickCardElement(item) {
+  const card = document.createElement('div');
+  card.className = 'spotify-quick-card';
+  card.dataset.query = item.query;
+  card.dataset.title = item.quickTitle || item.title;
+  if (item.personalized) card.dataset.personalized = 'true';
+
+  const coverWrap = document.createElement('div');
+  coverWrap.className = 'quick-card-cover-wrap';
+
+  const img = document.createElement('img');
+  img.src = item.imgSrc;
+  img.alt = item.imgAlt || item.title;
+  img.className = 'quick-card-img';
+  img.loading = 'eager';
+  if (item.fallbackImgSrc && item.fallbackImgSrc !== item.imgSrc) {
+    img.onerror = () => { img.onerror = null; img.src = item.fallbackImgSrc; };
+  }
+  coverWrap.appendChild(img);
+
+  const label = document.createElement('span');
+  label.className = 'quick-card-title';
+  label.textContent = item.quickTitle || item.title;
+
+  const btn = document.createElement('button');
+  btn.className = 'quick-card-play-btn';
+  btn.title = `Play ${item.quickTitle || item.title}`;
+  btn.setAttribute('aria-label', `Play ${item.quickTitle || item.title}`);
+  btn.appendChild(createPlayPolygonSvg(20));
+
+  card.appendChild(coverWrap);
+  card.appendChild(label);
+  card.appendChild(btn);
+  return card;
+}
+
+function buildAlbumCardElement(item) {
+  const card = document.createElement('div');
+  card.className = 'spotify-album-card';
+  card.dataset.query = item.query;
+  card.dataset.title = item.title;
+  if (item.personalized) card.dataset.personalized = 'true';
+
+  const artWrap = document.createElement('div');
+  artWrap.className = 'spotify-album-artwork-wrap';
+
+  const img = document.createElement('img');
+  img.src = item.imgSrc;
+  img.alt = item.imgAlt || item.title;
+  img.className = 'spotify-album-art';
+  img.loading = 'lazy';
+  if (item.fallbackImgSrc && item.fallbackImgSrc !== item.imgSrc) {
+    img.onerror = () => { img.onerror = null; img.src = item.fallbackImgSrc; };
+  }
+
+  const btn = document.createElement('button');
+  btn.className = 'spotify-floating-play-btn';
+  btn.title = `Play ${item.title}`;
+  btn.setAttribute('aria-label', `Play ${item.title}`);
+  btn.appendChild(createPlayPolygonSvg(22));
+
+  artWrap.appendChild(img);
+  artWrap.appendChild(btn);
+
+  const heading = document.createElement('h3');
+  heading.className = 'spotify-album-title';
+  heading.textContent = item.title;
+
+  const desc = document.createElement('p');
+  desc.className = 'spotify-album-desc';
+  desc.textContent = item.desc || item.artist || '';
+
+  card.appendChild(artWrap);
+  card.appendChild(heading);
+  card.appendChild(desc);
+  return card;
+}
+
+function renderPersonalizedHomeFeed() {
+  const quickGrid = $('spotify-quick-grid');
+  const madeForGrid = $('spotify-made-for-grid');
+  const recentsGrid = $('spotify-recents-grid');
+  if (!quickGrid || !madeForGrid || !recentsGrid) return;
+
+  const staticCards = snapshotStaticHomeCards();
+  if (staticCards.length === 0) return;
+
+  const topArtists = getTopArtists(state.history, state.likedTracks, 8);
+  if (topArtists.length === 0) {
+    if (!isHomeFeedPersonalized) return;
+    isHomeFeedPersonalized = false;
+    quickGrid.replaceChildren(...staticCards.slice(0, 8).map(buildQuickCardElement));
+    madeForGrid.replaceChildren(...staticCards.slice(8, 12).map(buildAlbumCardElement));
+    recentsGrid.replaceChildren(...staticCards.slice(12, 18).map(buildAlbumCardElement));
+    return;
+  }
+
+  const personalizedCards = topArtists.map((entry, idx) => {
+    const fallbackCover = `/assets/spotify_covers/daily_mix_${(idx % 6) + 1}.jpg`;
+    return {
+      personalized: true,
+      artist: entry.artist,
+      query: `${entry.artist} songs`,
+      title: `${entry.artist} Mix`,
+      quickTitle: `${entry.artist} Mix`,
+      desc: `Made for you • ${entry.artist}`,
+      imgSrc: entry.thumbnail || fallbackCover,
+      fallbackImgSrc: fallbackCover,
+      imgAlt: entry.artist
+    };
+  });
+
+  const artistKeys = personalizedCards.map(c => c.artist.toLowerCase());
+  const nonDuplicateStatic = [];
+  const skippedStatic = [];
+  staticCards.forEach(sc => {
+    const hay = `${sc.title} ${sc.desc} ${sc.query}`.toLowerCase();
+    const duplicates = artistKeys.some(k => k.length >= 2 && hay.includes(k));
+    if (duplicates) {
+      skippedStatic.push(sc);
+    } else {
+      nonDuplicateStatic.push(sc);
+    }
+  });
+
+  const targetCount = staticCards.length; // 18
+  const combined = [...personalizedCards, ...nonDuplicateStatic];
+  if (combined.length < targetCount) {
+    combined.push(...skippedStatic.slice(0, targetCount - combined.length));
+  }
+  const finalCards = combined.slice(0, targetCount);
+
+  isHomeFeedPersonalized = true;
+  quickGrid.replaceChildren(...finalCards.slice(0, 8).map(buildQuickCardElement));
+  madeForGrid.replaceChildren(...finalCards.slice(8, 12).map(buildAlbumCardElement));
+  recentsGrid.replaceChildren(...finalCards.slice(12, 18).map(buildAlbumCardElement));
+}
+
+const RECS_CACHE_KEY = 'songbuddy_recs_cache';
+const RECS_CACHE_TTL_MS = 30 * 60 * 1000;
+const recommendedTracksById = new Map();
+
+function readRecsCache(expectedSig) {
+  try {
+    const raw = localStorage.getItem(RECS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.sig === expectedSig &&
+      typeof parsed.ts === 'number' &&
+      Number.isFinite(parsed.ts) &&
+      (Date.now() - parsed.ts) >= 0 &&
+      (Date.now() - parsed.ts) < RECS_CACHE_TTL_MS &&
+      Array.isArray(parsed.data) &&
+      parsed.data.length > 0
+    ) {
+      return parsed.data;
+    }
+  } catch (err) {
+    console.warn('[Recommendations cache read warning]:', err);
+  }
+  return null;
+}
+
+function writeRecsCache(sig, tracks) {
+  try {
+    localStorage.setItem(RECS_CACHE_KEY, JSON.stringify({
+      ts: Date.now(),
+      sig,
+      data: tracks
+    }));
+  } catch (err) {
+    console.warn('[Recommendations cache write warning]:', err);
+  }
+}
+
+function applyServerRecommendationsToFeed(recs) {
+  if (!Array.isArray(recs) || recs.length === 0) return;
+
+  const madeForCards = Array.from(document.querySelectorAll('#spotify-made-for-grid .spotify-album-card'));
+  const mixQuickCards = Array.from(document.querySelectorAll('#spotify-quick-grid .spotify-quick-card')).filter(card => {
+    const title = (card.dataset.title || '').toLowerCase();
+    return title.includes('daily mix') || title.includes('discover');
+  });
+  const targetCards = [...madeForCards, ...mixQuickCards];
+  if (targetCards.length === 0) return;
+
+  const count = Math.min(recs.length, targetCards.length);
+  for (let i = 0; i < count; i++) {
+    const rec = recs[i];
+    const card = targetCards[i];
+    if (!rec || !rec.id || !card) continue;
+
+    recommendedTracksById.set(String(rec.id), rec);
+    const titleStr = String(rec.title || 'Recommended Mix');
+    const artistStr = String(rec.artist || 'SongBuddy');
+    card.dataset.recommended = 'true';
+    card.dataset.recId = String(rec.id);
+    card.dataset.query = `${titleStr} ${artistStr}`.trim();
+    card.dataset.title = titleStr;
+
+    const titleEl = card.querySelector('.spotify-album-title') || card.querySelector('.quick-card-title');
+    if (titleEl) titleEl.textContent = titleStr;
+
+    const descEl = card.querySelector('.spotify-album-desc');
+    if (descEl) descEl.textContent = artistStr;
+
+    const imgEl = card.querySelector('img');
+    if (imgEl && rec.thumbnail) {
+      const prevFallback = imgEl.getAttribute('src') || '/assets/spotify_covers/daily_mix_1.jpg';
+      imgEl.onerror = () => {
+        imgEl.onerror = null;
+        imgEl.src = prevFallback;
+      };
+      imgEl.src = rec.thumbnail;
+      imgEl.alt = titleStr;
+    }
+  }
+}
+
+async function loadPersonalizedRecommendations() {
+  const safeHistory = Array.isArray(state.history) ? state.history : [];
+  const safeLiked = Array.isArray(state.likedTracks) ? state.likedTracks : [];
+  if (safeHistory.length === 0 && safeLiked.length === 0) {
+    return;
+  }
+
+  const historyIds = [];
+  const seenIds = new Set();
+  for (let i = 0; i < safeHistory.length && historyIds.length < 50; i++) {
+    const rawId = safeHistory[i]?.id;
+    if (typeof rawId === 'string') {
+      const cleanedId = rawId.trim();
+      if (cleanedId && cleanedId.length <= 64 && !seenIds.has(cleanedId)) {
+        seenIds.add(cleanedId);
+        historyIds.push(cleanedId);
+      }
+    }
+  }
+
+  const topArtists = getTopArtists(safeHistory, safeLiked, 20);
+  const likedArtists = topArtists.map(a => a.artist).filter(a => a && a.length <= 100).slice(0, 20);
+  if (historyIds.length === 0 && likedArtists.length === 0) {
+    return;
+  }
+
+  const sig = JSON.stringify({ h: historyIds.slice(0, 12), a: likedArtists.slice(0, 8) });
+  const cached = readRecsCache(sig);
+  if (cached) {
+    applyServerRecommendationsToFeed(cached);
+    return;
+  }
+
+  try {
+    const res = await fetch(apiUrl('/api/recommendations'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        history_ids: historyIds,
+        liked_artists: likedArtists
+      })
+    });
+    if (!res.ok) return;
+    const recs = await res.json();
+    if (!Array.isArray(recs) || recs.length === 0) return;
+    writeRecsCache(sig, recs);
+    applyServerRecommendationsToFeed(recs);
+  } catch (err) {
+    // Fall back silently to Phase 3 feed on failure
+  }
+}
+
+// ============================================================================
 // Trending Tracks & Top Charts
 // ============================================================================
-async function loadTrendingTracks() {
+const TRENDING_CACHE_KEY = 'songbuddy_trending';
+const TRENDING_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+function readTrendingCache() {
   try {
-    const res = await fetch(apiUrl('/api/trending'));
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const tracks = await res.json();
+    const raw = localStorage.getItem(TRENDING_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      typeof parsed.ts === 'number' &&
+      Number.isFinite(parsed.ts) &&
+      Array.isArray(parsed.data) &&
+      parsed.data.length > 0
+    ) {
+      return parsed;
+    }
+  } catch (err) {
+    console.warn('[Trending cache parse warning]:', err);
+  }
+  return null;
+}
+
+function writeTrendingCache(tracks) {
+  try {
+    localStorage.setItem(TRENDING_CACHE_KEY, JSON.stringify({
+      ts: Date.now(),
+      data: tracks
+    }));
+  } catch (err) {
+    console.warn('[Trending cache write warning]:', err);
+  }
+}
+
+async function fetchLiveTrendingTracks() {
+  const res = await fetch(apiUrl('/api/trending'), { cache: 'no-store' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const tracks = await res.json();
+  if (!Array.isArray(tracks)) throw new Error('Invalid trending payload');
+  return tracks;
+}
+
+async function loadTrendingTracks() {
+  const cached = readTrendingCache();
+  if (cached) {
+    state.featuredTracks = cached.data;
+    renderTopCharts(cached.data);
+
+    const age = Date.now() - cached.ts;
+    if (age >= 0 && age < TRENDING_CACHE_TTL_MS) {
+      return;
+    }
+
+    // Expired cache: refresh silently in background and re-render only if data changed
+    fetchLiveTrendingTracks()
+      .then((freshTracks) => {
+        if (freshTracks.length === 0) return;
+        writeTrendingCache(freshTracks);
+        if (JSON.stringify(freshTracks) !== JSON.stringify(cached.data)) {
+          state.featuredTracks = freshTracks;
+          renderTopCharts(freshTracks);
+        }
+      })
+      .catch(() => {
+        // Keep showing cached trending tracks without surfacing an error
+      });
+    return;
+  }
+
+  try {
+    const tracks = await fetchLiveTrendingTracks();
     state.featuredTracks = tracks;
+    if (tracks.length > 0) {
+      writeTrendingCache(tracks);
+    }
     renderTopCharts(tracks);
   } catch (err) {
     console.warn('[Error loading trending tracks]:', err);
@@ -922,6 +1391,111 @@ function saveQueueToStorage() {
   }
 }
 
+let lastPlaybackSnapshotAt = 0;
+
+function getPlaybackCurrentTime() {
+  if (isYTActive && ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
+    const ytTime = Number(ytPlayer.getCurrentTime());
+    return Number.isFinite(ytTime) && ytTime >= 0 ? ytTime : 0;
+  }
+  if (audio && Number.isFinite(audio.currentTime) && audio.currentTime >= 0) {
+    return audio.currentTime;
+  }
+  return 0;
+}
+
+function saveRadioQueueToStorage() {
+  try {
+    const slice = Array.isArray(state.radioQueue) ? state.radioQueue.slice(0, 25) : [];
+    localStorage.setItem('songbuddy_radio', JSON.stringify(slice));
+  } catch (err) {
+    console.warn('[Radio storage error]:', err);
+  }
+}
+
+function saveNowPlayingToStorage(overrideTime = null) {
+  try {
+    if (!state.currentTrack) return;
+    let timeVal = 0;
+    if (typeof overrideTime === 'number' && Number.isFinite(overrideTime) && overrideTime >= 0) {
+      timeVal = overrideTime;
+    } else if (!state.isPlaying && typeof state.resumeAt === 'number' && state.resumeAt > 0) {
+      timeVal = state.resumeAt;
+    } else {
+      timeVal = getPlaybackCurrentTime();
+    }
+    localStorage.setItem('songbuddy_now', JSON.stringify({
+      track: state.currentTrack,
+      time: Math.floor(timeVal * 100) / 100
+    }));
+  } catch (err) {
+    console.warn('[Now playing storage error]:', err);
+  }
+}
+
+function restoreSavedPlaybackState() {
+  let restoredRadio = [];
+  try {
+    const rawRadio = localStorage.getItem('songbuddy_radio');
+    if (rawRadio) {
+      const parsedRadio = JSON.parse(rawRadio);
+      if (Array.isArray(parsedRadio)) {
+        restoredRadio = parsedRadio.filter(t => t && typeof t === 'object' && t.id && t.title).slice(0, 25);
+      }
+    }
+  } catch (err) {
+    console.warn('[Radio restore warning]:', err);
+    restoredRadio = [];
+  }
+  state.radioQueue = restoredRadio;
+
+  let restoredTrack = null;
+  let restoredTime = 0;
+  try {
+    const rawNow = localStorage.getItem('songbuddy_now');
+    if (rawNow) {
+      const parsedNow = JSON.parse(rawNow);
+      if (parsedNow && parsedNow.track && typeof parsedNow.track === 'object' && parsedNow.track.title) {
+        restoredTrack = parsedNow.track;
+        const parsedTime = Number(parsedNow.time);
+        if (Number.isFinite(parsedTime) && parsedTime > 0) {
+          restoredTime = parsedTime;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[Now playing restore warning]:', err);
+    restoredTrack = null;
+    restoredTime = 0;
+  }
+
+  if (restoredTrack) {
+    state.resumeAt = restoredTime;
+    setTrackPreview(restoredTrack);
+    if (restoredTime > 0) {
+      updateProgressUI(restoredTime, Number(restoredTrack.duration) || 0);
+    }
+  } else {
+    state.resumeAt = 0;
+    setTrackPreview(HERO_SLIDES[3]); // Butterfly Effect by default
+  }
+
+  if (state.radioQueue.length > 0) {
+    const list = $('radio-tracks-list');
+    if (list) {
+      list.innerHTML = '';
+      state.radioQueue.forEach((track, idx) => {
+        list.appendChild(createTrackRow(track, idx + 1));
+      });
+    }
+    const radioHeading = $('radio-seed-heading');
+    if (radioHeading && state.currentTrack) {
+      radioHeading.textContent = `Automix: ${state.currentTrack.title}`;
+    }
+    renderQueueDrawer();
+  }
+}
+
 function addToQueue(track, silent = false) {
   if (!track || !track.id) return;
 
@@ -970,6 +1544,7 @@ function removeFromRadioQueue(index) {
       markTrackAsPlayed(removed);
       if (removed.id) state.recentSkipIds.add(String(removed.id));
     }
+    saveRadioQueueToStorage();
     updateQueueBadge();
     renderQueueDrawer();
     showToastNotification(`Removed "${removed?.title || 'track'}" from Auto Playlist`);
@@ -985,6 +1560,7 @@ function clearRadioQueue() {
     }
   });
   state.radioQueue = [];
+  saveRadioQueueToStorage();
   updateQueueBadge();
   renderQueueDrawer();
   showToastNotification('Auto Playlist cleared');
@@ -1204,6 +1780,7 @@ function renderMobileSearchResults(tracks, label) {
 function playRadioTrack(index) {
   if (index >= 0 && index < state.radioQueue.length) {
     const track = state.radioQueue.splice(index, 1)[0];
+    saveRadioQueueToStorage();
     updateQueueBadge();
     renderQueueDrawer();
     playTrack(track, { startRadio: false });
@@ -1490,8 +2067,15 @@ async function playTrack(track, options = { startRadio: true }) {
     }
   }
 
+  const resumeAt = (options && typeof options.resumeAt === 'number' && options.resumeAt > 0)
+    ? options.resumeAt
+    : (typeof state.resumeAt === 'number' && state.resumeAt > 0 && state.currentTrack && track.id === state.currentTrack.id ? state.resumeAt : 0);
+  state.resumeAt = 0;
+
   state.currentTrack = track;
   state.isPlaying = true;
+  lastPlaybackSnapshotAt = Date.now();
+  saveNowPlayingToStorage(resumeAt);
 
   // Add to history (maintain recency order) and persist to storage
   const existingHistIdx = state.history.findIndex(t => t.id === track.id);
@@ -1510,6 +2094,7 @@ async function playTrack(track, options = { startRadio: true }) {
 
   // Mark as played in current session tracker
   markTrackAsPlayed(track);
+  renderPersonalizedHomeFeed();
 
   // Handle local user audio files directly with native engine
   if (track.isLocal || (track.id && String(track.id).startsWith('local-'))) {
@@ -1520,6 +2105,13 @@ async function playTrack(track, options = { startRadio: true }) {
     updateMediaSession(track);
     audio.src = track.streamUrl;
     audio.load();
+    if (resumeAt > 0) {
+      const applyLocalResume = () => {
+        try { audio.currentTime = resumeAt; } catch (seekErr) { console.debug('Local resume seek warning:', seekErr); }
+      };
+      if (audio.readyState >= 1) applyLocalResume();
+      else audio.addEventListener('loadedmetadata', applyLocalResume, { once: true });
+    }
     try {
       await audio.play();
       updatePlayPauseIcons(true);
@@ -1531,6 +2123,9 @@ async function playTrack(track, options = { startRadio: true }) {
   }
 
   updatePlayerUI(track);
+  if (resumeAt > 0) {
+    updateProgressUI(resumeAt, Number(track.duration) || 0);
+  }
   updateMediaSession(track);
 
   // Primary: Use YouTube Official Player for 100% genuine song playback (zero bot blocks / zero test sounds)
@@ -1550,13 +2145,17 @@ async function playTrack(track, options = { startRadio: true }) {
       } catch (e) {
         console.debug('Player audio level setup warning:', e);
       }
-      ytPlayer.loadVideoById(track.id);
+      if (resumeAt > 0) {
+        ytPlayer.loadVideoById({ videoId: track.id, startSeconds: resumeAt });
+      } else {
+        ytPlayer.loadVideoById(track.id);
+      }
       ytPlayer.playVideo();
       state.isPlaying = true;
       updatePlayPauseIcons(true);
       startYTProgressTracker();
     } else {
-      pendingYTTrack = track;
+      pendingYTTrack = resumeAt > 0 ? { ...track, _resumeAt: resumeAt } : track;
     }
   } else {
     isYTActive = false;
@@ -1565,6 +2164,13 @@ async function playTrack(track, options = { startRadio: true }) {
     const streamUrl = track.streamUrl || apiUrl(`/api/stream?id=${encodeURIComponent(track.id)}`);
     audio.src = streamUrl;
     audio.load();
+    if (resumeAt > 0) {
+      const applyStreamResume = () => {
+        try { audio.currentTime = resumeAt; } catch (seekErr) { console.debug('Resume seek warning:', seekErr); }
+      };
+      if (audio.readyState >= 1) applyStreamResume();
+      else audio.addEventListener('loadedmetadata', applyStreamResume, { once: true });
+    }
     try {
       await audio.play();
       updatePlayPauseIcons(true);
@@ -1785,7 +2391,8 @@ function togglePlayPause() {
   }
 
   if (!audio.src || audio.src === '' || audio.src === window.location.href || !audio.src.includes(encodeURIComponent(state.currentTrack.id))) {
-    playTrack(state.currentTrack);
+    const keepRadio = !state.radioQueue || state.radioQueue.length < 12;
+    playTrack(state.currentTrack, { startRadio: keepRadio, append: true });
     return;
   }
 
@@ -1849,6 +2456,7 @@ function playNextTrack(isManual = false) {
 
       updateQueueBadge();
       renderQueueDrawer();
+      saveRadioQueueToStorage();
 
       if (next) {
         // Replenish radio queue in background if running low (< 8 tracks)
@@ -1945,6 +2553,7 @@ async function loadRadioQueue(seedId, options = {}) {
     const res = await fetch(url);
     if (!res.ok) {
       state.radioLoading = false;
+    saveRadioQueueToStorage();
       renderQueueDrawer();
       return;
     }
@@ -2020,6 +2629,7 @@ async function loadRadioQueue(seedId, options = {}) {
     }
 
     state.radioLoading = false;
+    saveRadioQueueToStorage();
 
     // Update Radio Automix view if user navigated there
     const list = $('radio-tracks-list');
@@ -2042,6 +2652,7 @@ async function loadRadioQueue(seedId, options = {}) {
   } catch (err) {
     console.warn('[Automix error]:', err);
     state.radioLoading = false;
+    saveRadioQueueToStorage();
     renderQueueDrawer();
   }
 }
@@ -2507,6 +3118,7 @@ function toggleLike(track) {
 
   localStorage.setItem('songbuddy_liked_tracks', JSON.stringify(state.likedTracks));
   renderLikedTracks();
+  renderPersonalizedHomeFeed();
 
   const isLiked = state.likedTracks.some(t => t.id === track.id);
   if (state.currentTrack && state.currentTrack.id === track.id) {
@@ -4062,6 +4674,13 @@ function setupAudioListeners() {
   });
   audio.addEventListener('pause', () => {
     if (!isYTActive) updatePlayPauseIcons(false);
+    saveNowPlayingToStorage();
+  });
+  window.addEventListener('pagehide', () => {
+    if (state.isPlaying) {
+      saveNowPlayingToStorage();
+      saveRadioQueueToStorage();
+    }
   });
   audio.addEventListener('error', () => {
     if (isYTActive) return;
@@ -4272,22 +4891,23 @@ function setupEventListeners() {
     }
   }
 
-  // Spotify 2x4 Quick Play Cards
-  document.querySelectorAll('.spotify-quick-card').forEach(card => {
-    card.addEventListener('click', () => {
-      const query = card.dataset.query || card.querySelector('.quick-card-title')?.textContent;
-      const title = card.dataset.title || card.querySelector('.quick-card-title')?.textContent || 'Playlist';
-      if (query) quickPlaySpotifyCard(query, title);
-    });
-  });
-
-  // Spotify Album Cards (Made For & Recents)
-  document.querySelectorAll('.spotify-album-card').forEach(card => {
-    card.addEventListener('click', () => {
-      const query = card.dataset.query || card.querySelector('.spotify-album-desc')?.textContent;
-      const title = card.dataset.title || card.querySelector('.spotify-album-desc')?.textContent || 'Mix';
-      if (query) quickPlaySpotifyCard(query, title);
-    });
+  // Delegated click handler for Home Feed Quick Cards & Album Cards (static + personalized)
+  $('view-home')?.addEventListener('click', (e) => {
+    const card = e.target.closest('.spotify-quick-card, .spotify-album-card');
+    if (!card) return;
+    const recId = card.dataset.recId;
+    if (recId && recommendedTracksById.has(recId)) {
+      playTrack(recommendedTracksById.get(recId), { startRadio: true });
+      return;
+    }
+    const query = card.dataset.query
+      || card.querySelector('.quick-card-title')?.textContent
+      || card.querySelector('.spotify-album-desc')?.textContent;
+    const title = card.dataset.title
+      || card.querySelector('.quick-card-title')?.textContent
+      || card.querySelector('.spotify-album-desc')?.textContent
+      || 'Mix';
+    if (query) quickPlaySpotifyCard(query, title);
   });
 
   // Getting Started Card Tip Carousel & Video Actions
