@@ -9,27 +9,28 @@ users.json
 revoked_tokens.json
 
 # VCS, planning & test/verification artifacts
-.git
-.github
-.planning
+/.git
+/.github
+/.planning
 .pytest_cache
 __pycache__
 *.pyc
 *.pyo
 *.pyd
-.coverage
-htmlcov
+/.coverage
+/htmlcov
 *.log
-tests
-verify_phase*.py
-scripts
+/tests
+/verify_phase*.py
+/scripts
 
 # Non-web runtime folders & caches
-.venv
-venv
+/.venv
+/venv
 node_modules
-downloads
-android
-electron
-assets
-dist-desktop
+/downloads
+/android
+/electron
+/nginx
+/assets
+/dist-desktop

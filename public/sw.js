@@ -4,16 +4,17 @@
  * Provides offline application shell, asset caching, and network resilience.
  */
 
-const CACHE_NAME = 'songbuddy-app-v13';
+const CACHE_NAME = 'songbuddy-app-v14';
 
 // Core static assets to precache on install
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
   '/styles.css',
-  '/styles.css?v=29',
+  '/styles.css?v=65',
+  '/api-config.js',
   '/app.js',
-  '/app.js?v=40',
+  '/app.js?v=65',
   '/manifest.json',
   '/assets/icons/icon-192.png',
   '/assets/icons/icon-512.png',
@@ -26,9 +27,13 @@ const PRECACHE_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(PRECACHE_ASSETS).catch((err) => {
-        console.warn('[SongBuddy SW] Some precache items could not be loaded:', err);
-      });
+      return Promise.allSettled(
+        PRECACHE_ASSETS.map((url) =>
+          cache.add(url).catch((err) => {
+            console.warn('[SongBuddy SW] Precache skipped for', url, err);
+          })
+        )
+      );
     }).then(() => {
       return self.skipWaiting();
     })
@@ -40,12 +45,12 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((cacheNames) => {
       return Promise.all(
-        cacheNames.map((name) => {
-          if (name !== CACHE_NAME) {
+        cacheNames
+          .filter((name) => name !== CACHE_NAME)
+          .map((name) => {
             console.log('[SongBuddy SW] Removing deprecated cache:', name);
             return caches.delete(name);
-          }
-        })
+          })
       );
     }).then(() => {
       return self.clients.claim();
