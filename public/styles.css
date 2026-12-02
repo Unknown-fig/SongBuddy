@@ -219,7 +219,7 @@ svg {
   font-weight: 800;
   letter-spacing: 1.4px;
   text-transform: uppercase;
-  color: #71717a;
+  color: #7b7b85;
   padding-left: 10px;
   margin-bottom: 8px;
   display: block;
@@ -647,7 +647,7 @@ svg {
 }
 
 .search-box-input::placeholder {
-  color: #71717a;
+  color: #7b7b85;
 }
 
 .search-kbd-hint {
@@ -671,6 +671,27 @@ svg {
 
 .search-box-clear:hover {
   color: var(--text-primary);
+}
+
+.search-shortcut-badge {
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  padding: 2px 7px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+@media (max-width: 768px) {
+  .search-shortcut-badge {
+    display: none;
+  }
 }
 
 /* Top User Actions */
@@ -4329,6 +4350,10 @@ svg {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  width: fit-content;
+  max-width: none;
+  flex-shrink: 0;
+  overflow: visible;
   font-size: 0.68rem;
   font-weight: 600;
   color: var(--text-secondary);
@@ -4461,6 +4486,12 @@ svg {
   margin-bottom: 8px;
   position: relative;
   z-index: 2;
+}
+
+@media (min-width: 769px) {
+  .neu-dock-container {
+    display: none;
+  }
 }
 
 .neu-dock-popover {
@@ -4690,11 +4721,11 @@ svg {
 .sidebar-watermark {
   font-size: 0.68rem;
   font-weight: 600;
-  color: var(--text-muted);
+  color: #7b7b85;
   text-align: center;
   margin-top: 8px;
   letter-spacing: 0.4px;
-  opacity: 0.75;
+  opacity: 1;
   user-select: none;
 }
 

@@ -2,13 +2,13 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>SongBuddy — Premium Music Streaming & Automix Studio</title>
   <meta name="description" content="Stream high-fidelity music ad-free with direct in-memory audio buffering, YouTube Music Automix continuous queue, and synchronized lyrics.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=66">
+  <link rel="stylesheet" href="styles.css?v=67">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fa2d48'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
 
   <!-- Progressive Web App (PWA) Manifest & Meta Tags -->
@@ -155,13 +155,13 @@
               </svg>
               <span class="nav-label">Local</span>
             </li>
-            <li class="nav-item" id="nav-export-library" role="button" tabindex="0" title="Back up &amp; export library as JSON" aria-label="Export Library JSON Backup">
+            <li class="nav-item" id="nav-export-library" tabindex="0" title="Back up &amp; export library as JSON" aria-label="Export Library JSON Backup">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <line x1="12" y1="15" x2="12" y2="3"></line>
               </svg>
-              <span class="nav-label">Export JSON</span>
+              <span class="nav-label">Export Library</span>
             </li>
           </ul>
           <input type="file" id="local-audio-file-input" accept="audio/*" multiple style="display:none;">
@@ -169,7 +169,7 @@
 
         <!-- Group: PLAYLIST -->
         <div class="nav-group">
-          <span class="group-title">Playlist</span>
+          <span class="group-title">Playlists</span>
           <ul class="nav-list" id="sidebar-playlists">
             <li class="nav-item create-playlist" id="btn-create-playlist">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -184,7 +184,7 @@
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <line x1="12" y1="15" x2="12" y2="3"></line>
               </svg>
-              <span class="nav-label">Drop / Import Music</span>
+              <span class="nav-label">Import Music</span>
             </li>
             <li class="nav-item playlist-item" data-query="Chill Electronic Beats Focus Study">
               <span class="bullet-dot"></span>
@@ -251,26 +251,23 @@
               <line x1="6" y1="6" x2="18" y2="18"></line>
             </svg>
           </button>
+          <kbd class="search-shortcut-badge" id="search-shortcut-badge" aria-hidden="true">Ctrl + K</kbd>
         </div>
 
         <!-- Right User Actions -->
         <div class="top-user-actions">
           <button class="action-btn labeled-action-btn theme-toggle-btn" id="btn-theme-toggle" title="Switch Theme (Obsidian Dark / Sage Clay)">
-            <svg id="theme-icon-sage" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-              <path d="M12 3a9 9 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+            <svg id="theme-icon-palette" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true">
+              <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
+              <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle>
+              <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle>
+              <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle>
+              <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path>
             </svg>
-            <svg id="theme-icon-dark" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-              <circle cx="12" cy="12" r="5"></circle>
-              <line x1="12" y1="1" x2="12" y2="3"></line>
-              <line x1="12" y1="21" x2="12" y2="23"></line>
-              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
-              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
-              <line x1="1" y1="12" x2="3" y2="12"></line>
-              <line x1="21" y1="12" x2="23" y2="12"></line>
-              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
-              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+            <span class="top-action-label" id="theme-text">Theme: Sage Clay</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
-            <span class="top-action-label" id="theme-text">Sage Clay</span>
           </button>
           <button class="action-btn labeled-action-btn tv-mode-trigger-btn" id="btn-cinema-top" title="TV Mode — Fullscreen Ambilight (Press 'C' or tap here)" aria-label="Enter TV Mode" aria-keyshortcuts="C">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
@@ -588,7 +585,6 @@
               <p class="getting-started-desc" id="getting-started-desc">Switch to TV Ambilight or Fullscreen Video mode for synced atmospheric visuals.</p>
               <div class="getting-started-actions">
                 <button class="spotify-pill-cta" id="btn-browse-videos">Enter TV Mode</button>
-                <button class="spotify-link-cta" id="btn-show-tips">Next feature</button>
               </div>
             </div>
             <div class="getting-started-visual">
@@ -1939,6 +1935,6 @@
   <script type="module" src="firebase-cloud.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=66"></script>
+  <script src="app.js?v=67"></script></script>
 </body>
 </html>

@@ -833,11 +833,11 @@ function setTheme(themeName, showToast = true) {
   if (themeName === 'neumorphic') {
     iconSage?.classList.add('hidden');
     iconDark?.classList.remove('hidden');
-    if (themeText) themeText.textContent = 'Obsidian';
+    if (themeText) themeText.textContent = 'Theme: Obsidian';
   } else {
     iconSage?.classList.remove('hidden');
     iconDark?.classList.add('hidden');
-    if (themeText) themeText.textContent = 'Sage Clay';
+    if (themeText) themeText.textContent = 'Theme: Sage Clay';
   }
 
   if (showToast) {
@@ -5908,8 +5908,15 @@ function setupEventListeners() {
     openAuthModal();
   });
 
-  // Close modals on Escape key
+  // Close modals on Escape key & focus search on Ctrl+K / Cmd+K
   document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      const searchInput = $('search-input');
+      searchInput?.focus();
+      searchInput?.select();
+      return;
+    }
     if (e.key === 'Escape') {
       const overlay = $('auth-overlay');
       if (overlay && !overlay.classList.contains('hidden')) {
