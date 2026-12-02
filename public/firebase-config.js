@@ -1,15 +1,12 @@
 /**
- * SongBuddy Firebase Web App Configuration
- *
- * Replace the placeholder strings below with your Firebase project's Web App
- * config from Firebase Console -> Project Settings -> Your apps -> SDK setup,
- * or from `npx firebase-tools apps:sdkconfig WEB`.
+ * SongBuddy Firebase Web App Configuration (Project: songbuddy-0)
  */
 window.SONGBUDDY_FIREBASE_CONFIG = window.SONGBUDDY_FIREBASE_CONFIG || {
-  apiKey: "", // TODO: Firebase Web API Key
-  authDomain: "", // TODO: <project-id>.firebaseapp.com
-  projectId: "", // TODO: <project-id>
-  storageBucket: "", // TODO: <project-id>.firebasestorage.app
-  messagingSenderId: "", // TODO: Sender ID
-  appId: "" // TODO: Web App ID
+  apiKey: "AIzaSyAmbx6GPv8YS08vMQet_znSw6qhKNZFS10",
+  authDomain: "songbuddy-0.firebaseapp.com",
+  projectId: "songbuddy-0",
+  storageBucket: "songbuddy-0.firebasestorage.app",
+  messagingSenderId: "336574572015",
+  appId: "1:336574572015:web:20df50364fa2a83909021a",
+  measurementId: "G-9ER9CG7506"
 };
