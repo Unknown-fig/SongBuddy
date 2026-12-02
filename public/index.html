@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=65">
+  <link rel="stylesheet" href="styles.css?v=66">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fa2d48'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
 
   <!-- Progressive Web App (PWA) Manifest & Meta Tags -->
@@ -155,6 +155,14 @@
               </svg>
               <span class="nav-label">Local</span>
             </li>
+            <li class="nav-item" id="nav-export-library" role="button" tabindex="0" title="Back up &amp; export library as JSON" aria-label="Export Library JSON Backup">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span class="nav-label">Export JSON</span>
+            </li>
           </ul>
           <input type="file" id="local-audio-file-input" accept="audio/*" multiple style="display:none;">
         </div>
@@ -281,11 +289,11 @@
             <span class="top-action-label">Install</span>
           </button>
           <div class="user-profile-container" id="user-profile-container">
-            <button class="user-profile-pill" id="user-profile-pill" title="Guest menu — songs stay saved locally without logging in" aria-haspopup="true" aria-expanded="false">
-              <img src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80" alt="User Avatar" class="user-avatar" id="user-avatar">
+            <button class="user-profile-pill" id="user-profile-pill" title="Account &amp; Cloud Sync" aria-haspopup="true" aria-expanded="false">
+              <img src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80" alt="User Avatar" class="user-avatar" id="user-avatar">
               <span class="user-pill-text">
-                <span class="user-name" id="user-name">Dave Cooper</span>
-                <span class="user-local-sub" id="user-local-sub">Saved locally</span>
+                <span class="user-name" id="user-name">Guest</span>
+                <span class="user-local-sub" id="user-local-sub">Sign in to sync</span>
               </span>
               <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
                 <polyline points="6 9 12 15 18 9"></polyline>
@@ -295,18 +303,26 @@
             <!-- Profile Dropdown Menu -->
             <div class="user-dropdown-menu hidden" id="user-dropdown-menu">
               <div class="dropdown-user-header">
-                <img src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80" alt="User Avatar" class="dropdown-avatar" id="dropdown-avatar">
+                <img src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80" alt="User Avatar" class="dropdown-avatar" id="dropdown-avatar">
                 <div class="dropdown-user-info">
-                  <span class="dropdown-name" id="dropdown-user-name">Dave Cooper</span>
-                  <span class="dropdown-email" id="dropdown-user-email">dave@songbuddy.studio</span>
-                  <span class="dropdown-badge" id="dropdown-badge">Hi-Fi Studio VIP</span>
+                  <span class="dropdown-name" id="dropdown-user-name">Guest Listener</span>
+                  <span class="dropdown-email" id="dropdown-user-email">Sign in for cloud backup</span>
+                  <span class="dropdown-badge" id="dropdown-badge">Local Only</span>
                 </div>
               </div>
               <p class="guest-storage-note" id="guest-storage-note">
-                Songs, playlists, and favourites stay saved locally in browser <code>localStorage</code> without logging in. Clearing browser site data removes <code>localStorage</code>.
+                Guest mode saves in browser <code>localStorage</code>. Sign in with Email or Google to sync playlists, favourites, and history to the cloud.
               </p>
               <div class="dropdown-divider"></div>
               <div class="dropdown-menu-list">
+                <button class="dropdown-item hidden" id="btn-sync-cloud" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                    <polyline points="23 4 23 10 17 10"></polyline>
+                    <polyline points="1 20 1 14 7 14"></polyline>
+                    <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                  </svg>
+                  <span>Sync Cloud Library</span>
+                </button>
                 <button class="dropdown-item" id="btn-menu-liked">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
                     <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
@@ -1607,14 +1623,8 @@
 
         <!-- Social Connect Options -->
         <div class="auth-social-section">
-          <span class="social-label">Or connect instantly via</span>
+          <span class="social-label">Or continue with</span>
           <div class="social-btn-row">
-            <button type="button" class="btn-social btn-spotify" id="btn-social-spotify" title="Sign in with Spotify">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 2C6.477 2 2 6.477 2 12c0 5.523 4.477 10 10 10s10-4.477 10-10c0-5.523-4.477-10-10-10zm4.586 14.424a.627.627 0 0 1-.861.208c-2.358-1.441-5.326-1.767-8.823-.968a.625.625 0 1 1-.278-1.22c3.824-.873 7.108-.504 9.754 1.119.29.177.385.56.208.861zm1.225-2.723a.784.784 0 0 1-1.08.258c-2.7-1.66-6.816-2.14-10.01-1.171a.784.784 0 1 1-.453-1.5c3.65-1.107 8.21-.575 11.285 1.317.362.223.48.697.258 1.096zm.105-2.835c-3.238-1.923-8.58-2.1-11.667-1.164a.94.94 0 1 1-.548-1.8c3.55-1.077 9.46-.867 13.18 1.343a.94.94 0 0 1-.965 1.621z"/>
-              </svg>
-              <span>Spotify</span>
-            </button>
             <button type="button" class="btn-social btn-google" id="btn-social-google" title="Sign in with Google">
               <svg width="18" height="18" viewBox="0 0 24 24">
                 <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"/>
@@ -1924,7 +1934,11 @@
   <!-- Cross-Platform Native API Bridge -->
   <script src="api-config.js"></script>
 
+  <!-- Firebase Auth & Cloud Firestore Sync -->
+  <script src="firebase-config.js"></script>
+  <script type="module" src="firebase-cloud.js"></script>
+
   <!-- Application Logic -->
-  <script src="app.js?v=65"></script>
+  <script src="app.js?v=66"></script>
 </body>
 </html>

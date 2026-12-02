@@ -4,17 +4,19 @@
  * Provides offline application shell, asset caching, and network resilience.
  */
 
-const CACHE_NAME = 'songbuddy-app-v14';
+const CACHE_NAME = 'songbuddy-app-v15';
 
 // Core static assets to precache on install
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
   '/styles.css',
-  '/styles.css?v=65',
+  '/styles.css?v=66',
   '/api-config.js',
+  '/firebase-config.js',
+  '/firebase-cloud.js',
   '/app.js',
-  '/app.js?v=65',
+  '/app.js?v=66',
   '/manifest.json',
   '/assets/icons/icon-192.png',
   '/assets/icons/icon-512.png',
