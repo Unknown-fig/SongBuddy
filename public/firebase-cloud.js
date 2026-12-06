@@ -164,6 +164,39 @@ async function sendPasswordReset(email) {
   return _sdk.authMod.sendPasswordResetEmail(_auth, email);
 }
 
+async function sendMagicLink(email) {
+  const ctx = await ensureInitialized();
+  if (ctx.adapter) {
+    return ctx.adapter.sendMagicLink?.(email);
+  }
+  const actionCodeSettings = {
+    url: window.location.origin + window.location.pathname,
+    handleCodeInApp: true
+  };
+  await _sdk.authMod.sendSignInLinkToEmail(_auth, email, actionCodeSettings);
+  try {
+    window.localStorage.setItem('songbuddy_magic_email', email);
+  } catch (_) {}
+}
+
+async function completeMagicLinkIfPresent() {
+  if (!isConfigured()) return null;
+  const ctx = await ensureInitialized();
+  if (ctx.adapter || !_sdk?.authMod?.isSignInWithEmailLink) return null;
+  if (!_sdk.authMod.isSignInWithEmailLink(_auth, window.location.href)) return null;
+  let email = '';
+  try {
+    email = window.localStorage.getItem('songbuddy_magic_email') || '';
+  } catch (_) {}
+  if (!email) return null;
+  const cred = await _sdk.authMod.signInWithEmailLink(_auth, email, window.location.href);
+  try {
+    window.localStorage.removeItem('songbuddy_magic_email');
+    window.history.replaceState({}, document.title, window.location.pathname);
+  } catch (_) {}
+  return mapUser(cred.user);
+}
+
 async function signOutUser() {
   if (!isConfigured()) {
     notifyAuthListeners(null);
@@ -224,6 +257,8 @@ window.SongBuddyCloud = {
   registerWithEmail,
   signInWithGoogle,
   sendPasswordReset,
+  sendMagicLink,
+  completeMagicLinkIfPresent,
   signOutUser,
   loadLibraryFromCloud,
   syncLibraryToCloud,

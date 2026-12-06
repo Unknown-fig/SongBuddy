@@ -7,13 +7,13 @@
   <meta name="description" content="Stream high-fidelity music ad-free with direct in-memory audio buffering, YouTube Music Automix continuous queue, and synchronized lyrics.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=67">
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Space+Grotesk:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=68">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fa2d48'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
 
   <!-- Progressive Web App (PWA) Manifest & Meta Tags -->
   <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#09090f">
   <meta name="color-scheme" content="dark light">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -65,6 +65,7 @@
             </svg>
           </div>
           <span class="brand-title">SongBuddy</span>
+          <span class="wrap-edition-chip" aria-hidden="true">WRAPPED</span>
         </div>
       </div>
 
@@ -109,6 +110,13 @@
                 <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"></path>
               </svg>
               <span class="nav-label">Radio</span>
+            </li>
+            <li class="nav-item nav-item-wrapped" id="nav-wrapped" tabindex="0" title="Open your SongBuddy Wrapped recap" aria-label="Open SongBuddy Wrapped">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+              </svg>
+              <span class="nav-label">Wrapped</span>
+              <span class="wrap-nav-pill" aria-hidden="true">2026</span>
             </li>
           </ul>
         </div>
@@ -178,7 +186,7 @@
               </svg>
               <span class="nav-label">Create New</span>
             </li>
-            <li class="nav-item drop-playlist-nav" id="btn-sidebar-drop-music" title="Drop or import audio files &amp; playlists">
+            <li class="nav-item drop-playlist-nav" id="btn-sidebar-drop-music" tabindex="0" role="button" aria-label="Import Music" title="Drop or import audio files &amp; playlists">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                 <polyline points="7 10 12 15 17 10"></polyline>
@@ -256,7 +264,7 @@
 
         <!-- Right User Actions -->
         <div class="top-user-actions">
-          <button class="action-btn labeled-action-btn theme-toggle-btn" id="btn-theme-toggle" title="Switch Theme (Obsidian Dark / Sage Clay)">
+          <button class="action-btn labeled-action-btn theme-toggle-btn" id="btn-theme-toggle" title="Switch Theme (Wrapped Dark / Editorial Light)">
             <svg id="theme-icon-palette" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true">
               <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
               <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle>
@@ -264,7 +272,7 @@
               <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle>
               <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path>
             </svg>
-            <span class="top-action-label" id="theme-text">Theme: Sage Clay</span>
+            <span class="top-action-label" id="theme-text">Theme: Editorial Light</span>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12" aria-hidden="true">
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
@@ -326,6 +334,12 @@
                   </svg>
                   <span>My Favourites</span>
                 </button>
+                <button class="dropdown-item" id="btn-menu-wrapped" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true">
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                  </svg>
+                  <span>Your Wrapped Recap</span>
+                </button>
                 <button class="dropdown-item" id="btn-export-library" type="button">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -370,6 +384,7 @@
       <!-- Tablet & Mobile Quick Section Ribbon (visible when sidebar is collapsed) -->
       <nav class="mobile-quick-nav-bar" id="mobile-quick-nav-bar" aria-label="Library Quick Navigation">
         <button type="button" class="mq-pill active" data-mq-view="home">Explore</button>
+        <button type="button" class="mq-pill mq-pill-wrapped" data-mq-view="wrapped">Wrapped</button>
         <button type="button" class="mq-pill" data-mq-view="radio">Radio</button>
         <button type="button" class="mq-pill" data-mq-view="favourites">Favourites</button>
         <button type="button" class="mq-pill" data-mq-view="recent">Recent</button>
@@ -385,6 +400,22 @@
           <button class="spotify-feed-pill" data-feed-filter="music">Music</button>
           <button class="spotify-feed-pill" data-feed-filter="podcasts">Podcasts</button>
         </div>
+
+        <section class="wrapped-hero-banner" id="wrapped-hero-banner" aria-label="SongBuddy Wrapped Recap">
+          <div class="wrapped-hero-copy">
+            <span class="wrap-section-kicker">SONGBUDDY WRAPPED 2026</span>
+            <h2 class="wrapped-hero-title">Your Year in Sound, Unwrapped</h2>
+            <p class="wrapped-hero-subtitle" id="wrapped-hero-summary">Tap into your top artists, tracks, playlists, and listening minutes.</p>
+          </div>
+          <div class="wrapped-hero-actions">
+            <button type="button" class="wrapped-hero-cta" id="btn-open-wrapped-hero">
+              <span>Play Your Wrapped</span>
+              <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18" aria-hidden="true">
+                <polygon points="6 4 20 12 6 20 6 4"></polygon>
+              </svg>
+            </button>
+          </div>
+        </section>
 
         <!-- 2x4 Quick Play Cards Grid (8 Cards) -->
         <div class="spotify-quick-grid" id="spotify-quick-grid">
@@ -497,6 +528,7 @@
         <div class="spotify-made-for-wrapper">
           <div class="spotify-section-nav-header">
             <div class="spotify-made-for-titles">
+              <span class="wrap-section-kicker" aria-hidden="true">WRAPPED MIXTAPE</span>
               <h2 class="spotify-section-heading" id="made-for-user-heading">Made for You</h2>
             </div>
             <button class="spotify-show-all-btn" id="btn-show-all-made-for">Show all</button>
@@ -564,7 +596,10 @@
         <!-- Studio Mode Banner -->
         <div class="spotify-getting-started-wrapper">
           <div class="spotify-section-nav-header">
-            <h2 class="spotify-section-heading">Studio Modes</h2>
+            <div class="wrap-heading-stack">
+              <span class="wrap-section-kicker" aria-hidden="true">STAGE MODES</span>
+              <h2 class="spotify-section-heading">Studio Modes</h2>
+            </div>
             <div class="spotify-nav-arrows">
               <button class="spotify-arrow-btn" id="btn-getting-started-prev" title="Previous feature" aria-label="Previous feature">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="16" height="16">
@@ -600,7 +635,10 @@
         <!-- Lower Section: Recents -->
         <div class="spotify-recents-wrapper">
           <div class="spotify-section-nav-header">
-            <h2 class="spotify-section-heading">Recents</h2>
+            <div class="wrap-heading-stack">
+              <span class="wrap-section-kicker" aria-hidden="true">ON REPEAT</span>
+              <h2 class="spotify-section-heading">Recents</h2>
+            </div>
             <button class="spotify-show-all-btn" id="btn-show-all-recents">Show all</button>
           </div>
           <div class="spotify-album-grid spotify-recents-grid" id="spotify-recents-grid">
@@ -608,7 +646,7 @@
             <div class="spotify-album-card" data-query="Coke Studio Pakistan Season 15" data-title="Coke Studio 15">
               <div class="spotify-album-artwork-wrap">
                 <img src="/assets/spotify_covers/recent_1.jpg" alt="Coke Studio 15" class="spotify-album-art" loading="lazy">
-                <button class="spotify-floating-play-btn" title="Play Coke Studio 15">
+                <button class="spotify-floating-play-btn" title="Play Coke Studio 15" aria-label="Play Coke Studio 15">
                   <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
                     <polygon points="7 4 20 12 7 20 7 4"></polygon>
                   </svg>
@@ -622,7 +660,7 @@
             <div class="spotify-album-card" data-query="Top 50 Global Billboard hits" data-title="Global Top 50">
               <div class="spotify-album-artwork-wrap">
                 <img src="/assets/spotify_covers/recent_2.jpg" alt="Global Top 50" class="spotify-album-art" loading="lazy">
-                <button class="spotify-floating-play-btn" title="Play Global Top 50">
+                <button class="spotify-floating-play-btn" title="Play Global Top 50" aria-label="Play Global Top 50">
                   <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
                     <polygon points="7 4 20 12 7 20 7 4"></polygon>
                   </svg>
@@ -636,7 +674,7 @@
             <div class="spotify-album-card" data-query="Lofi chill beats study sleep" data-title="Lo-Fi Cafe">
               <div class="spotify-album-artwork-wrap">
                 <img src="/assets/spotify_covers/recent_3.jpg" alt="Lo-Fi Cafe" class="spotify-album-art" loading="lazy">
-                <button class="spotify-floating-play-btn" title="Play Lo-Fi Cafe">
+                <button class="spotify-floating-play-btn" title="Play Lo-Fi Cafe" aria-label="Play Lo-Fi Cafe">
                   <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
                     <polygon points="7 4 20 12 7 20 7 4"></polygon>
                   </svg>
@@ -650,7 +688,7 @@
             <div class="spotify-album-card" data-query="Bollywood Retro Classics Kishore Kumar" data-title="Bollywood Retro">
               <div class="spotify-album-artwork-wrap">
                 <img src="/assets/spotify_covers/recent_4.jpg" alt="Bollywood Retro" class="spotify-album-art" loading="lazy">
-                <button class="spotify-floating-play-btn" title="Play Bollywood Retro">
+                <button class="spotify-floating-play-btn" title="Play Bollywood Retro" aria-label="Play Bollywood Retro">
                   <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
                     <polygon points="7 4 20 12 7 20 7 4"></polygon>
                   </svg>
@@ -664,7 +702,7 @@
             <div class="spotify-album-card" data-query="Punjabi Wave AP Dhillon Diljit Dosanjh" data-title="Punjabi Wave">
               <div class="spotify-album-artwork-wrap">
                 <img src="/assets/spotify_covers/recent_5.jpg" alt="Punjabi Wave" class="spotify-album-art" loading="lazy">
-                <button class="spotify-floating-play-btn" title="Play Punjabi Wave">
+                <button class="spotify-floating-play-btn" title="Play Punjabi Wave" aria-label="Play Punjabi Wave">
                   <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
                     <polygon points="7 4 20 12 7 20 7 4"></polygon>
                   </svg>
@@ -678,7 +716,7 @@
             <div class="spotify-album-card" data-query="Synthwave 80s Retrowave Neon" data-title="Synthwave 80s">
               <div class="spotify-album-artwork-wrap">
                 <img src="/assets/spotify_covers/recent_6.jpg" alt="Synthwave 80s" class="spotify-album-art" loading="lazy">
-                <button class="spotify-floating-play-btn" title="Play Synthwave 80s">
+                <button class="spotify-floating-play-btn" title="Play Synthwave 80s" aria-label="Play Synthwave 80s">
                   <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
                     <polygon points="7 4 20 12 7 20 7 4"></polygon>
                   </svg>
@@ -764,6 +802,9 @@
               <button class="sb-btn sb-btn-outline" id="btn-playlist-shuffle" title="Shuffle Play">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg>
                 <span>Shuffle</span>
+              </button>
+              <button class="sb-btn sb-btn-outline" id="btn-playlist-smart-shuffle" title="Smart Shuffle — Mix recommended tracks into this playlist">
+                <span>Smart Shuffle</span>
               </button>
               <button class="sb-btn sb-btn-outline" id="btn-playlist-add-tracks" title="Drop or Add More Tracks">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
@@ -856,7 +897,7 @@
             </svg>
             <span class="header-key-badge">C</span>
           </button>
-          <button class="neu-menu-btn" id="btn-neu-queue" title="Now Playing Queue / Up Next" style="position: relative;">
+          <button class="neu-menu-btn" id="btn-neu-queue" title="Now Playing Queue / Up Next" aria-label="Now Playing Queue" style="position: relative;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" width="18" height="18">
               <line x1="8" y1="6" x2="21" y2="6"></line>
               <line x1="8" y1="12" x2="21" y2="12"></line>
@@ -1015,6 +1056,12 @@
         </button>
 
         <!-- 5. More Options / Settings -->
+        <button class="pinterest-util-btn" id="btn-sleep-timer" title="Sleep Timer (Off / 15m / 30m / 60m)" aria-label="Sleep Timer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+          <span id="sleep-timer-badge" style="font-size:0.65rem;font-weight:700;margin-left:2px;"></span>
+        </button>
         <button class="pinterest-util-btn" id="btn-neu-more" title="Audio Settings & Quick Menu" aria-label="More Options">
           <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
             <circle cx="12" cy="5" r="2"></circle>
@@ -1162,18 +1209,18 @@
         </div>
 
         <div class="neu-floating-dock" id="player-neu-dock">
-          <button class="neu-dock-item active" id="dock-btn-home" title="Explore Feed">
+          <button class="neu-dock-item active" id="dock-btn-home" title="Explore Feed" aria-label="Explore Feed">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
               <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
               <polyline points="9 22 9 12 15 12 15 22"></polyline>
             </svg>
           </button>
-          <button class="neu-dock-item" id="dock-btn-music" title="Now Playing & Synced Lyrics">
+          <button class="neu-dock-item" id="dock-btn-music" title="Now Playing &amp; Synced Lyrics" aria-label="Now Playing">
             <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
               <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
             </svg>
           </button>
-          <button class="neu-dock-item" id="dock-btn-queue" title="Play Queue & Automix">
+          <button class="neu-dock-item" id="dock-btn-queue" title="Play Queue &amp; Automix" aria-label="Play Queue">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
               <line x1="8" y1="6" x2="21" y2="6"></line>
               <line x1="8" y1="12" x2="21" y2="12"></line>
@@ -1183,7 +1230,7 @@
               <circle cx="4" cy="18" r="1.5" fill="currentColor"></circle>
             </svg>
           </button>
-          <button class="neu-dock-item" id="dock-btn-user" title="Account Settings & Profile">
+          <button class="neu-dock-item" id="dock-btn-user" title="Account Settings &amp; Profile" aria-label="Account Settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
               <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
               <circle cx="12" cy="7" r="4"></circle>
@@ -1213,7 +1260,7 @@
   <!-- ====================================================================
        CINEMA AMBILIGHT IMMERSIVE SCREEN (1:1 Match to TV Photo Experience)
        ==================================================================== -->
-  <div id="cinema-ambilight-modal" class="cinema-ambilight-modal hidden" aria-modal="true" role="dialog">
+  <div id="cinema-ambilight-modal" class="cinema-ambilight-modal hidden" aria-modal="true" role="dialog" aria-labelledby="cinema-track-title">
     <!-- Pitch Black Deep Cinema Backdrop -->
     <div class="cinema-backdrop"></div>
 
@@ -1302,7 +1349,7 @@
 
       <!-- Center Floating Glass Controls -->
       <div class="cinema-controls">
-        <button class="cinema-ctrl-btn" id="cinema-btn-shuffle" title="Toggle Shuffle">
+        <button class="cinema-ctrl-btn" id="cinema-btn-shuffle" title="Toggle Shuffle" aria-label="Toggle Shuffle">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18">
             <polyline points="16 3 21 3 21 8"></polyline>
             <line x1="4" y1="20" x2="21" y2="3"></line>
@@ -1310,13 +1357,13 @@
             <line x1="15" y1="15" x2="21" y2="21"></line>
           </svg>
         </button>
-        <button class="cinema-ctrl-btn" id="cinema-btn-prev" title="Previous Track (Ctrl + B)" aria-keyshortcuts="Control+B">
+        <button class="cinema-ctrl-btn" id="cinema-btn-prev" title="Previous Track (Ctrl + B)" aria-keyshortcuts="Control+B" aria-label="Previous Track">
           <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
             <polygon points="19 20 9 12 19 4 19 20"></polygon>
             <line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.5"></line>
           </svg>
         </button>
-        <button class="cinema-ctrl-play" id="cinema-btn-play" title="Play / Pause (P or Space)" aria-keyshortcuts="P Space">
+        <button class="cinema-ctrl-play" id="cinema-btn-play" title="Play / Pause (P or Space)" aria-keyshortcuts="P Space" aria-label="Play or Pause">
           <svg id="cinema-play-svg" viewBox="0 0 24 24" fill="currentColor" width="28" height="28">
             <polygon points="8 5 19 12 8 19 8 5"></polygon>
           </svg>
@@ -1325,13 +1372,13 @@
             <rect x="13.5" y="5" width="3.5" height="14" rx="1"></rect>
           </svg>
         </button>
-        <button class="cinema-ctrl-btn" id="cinema-btn-next" title="Next Track (Ctrl + N)" aria-keyshortcuts="Control+N">
+        <button class="cinema-ctrl-btn" id="cinema-btn-next" title="Next Track (Ctrl + N)" aria-keyshortcuts="Control+N" aria-label="Next Track">
           <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
             <polygon points="5 4 15 12 5 20 5 4"></polygon>
             <line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.5"></line>
           </svg>
         </button>
-        <button class="cinema-ctrl-btn" id="cinema-btn-lyrics" title="Open Synced Lyrics">
+        <button class="cinema-ctrl-btn" id="cinema-btn-lyrics" title="Open Synced Lyrics" aria-label="Open Synced Lyrics">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18">
             <path d="M9 18V5l12-2v13"></path>
             <circle cx="6" cy="18" r="3"></circle>
@@ -1345,7 +1392,7 @@
   <!-- ====================================================================
        FULLSCREEN / MODAL SYNCHRONIZED LYRICS DRAWER
        ==================================================================== -->
-  <div id="lyrics-overlay" class="lyrics-overlay hidden" aria-modal="true" role="dialog">
+  <div id="lyrics-overlay" class="lyrics-overlay hidden" aria-modal="true" role="dialog" aria-labelledby="lyrics-track-title">
     <div class="lyrics-overlay-backdrop" id="lyrics-overlay-backdrop"></div>
     <div class="lyrics-overlay-card">
       <div class="lyrics-overlay-header">
@@ -1353,7 +1400,7 @@
           <h3 class="lyrics-track-title" id="lyrics-track-title">Butterfly Effect</h3>
           <p class="lyrics-track-artist" id="lyrics-track-artist">Travis Scott</p>
         </div>
-        <button class="close-overlay-btn" id="btn-close-lyrics-overlay">&times;</button>
+        <button type="button" class="close-overlay-btn" id="btn-close-lyrics-overlay" aria-label="Close Lyrics">&times;</button>
       </div>
       <div class="lyrics-scroll-body" id="lyrics-scroll-body">
         <div class="lyrics-lines-wrapper" id="lyrics-lines-wrapper">
@@ -1437,7 +1484,7 @@
             </svg>
             <span>Clear</span>
           </button>
-          <button type="button" class="close-overlay-btn" id="btn-close-queue" title="Close Queue">&times;</button>
+          <button type="button" class="close-overlay-btn" id="btn-close-queue" title="Close Queue" aria-label="Close Queue">&times;</button>
         </div>
       </div>
 
@@ -1498,11 +1545,11 @@
   <!-- ====================================================================
        AUTHENTICATION & LOGIN OVERLAY (GROOVVY STUDIO ACCESS)
        ==================================================================== -->
-  <div id="auth-overlay" class="auth-overlay hidden" aria-modal="true" role="dialog">
+  <div id="auth-overlay" class="auth-overlay hidden" aria-modal="true" role="dialog" aria-label="SongBuddy Account Authentication">
     <div class="auth-backdrop" id="auth-backdrop"></div>
     <div class="auth-container">
       <div class="auth-card" id="auth-card">
-        <button class="close-overlay-btn" id="btn-close-auth-overlay" type="button" title="Close modal" style="position: absolute; top: 16px; right: 18px;">&times;</button>
+        <button class="close-overlay-btn" id="btn-close-auth-overlay" type="button" title="Close modal" aria-label="Close Authentication Modal" style="position: absolute; top: 16px; right: 18px;">&times;</button>
         <!-- Brand Header -->
         <div class="auth-header">
           <div class="auth-logo-badge">
@@ -1585,7 +1632,7 @@
                 <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
               </svg>
               <input type="password" id="auth-input-password" class="auth-input" placeholder="••••••••" autocomplete="current-password" required>
-              <button type="button" class="btn-toggle-eye" id="btn-toggle-password" title="Show or hide password">
+              <button type="button" class="btn-toggle-eye" id="btn-toggle-password" title="Show or hide password" aria-label="Toggle Password Visibility">
                 <svg id="eye-icon-show" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
                   <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                   <circle cx="12" cy="12" r="3"></circle>
@@ -1629,6 +1676,9 @@
                 <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"/>
               </svg>
               <span>Google</span>
+            </button>
+            <button type="button" class="btn-social" id="btn-magic-link" title="Send passwordless sign-in link to your email">
+              <span>Magic Link</span>
             </button>
           </div>
         </div>
@@ -1731,14 +1781,14 @@
       </div>
       <div class="yt-hud-bottom">
         <div class="yt-hud-controls-pill">
-          <button type="button" class="yt-hud-ctrl-btn" id="yt-hud-prev-btn" title="Previous Track (Ctrl + B)">
+          <button type="button" class="yt-hud-ctrl-btn" id="yt-hud-prev-btn" title="Previous Track (Ctrl + B)" aria-label="Previous Track">
             <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.5"/></svg>
           </button>
-          <button type="button" class="yt-hud-play-btn" id="yt-hud-play-btn" title="Play / Pause (Space)">
+          <button type="button" class="yt-hud-play-btn" id="yt-hud-play-btn" title="Play / Pause (Space)" aria-label="Play or Pause">
             <svg viewBox="0 0 24 24" fill="currentColor" width="24" height="24" id="yt-hud-play-svg"><polygon points="5 3 19 12 5 21 5 3"/></svg>
             <svg viewBox="0 0 24 24" fill="currentColor" width="24" height="24" id="yt-hud-pause-svg" style="display:none;"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
           </button>
-          <button type="button" class="yt-hud-ctrl-btn" id="yt-hud-next-btn" title="Next Track (Ctrl + N)">
+          <button type="button" class="yt-hud-ctrl-btn" id="yt-hud-next-btn" title="Next Track (Ctrl + N)" aria-label="Next Track">
             <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.5"/></svg>
           </button>
         </div>
@@ -1909,6 +1959,31 @@
     </div>
   </div>
 
+  <div class="wrapped-story-modal hidden" id="wrapped-story-modal" role="dialog" aria-modal="true" aria-labelledby="wrapped-story-title">
+    <div class="wrapped-modal-backdrop" id="wrapped-modal-backdrop"></div>
+    <div class="wrapped-modal-card">
+      <div class="wrapped-progress-bars" id="wrapped-progress-bars" role="tablist" aria-label="Wrapped story slides"></div>
+      <div class="wrapped-modal-header">
+        <div class="wrapped-modal-brand">
+          <span class="wrap-edition-chip">WRAPPED</span>
+          <span id="wrapped-story-title">SongBuddy Wrapped 2026</span>
+        </div>
+        <button type="button" class="wrapped-close-btn" id="btn-close-wrapped" title="Close Wrapped" aria-label="Close Wrapped">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="wrapped-slide-stage" id="wrapped-slide-stage" tabindex="0"></div>
+      <div class="wrapped-modal-controls">
+        <button type="button" class="wrapped-nav-btn" id="btn-wrapped-prev" aria-label="Previous slide">Previous</button>
+        <span class="wrapped-slide-counter" id="wrapped-slide-counter">1 / 5</span>
+        <button type="button" class="wrapped-nav-btn wrapped-nav-next" id="btn-wrapped-next" aria-label="Next slide">Next</button>
+      </div>
+    </div>
+  </div>
+
   <input type="file" id="drop-notepad-input" accept=".txt,.text,.list,.m3u,.m3u8,.csv" style="display:none;">
   <input type="file" id="drop-file-input" accept="audio/*,.m3u,.m3u8,.pls,.txt,.json,.csv" multiple style="display:none;">
   <input type="file" id="drop-folder-input" webkitdirectory directory multiple style="display:none;">
@@ -1935,6 +2010,6 @@
   <script type="module" src="firebase-cloud.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=67"></script></script>
+  <script src="app.js?v=68"></script>
 </body>
 </html>
