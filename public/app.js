@@ -58,7 +58,7 @@ function safeParseStorageJSON(key, fallback) {
 }
 
 const state = {
-  theme: localStorage.getItem('songbuddy_theme') || 'dark',
+  theme: 'neumorphic',
   ytWasMinimized: true,
   currentTrack: null,
   isPlaying: false,
@@ -566,7 +566,7 @@ function resolveFallbackReturnFocus(overlay, prev) {
     default:
       break;
   }
-  candidates.push($('user-profile-pill'), $('search-input'), $('btn-theme-toggle'));
+  candidates.push($('user-profile-pill'), $('search-input'));
   for (const el of candidates) {
     if (isFocusableVisible(el)) return el;
   }
@@ -938,47 +938,16 @@ async function handleAuthFormSubmit() {
 // Theme Management & Dynamic Toasts
 // ============================================================================
 function initTheme() {
-  let savedTheme = localStorage.getItem('songbuddy_theme');
-  if (savedTheme !== 'dark' && savedTheme !== 'neumorphic') {
-    savedTheme = 'dark';
+  // Editorial Light is the only palette the app ships with. Any value an older
+  // build left in storage is cleared so a returning visitor cannot boot dark.
+  try {
+    localStorage.removeItem('songbuddy_theme');
+  } catch (err) {
+    // Storage is unavailable in some private modes; the fixed palette stands.
   }
-  setTheme(savedTheme, false);
-}
-
-function setTheme(themeName, showToast = true) {
-  const resolved = themeName === 'neumorphic' ? 'neumorphic' : 'dark';
-  state.theme = resolved;
-  document.documentElement.setAttribute('data-theme', resolved);
-  localStorage.setItem('songbuddy_theme', resolved);
-
-  const toggleBtn = $('btn-theme-toggle');
-  const paletteIcon = $('theme-icon-palette');
-  const themeText = $('theme-text');
-  const dockThemeLabel = document.querySelector('#dock-action-theme span');
-  const isLight = resolved === 'neumorphic';
-
-  if (toggleBtn) {
-    toggleBtn.classList.toggle('is-light-theme', isLight);
-    toggleBtn.setAttribute('aria-pressed', isLight ? 'true' : 'false');
-    toggleBtn.title = 'Switch Theme (Wrapped Dark / Editorial Light)';
-  }
-  paletteIcon?.classList.toggle('is-light-theme', isLight);
-  if (themeText) {
-    themeText.textContent = isLight ? 'Theme: Wrapped Dark' : 'Theme: Editorial Light';
-  }
-  if (dockThemeLabel) {
-    dockThemeLabel.textContent = isLight ? 'Switch to Wrapped Dark' : 'Switch to Editorial Light';
-  }
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isLight ? '#f6f1e6' : '#09090f');
-
-  if (showToast) {
-    showToastNotification(isLight ? 'Wrapped Editorial Light Activated' : 'Wrapped Dark Theme Activated');
-  }
-}
-
-function toggleTheme() {
-  const nextTheme = state.theme === 'neumorphic' ? 'dark' : 'neumorphic';
-  setTheme(nextTheme, true);
+  state.theme = 'neumorphic';
+  document.documentElement.setAttribute('data-theme', 'neumorphic');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#f6f1e6');
 }
 
 function showToastNotification(message, duration = 2800) {
@@ -5851,9 +5820,6 @@ function setupEventListeners() {
     }
   }
 
-  // Theme Toggle Button
-  $('btn-theme-toggle')?.addEventListener('click', toggleTheme);
-
   // Radio Regenerate Queue Button
   $('btn-refill-radio')?.addEventListener('click', () => {
     // A forced regenerate intentionally supersedes any in-flight queue fetch;
@@ -6052,11 +6018,6 @@ function setupEventListeners() {
     }
     switchView('library');
     updateDockActive('dock-btn-music');
-  });
-
-  $('dock-action-theme')?.addEventListener('click', () => {
-    toggleTheme();
-    toggleDockUserPopover(true);
   });
 
   $('dock-action-account')?.addEventListener('click', () => {
