@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Space+Grotesk:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=70">
+  <link rel="stylesheet" href="styles.css?v=71">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fa2d48'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
 
   <!-- Progressive Web App (PWA) Manifest & Meta Tags -->
@@ -712,6 +712,36 @@
               <h3 class="spotify-album-title">Synthwave 80s</h3>
               <p class="spotify-album-desc">Neon night drive synthesizers</p>
             </div>
+          </div>
+        </div>
+
+        <!-- Lower Section: Genres & Moods -->
+        <div class="spotify-genres-wrapper">
+          <div class="spotify-section-nav-header">
+            <div class="wrap-heading-stack">
+              <span class="wrap-section-kicker" aria-hidden="true">BROWSE</span>
+              <h2 class="spotify-section-heading">Genres &amp; Moods</h2>
+            </div>
+          </div>
+          <div class="genres-grid" id="genres-grid">
+            <button type="button" class="genre-card genre-dance" data-query="Dance Pop Hits 2026" aria-label="Browse Dance and Pop">
+              <span class="genre-name">Dance &amp; Pop</span>
+            </button>
+            <button type="button" class="genre-card genre-electro" data-query="Electronic Dance Music Mix 2026" aria-label="Browse Electronic">
+              <span class="genre-name">Electronic</span>
+            </button>
+            <button type="button" class="genre-card genre-indie" data-query="Indie Alternative Rock Hits" aria-label="Browse Indie and Alternative">
+              <span class="genre-name">Indie &amp; Alt</span>
+            </button>
+            <button type="button" class="genre-card genre-hiphop" data-query="Hip Hop Hits 2026" aria-label="Browse Hip-Hop">
+              <span class="genre-name">Hip-Hop</span>
+            </button>
+            <button type="button" class="genre-card genre-rap" data-query="Rap Trap Mix 2026" aria-label="Browse Rap and Trap">
+              <span class="genre-name">Rap &amp; Trap</span>
+            </button>
+            <button type="button" class="genre-card genre-classical" data-query="Classical Piano Study Music" aria-label="Browse Classical and Focus">
+              <span class="genre-name">Classical &amp; Focus</span>
+            </button>
           </div>
         </div>
 
@@ -1993,6 +2023,6 @@
   <script type="module" src="firebase-cloud.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=71"></script>
+  <script src="app.js?v=72"></script>
 </body>
 </html>

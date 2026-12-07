@@ -1861,6 +1861,26 @@ textarea:focus-visible,
   filter: brightness(1.15);
 }
 
+/* Cards are buttons so they can be reached by keyboard; strip the native chrome. */
+button.genre-card {
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.spotify-genres-wrapper {
+  margin-top: 8px;
+  margin-bottom: 24px;
+  min-width: 0;
+}
+
+.spotify-genres-wrapper .genres-grid {
+  max-width: 720px;
+}
+
 .genre-name {
   font-size: 0.85rem;
   font-weight: 700;

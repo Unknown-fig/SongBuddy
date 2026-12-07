@@ -3458,10 +3458,16 @@ function handleNavigationClick(view) {
 
     case 'genres':
       switchView('home');
+      // switchView highlights the Home nav item; keep Genres marked as the origin.
+      document.querySelectorAll('.nav-item').forEach(el => {
+        el.classList.toggle('active', el.dataset.view === 'genres');
+      });
       setTimeout(() => {
         const grid = $('genres-grid') || document.querySelector('.split-col-genres');
         if (grid) {
           grid.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
+        } else {
+          handleSearch('Popular Music Genres 2026');
         }
       }, 80);
       showToastNotification('Genres & Moods');
@@ -5448,16 +5454,15 @@ function setupEventListeners() {
     switchView('library', 'recent');
   });
 
-  // Genre Cards
-  document.querySelectorAll('.genre-card').forEach(card => {
-    card.addEventListener('click', () => {
-      const query = card.dataset.query;
-      if (query) {
-        const input = $('search-input');
-        if (input) input.value = query;
-        handleSearch(query);
-      }
-    });
+  // Genre Cards: delegated on the grid so cards rendered after boot still work.
+  $('genres-grid')?.addEventListener('click', (event) => {
+    const card = event.target.closest('.genre-card');
+    if (!card) return;
+    const query = card.dataset.query;
+    if (!query) return;
+    const input = $('search-input');
+    if (input) input.value = query;
+    handleSearch(query);
   });
 
   // Search Input & Mobile Keyboard Actions
