@@ -1103,10 +1103,10 @@ function renderTopArtists() {
     card.className = 'artist-card';
     card.innerHTML = `
       <div class="artist-avatar-wrapper">
-        <img src="${artist.avatar}" alt="${artist.name}" class="artist-avatar" loading="lazy">
+        <img src="${escapeHTML(artist.avatar)}" alt="${escapeHTML(artist.name)}" class="artist-avatar" loading="lazy">
       </div>
-      <span class="artist-name">${artist.name}</span>
-      <span class="artist-plays">${artist.plays}</span>
+      <span class="artist-name">${escapeHTML(artist.name)}</span>
+      <span class="artist-plays">${escapeHTML(artist.plays)}</span>
     `;
     card.addEventListener('click', () => {
       const input = $('search-input');
@@ -1361,7 +1361,66 @@ function renderPersonalizedHomeFeed() {
 
 const RECS_CACHE_KEY = 'songbuddy_recs_cache';
 const RECS_CACHE_TTL_MS = 30 * 60 * 1000;
+const RECS_PROFILE_KEY = 'songbuddy_recs_profile_id';
 const recommendedTracksById = new Map();
+let recsFeedbackQueue = [];
+let recsFeedbackTimer = null;
+
+function getRecsProfileId() {
+  try {
+    let id = localStorage.getItem(RECS_PROFILE_KEY);
+    if (!id || !/^[A-Za-z0-9_.:-]{8,128}$/.test(id)) {
+      id = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem(RECS_PROFILE_KEY, id);
+    }
+    return id;
+  } catch (err) {
+    return 'anonymous';
+  }
+}
+
+function flushRecsFeedback(useBeacon) {
+  if (recsFeedbackQueue.length === 0) return;
+  const events = recsFeedbackQueue.slice(0, 50);
+  recsFeedbackQueue = recsFeedbackQueue.slice(50);
+  const payload = JSON.stringify({ profile_id: getRecsProfileId(), events });
+
+  if (useBeacon && navigator.sendBeacon) {
+    try {
+      const sent = navigator.sendBeacon(apiUrl('/api/feedback'), new Blob([payload], { type: 'application/json' }));
+      if (sent) return;
+    } catch (err) { /* fall through to fetch */ }
+  }
+
+  fetch(apiUrl('/api/feedback'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: payload,
+    keepalive: true
+  }).catch(() => { /* telemetry is best-effort */ });
+}
+
+function trackRecsEvent(action, track, facet = 'home', position = null) {
+  if (!track || (!track.id && !track.artist)) return;
+  recsFeedbackQueue.push({
+    track_id: track.id ? String(track.id).slice(0, 64) : null,
+    artist: track.artist ? String(track.artist).slice(0, 200) : null,
+    action,
+    facet,
+    position: Number.isFinite(position) ? position : null
+  });
+  if (recsFeedbackQueue.length >= 20) {
+    flushRecsFeedback(false);
+    return;
+  }
+  if (recsFeedbackTimer) clearTimeout(recsFeedbackTimer);
+  recsFeedbackTimer = setTimeout(() => flushRecsFeedback(false), 4000);
+}
+
+window.addEventListener('pagehide', () => flushRecsFeedback(true));
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushRecsFeedback(true);
+});
 
 function readRecsCache(expectedSig) {
   try {
@@ -1399,7 +1458,7 @@ function writeRecsCache(sig, tracks) {
   }
 }
 
-function applyServerRecommendationsToFeed(recs) {
+function applyServerRecommendationsToFeed(recs, facet = 'home') {
   if (!Array.isArray(recs) || recs.length === 0) return;
 
   const madeForCards = Array.from(document.querySelectorAll('#spotify-made-for-grid .spotify-album-card'));
@@ -1410,6 +1469,7 @@ function applyServerRecommendationsToFeed(recs) {
   const targetCards = [...madeForCards, ...mixQuickCards];
   if (targetCards.length === 0) return;
 
+  const impressions = [];
   const count = Math.min(recs.length, targetCards.length);
   for (let i = 0; i < count; i++) {
     const rec = recs[i];
@@ -1419,16 +1479,19 @@ function applyServerRecommendationsToFeed(recs) {
     recommendedTracksById.set(String(rec.id), rec);
     const titleStr = String(rec.title || 'Recommended Mix');
     const artistStr = String(rec.artist || 'SongBuddy');
+    const whyStr = typeof rec.why === 'string' ? rec.why : '';
     card.dataset.recommended = 'true';
     card.dataset.recId = String(rec.id);
+    card.dataset.recFacet = facet;
     card.dataset.query = `${titleStr} ${artistStr}`.trim();
     card.dataset.title = titleStr;
+    card.title = whyStr ? `${artistStr} — ${whyStr}` : artistStr;
 
     const titleEl = card.querySelector('.spotify-album-title') || card.querySelector('.quick-card-title');
     if (titleEl) titleEl.textContent = titleStr;
 
     const descEl = card.querySelector('.spotify-album-desc');
-    if (descEl) descEl.textContent = artistStr;
+    if (descEl) descEl.textContent = whyStr ? `${artistStr} · ${whyStr}` : artistStr;
 
     const imgEl = card.querySelector('img');
     if (imgEl && rec.thumbnail) {
@@ -1440,6 +1503,19 @@ function applyServerRecommendationsToFeed(recs) {
       imgEl.src = rec.thumbnail;
       imgEl.alt = titleStr;
     }
+
+    impressions.push({
+      track_id: String(rec.id).slice(0, 64),
+      artist: artistStr.slice(0, 200),
+      action: 'impression',
+      facet,
+      position: i
+    });
+  }
+
+  if (impressions.length > 0) {
+    recsFeedbackQueue.push(...impressions);
+    flushRecsFeedback(false);
   }
 }
 
@@ -1451,14 +1527,23 @@ async function loadPersonalizedRecommendations() {
   }
 
   const historyIds = [];
+  const recentTracks = [];
   const seenIds = new Set();
-  for (let i = 0; i < safeHistory.length && historyIds.length < 50; i++) {
-    const rawId = safeHistory[i]?.id;
+  for (let i = 0; i < safeHistory.length && (historyIds.length < 50 || recentTracks.length < 20); i++) {
+    const entry = safeHistory[i];
+    const rawId = entry?.id;
     if (typeof rawId === 'string') {
       const cleanedId = rawId.trim();
       if (cleanedId && cleanedId.length <= 64 && !seenIds.has(cleanedId)) {
         seenIds.add(cleanedId);
-        historyIds.push(cleanedId);
+        if (historyIds.length < 50) historyIds.push(cleanedId);
+        if (recentTracks.length < 20) {
+          recentTracks.push({
+            id: cleanedId,
+            title: typeof entry.title === 'string' ? entry.title.slice(0, 300) : undefined,
+            artist: typeof entry.artist === 'string' ? entry.artist.slice(0, 200) : undefined
+          });
+        }
       }
     }
   }
@@ -1469,10 +1554,17 @@ async function loadPersonalizedRecommendations() {
     return;
   }
 
-  const sig = JSON.stringify({ h: historyIds.slice(0, 12), a: likedArtists.slice(0, 8) });
+  const facet = 'home';
+  const profileId = getRecsProfileId();
+  const sig = JSON.stringify({
+    f: facet,
+    p: profileId,
+    h: historyIds.slice(0, 12),
+    a: likedArtists.slice(0, 8)
+  });
   const cached = readRecsCache(sig);
   if (cached) {
-    applyServerRecommendationsToFeed(cached);
+    applyServerRecommendationsToFeed(cached, facet);
     return;
   }
 
@@ -1482,14 +1574,17 @@ async function loadPersonalizedRecommendations() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         history_ids: historyIds,
-        liked_artists: likedArtists
+        liked_artists: likedArtists,
+        recent_tracks: recentTracks,
+        facet,
+        profile_id: profileId
       })
     });
     if (!res.ok) return;
     const recs = await res.json();
     if (!Array.isArray(recs) || recs.length === 0) return;
     writeRecsCache(sig, recs);
-    applyServerRecommendationsToFeed(recs);
+    applyServerRecommendationsToFeed(recs, facet);
   } catch (err) {
     // Fall back silently to Phase 3 feed on failure
   }
@@ -1633,7 +1728,7 @@ function createTrackRow(track, rankNumber) {
 
   row.innerHTML = `
     <span class="chart-rank">${rank}</span>
-    <img src="${thumb}" alt="${escapeHTML(safeTitle)}" class="chart-thumb" loading="lazy">
+    <img src="${escapeHTML(thumb)}" alt="${escapeHTML(safeTitle)}" class="chart-thumb" loading="lazy">
     <div class="chart-info">
       <span class="chart-title">${escapeHTML(safeTitle)}</span>
       <span class="chart-artist">${escapeHTML(safeArtist)}</span>
@@ -2047,7 +2142,7 @@ function renderMobileSearchResults(tracks, label) {
     const thumb = (typeof track.thumbnail === 'string' && track.thumbnail) ? track.thumbnail : generateFallbackCover(safeTitle, safeArtist);
     const duration = (track.duration_formatted !== undefined && track.duration_formatted !== null && String(track.duration_formatted) !== '') ? String(track.duration_formatted) : '3:30';
     row.innerHTML = `
-      <img src="${thumb}" alt="${escapeHTML(safeTitle)}" class="mobile-track-thumb">
+      <img src="${escapeHTML(thumb)}" alt="${escapeHTML(safeTitle)}" class="mobile-track-thumb">
       <div class="mobile-track-info">
         <div class="mobile-track-title">${escapeHTML(safeTitle)}</div>
         <div class="mobile-track-artist">${escapeHTML(safeArtist)}</div>
@@ -2144,7 +2239,7 @@ function renderQueueDrawer() {
 
         item.innerHTML = `
           <span class="queue-item-order">${index + 1}</span>
-          <img src="${thumb}" alt="${escapeHTML(safeTitle)}" class="queue-item-thumb" loading="lazy">
+          <img src="${escapeHTML(thumb)}" alt="${escapeHTML(safeTitle)}" class="queue-item-thumb" loading="lazy">
           <div class="queue-item-info">
             <span class="queue-item-title">${escapeHTML(safeTitle)}</span>
             <span class="queue-item-artist">${escapeHTML(safeArtist)}</span>
@@ -2248,12 +2343,12 @@ function renderQueueDrawer() {
               <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
             </svg>
           </span>
-          <img src="${thumb}" alt="${escapeHTML(track.title)}" class="queue-item-thumb" loading="lazy">
+          <img src="${escapeHTML(thumb)}" alt="${escapeHTML(track.title)}" class="queue-item-thumb" loading="lazy">
           <div class="queue-item-info">
             <span class="queue-item-title">${escapeHTML(track.title)}</span>
             <span class="queue-item-artist">${escapeHTML(track.artist)}</span>
           </div>
-          <span class="queue-item-time">${track.duration_formatted || '3:30'}</span>
+          <span class="queue-item-time">${escapeHTML(track.duration_formatted || '3:30')}</span>
           <button class="queue-item-play-btn" title="Play Now" aria-label="Play Now">
             <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14">
               <polygon points="5 3 19 12 5 21 5 3"></polygon>
@@ -2316,6 +2411,9 @@ function renderQueueDrawer() {
 // ============================================================================
 async function playTrack(track, options = { startRadio: true }) {
   if (!track || !track.id) return;
+  if (recommendedTracksById.has(String(track.id))) {
+    trackRecsEvent('play', track, 'home');
+  }
 
   // Handle searchable / online query tracks from dropped text lists or playlists
   if (track.isSearchable || (track.id && String(track.id).startsWith('online-query-'))) {
@@ -2885,14 +2983,16 @@ async function loadRadioQueue(seedId, options = {}) {
   if (!seedId) return;
   const append = options.append !== false;
   const force = !!options.force;
-  const seq = ++radioFetchSeq;
 
-  // If append is requested, check if we already have plenty of unplayed tracks ahead
+  // If append is requested, check if we already have plenty of unplayed tracks ahead.
+  // This check runs before assigning a sequence number so a no-op call cannot
+  // invalidate an in-flight request that is still doing real work.
   const unplayedCount = state.radioQueue.filter(t => !isTrackRecentlyPlayed(t)).length;
   if (append && unplayedCount >= 12 && !force) {
     return;
   }
 
+  const seq = ++radioFetchSeq;
   state.radioLoading = true;
   renderQueueDrawer();
 
@@ -2903,16 +3003,15 @@ async function loadRadioQueue(seedId, options = {}) {
 
     const url = apiUrl(`/api/radio?id=${encodeURIComponent(seedId)}&exclude=${encodeURIComponent(excludeIds)}&artist=${encodeURIComponent(seedArtist)}&title=${encodeURIComponent(seedTitle)}`);
     const res = await fetch(url);
+    if (seq !== radioFetchSeq) return;
     if (!res.ok) {
       state.radioLoading = false;
-    saveRadioQueueToStorage();
+      saveRadioQueueToStorage();
       renderQueueDrawer();
       return;
     }
     const rawTracks = await res.json();
-    if (seq !== radioFetchSeq && unplayedCount >= 8) {
-      return;
-    }
+    if (seq !== radioFetchSeq) return;
 
     const existingIds = new Set([
       seedId,
@@ -2970,6 +3069,9 @@ async function loadRadioQueue(seedId, options = {}) {
       }
     }
 
+    // A newer refill/seed request superseded this one while the fallback ran.
+    if (seq !== radioFetchSeq) return;
+
     if (append) {
       const validExisting = state.radioQueue.filter(t => !isTrackRecentlyPlayed(t));
       state.radioQueue = [...validExisting, ...incoming];
@@ -3003,6 +3105,7 @@ async function loadRadioQueue(seedId, options = {}) {
     renderQueueDrawer();
   } catch (err) {
     console.warn('[Automix error]:', err);
+    if (seq !== radioFetchSeq) return;
     state.radioLoading = false;
     saveRadioQueueToStorage();
     renderQueueDrawer();
@@ -3474,6 +3577,7 @@ function toggleLike(track) {
   if (typeof refreshWrappedSummary === 'function') refreshWrappedSummary();
   renderLikedTracks();
   renderPersonalizedHomeFeed();
+  trackRecsEvent(willLike ? 'like' : 'unlike', track, 'player');
 
   const isLiked = state.likedTracks.some(t => t && typeof t === 'object' && t.id === track.id);
   if (state.currentTrack && state.currentTrack.id === track.id) {
@@ -5292,7 +5396,9 @@ function setupEventListeners() {
     if (!card) return;
     const recId = card.dataset.recId;
     if (recId && recommendedTracksById.has(recId)) {
-      playTrack(recommendedTracksById.get(recId), { startRadio: true });
+      const recTrack = recommendedTracksById.get(recId);
+      trackRecsEvent('click', recTrack, card.dataset.recFacet || 'home');
+      playTrack(recTrack, { startRadio: true });
       return;
     }
     const query = card.dataset.query
@@ -5750,7 +5856,8 @@ function setupEventListeners() {
 
   // Radio Regenerate Queue Button
   $('btn-refill-radio')?.addEventListener('click', () => {
-    if (state.radioLoading) return;
+    // A forced regenerate intentionally supersedes any in-flight queue fetch;
+    // loadRadioQueue's sequence guard discards the older response.
     const seedId = state.currentTrack?.id
       || (Array.isArray(state.featuredTracks) && state.featuredTracks[0]?.id)
       || HERO_SLIDES[1].id;
@@ -6371,7 +6478,8 @@ window.songBuddyControls = {
       openAccessibleModal(overlay, $('btn-close-lyrics-overlay'));
       state.lyrics.isOpen = true;
     }
-  }
+  },
+  closeQueueDrawer: () => closeQueueDrawer()
 };
 
 // Start application when DOM is ready
@@ -6737,10 +6845,23 @@ async function runPlaylistSmartShuffle() {
     const resp = await fetch(apiUrl('/api/recommendations'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ history_ids: seedIds, liked_artists: seedArtists })
+      body: JSON.stringify({
+        history_ids: seedIds,
+        liked_artists: seedArtists,
+        recent_tracks: pl.tracks.slice(0, 20).map(t => ({
+          id: typeof t.id === 'string' ? t.id.slice(0, 64) : undefined,
+          title: typeof t.title === 'string' ? t.title.slice(0, 300) : undefined,
+          artist: typeof t.artist === 'string' ? t.artist.slice(0, 200) : undefined
+        })),
+        facet: 'smart_shuffle',
+        profile_id: getRecsProfileId()
+      })
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const recs = await resp.json();
+    if (Array.isArray(recs)) {
+      recs.forEach(r => { if (r && r.id) recommendedTracksById.set(String(r.id), r); });
+    }
     const combined = [...pl.tracks];
     if (Array.isArray(recs) && recs.length > 0) {
       recs.slice(0, 8).forEach((r, i) => {

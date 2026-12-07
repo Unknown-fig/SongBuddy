@@ -17,16 +17,31 @@ Deconstructed from Spotify's production recommendation pipeline:
 
 import os
 import re
+import json
 import time
 import math
 import random
 import base64
+import hashlib
 import logging
 import threading
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional, Tuple, Set
 import requests
 import yt_dlp
+
+from recs_rank import (
+    EMPTY_FEEDBACK,
+    FACETS,
+    FACET_WEIGHTS,
+    FeedbackStore,
+    TasteProfile,
+    build_explanation,
+    build_profile,
+    primary_artist,
+    score_candidate,
+    select_ranked,
+)
 
 try:
     from config import SPOTIPY_CLIENT_ID, SPOTIPY_CLIENT_SECRET
@@ -124,6 +139,27 @@ def is_blatant_western_track(title: str, artist: str) -> bool:
         if wa in clean_art or wa in clean_text:
             return True
     return False
+
+
+# Long-form radio rips and compilation uploads pollute related-track results.
+LOW_QUALITY_TITLE_RE = re.compile(
+    r"\b(full\s+album|jukebox|non[\s-]?stop|all\s+songs|video\s+songs|audio\s+songs"
+    r"|hit\s+songs?|top\s+\d+\s+songs?|best\s+of\b.{0,40}\bsongs?|mega\s+mix|mashup|medley"
+    r"|song\s+collection|songs?\s+collection|\d+\s*hours?)\b",
+    re.IGNORECASE,
+)
+MAX_TRACK_DURATION_SECONDS = 900
+
+
+def is_low_quality_candidate(title: str, duration: Any = 0) -> bool:
+    """Rejects full-album uploads, hour-long compilations and radio rips."""
+    try:
+        seconds = int(duration or 0)
+    except (TypeError, ValueError):
+        seconds = 0
+    if seconds > MAX_TRACK_DURATION_SECONDS:
+        return True
+    return bool(LOW_QUALITY_TITLE_RE.search(title or ""))
 
 
 # ============================================================================
@@ -392,9 +428,16 @@ class RecommendationEngine:
         self._cache: Dict[str, Dict[str, Any]] = {}
         self._cache_ttl = 3600  # 1 hour cache per seed
 
+        # Per-profile feed cache: facet + taste signature -> short-lived view.
+        self._profile_cache: Dict[str, Dict[str, Any]] = {}
+        self._profile_cache_lock = threading.RLock()
+        self._profile_cache_ttl = 600  # 10 minutes
+        self._profile_cache_max = 128
+
         # Core ML Subsystems
         self.annoy_index = AnnoyIndexSimulator(n_trees=6)
         self.bandit = BaRTContextualBandit()
+        self.feedback_store = FeedbackStore()
         self._seed_acoustic_catalog()
 
     def _seed_acoustic_catalog(self):
@@ -511,6 +554,9 @@ class RecommendationEngine:
             artist = (track.get("artist") or "Unknown").strip().lower()
 
             if not track_id or track_id in exclude_set:
+                continue
+
+            if is_low_quality_candidate(title, track.get("duration")):
                 continue
 
             # When seed track is Indian, filter out blatant Western English pop songs
@@ -744,6 +790,215 @@ class RecommendationEngine:
 
         # Apply deduplication and diversity enforcement
         return self._filter_and_diversify(raw_candidates, exclude_ids, limit=limit, is_indian=is_indian)
+
+    def recommend_for_profile(
+        self,
+        history_ids: Optional[List[str]] = None,
+        liked_artists: Optional[List[str]] = None,
+        limit: int = 12,
+        recent_tracks: Optional[List[Dict[str, Any]]] = None,
+        facet: str = "home",
+        profile_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Facet-scoped, explained feed builder.
+
+        Accepts the listener's recent history, liked artists and (optionally)
+        recent track metadata, plus a surface facet and an opaque profile id used
+        to look up learned affinity. Every returned item carries a score, a
+        signal breakdown and a recsplanation. Never raises on empty input.
+        """
+        history_ids = [str(x).strip() for x in (history_ids or []) if str(x).strip()][:50]
+        artists_clean = [str(a).strip() for a in (liked_artists or []) if str(a).strip()][:20]
+        recent_clean = [t for t in (recent_tracks or []) if isinstance(t, dict)][:50]
+        facet = facet if facet in FACETS else "home"
+        profile_key = profile_id or "anonymous"
+
+        exclude_set = set(history_ids)
+        context = self.bandit.get_context_weights(profile_key)
+        feedback = self.feedback_store.snapshot(profile_key) if profile_id else dict(EMPTY_FEEDBACK)
+
+        signature = "|".join([
+            facet,
+            str(limit),
+            profile_key,
+            context["time_of_day"],
+            str(context["exploration_rate"]),
+            ",".join(sorted(history_ids)),
+            ",".join(sorted(a.lower() for a in artists_clean)),
+            ",".join(sorted(f"{t.get('id') or ''}:{t.get('artist') or ''}" for t in recent_clean)),
+        ])
+        cache_key = hashlib.sha1(signature.encode("utf-8")).hexdigest()
+        with self._profile_cache_lock:
+            cached = self._profile_cache.get(cache_key)
+            if cached and (time.time() - cached["timestamp"]) < self._profile_cache_ttl:
+                return [dict(item) for item in cached["items"]]
+
+        # Seed pool: liked artists first, then artists the listener recently
+        # reinforced through plays/likes, then artists from recent tracks.
+        seed_artists: List[str] = []
+        seen_seeds: Set[str] = set()
+
+        def add_seed(raw: str) -> None:
+            name = primary_artist(raw)
+            key = name.lower()
+            if name and key not in seen_seeds and len(seed_artists) < 4:
+                seen_seeds.add(key)
+                seed_artists.append(name)
+
+        for artist in artists_clean:
+            add_seed(artist)
+        if profile_id:
+            for learned, _score in self.feedback_store.top_artists(profile_key, limit=3):
+                add_seed(learned)
+        if not seed_artists:
+            for track in recent_clean:
+                add_seed(str(track.get("artist") or ""))
+
+        candidates: List[Dict[str, Any]] = []
+        seen_ids: Set[str] = set()
+
+        def append_candidate(item: Dict[str, Any]):
+            tid = str(item.get("id") or "").strip()
+            if not tid or tid in exclude_set or tid in seen_ids:
+                return
+            title = item.get("title") or "Unknown Track"
+            if is_low_quality_candidate(title, item.get("duration")):
+                return
+            seen_ids.add(tid)
+            dur = int(item.get("duration") or 210)
+            candidates.append({
+                "id": tid,
+                "title": title,
+                "artist": item.get("artist") or "Unknown Artist",
+                "thumbnail": item.get("thumbnail") or f"https://i.ytimg.com/vi/{tid}/hqdefault.jpg",
+                "duration": dur,
+                "duration_formatted": item.get("duration_formatted") or format_duration(dur),
+                "source": item.get("source") or "recommender",
+            })
+
+        # 1. Catalog retrieval across the whole seed pool (not just two artists).
+        for seed_artist in seed_artists:
+            matched_catalog = [
+                meta for meta in self.annoy_index.metadata.values()
+                if seed_artist.lower() in (meta.get("artist") or "").lower()
+            ]
+            for meta in matched_catalog:
+                append_candidate({**meta, "duration": 210, "source": "annoy_artist_match"})
+
+        # 2. Live retrieval for the two strongest seeds only: network calls stay
+        #    bounded so a request never fans out into six provider hits.
+        for seed_artist in seed_artists[:2]:
+            if len(candidates) >= limit * 2:
+                break
+            live_recs = self.get_recommendations(
+                title="",
+                artist=seed_artist,
+                exclude_ids=list(exclude_set | seen_ids),
+                limit=limit,
+            )
+            for rec in live_recs:
+                append_candidate(rec)
+
+        # 3. Backfill from the acoustic index so the pool always has depth.
+        if len(candidates) < limit:
+            is_indian_seed = any(is_indian_hindi_track("", a) for a in artists_clean)
+            query_vec = AcousticVector(
+                energy=0.65 if is_indian_seed else 0.58,
+                valence=0.60,
+                danceability=0.68,
+                acousticness=0.35,
+            )
+            for tid, _sim in self.annoy_index.query(query_vec, k=16):
+                meta = self.annoy_index.metadata.get(tid)
+                if meta:
+                    append_candidate({**meta, "duration": 210, "source": "annoy_nearest_neighbors"})
+
+        profile = build_profile(
+            liked_artists=artists_clean,
+            recent_tracks=recent_clean,
+            history_ids=history_ids,
+            feedback=feedback,
+            exploration=context["exploration_rate"],
+            catalog_meta=self.annoy_index.metadata,
+            catalog_vectors=self.annoy_index.vectors,
+            is_indian_track=is_indian_hindi_track,
+        )
+        prefer_indian = profile.indian_ratio >= 0.6
+
+        scored: List[Tuple[Dict[str, Any], float, Dict[str, float]]] = []
+        for index, candidate in enumerate(candidates):
+            vector = self.annoy_index.vectors.get(candidate["id"])
+            candidate_is_indian = is_indian_hindi_track(candidate["title"], candidate["artist"])
+            score, signals = score_candidate(
+                candidate,
+                rank=index,
+                profile=profile,
+                facet=facet,
+                catalog_vector=vector,
+                is_indian=candidate_is_indian,
+            )
+            # Language preference is a soft nudge, not a hard cut: a mixed
+            # library still gets its Western tracks, just below the desi ones.
+            if prefer_indian:
+                if is_blatant_western_track(candidate["title"], candidate["artist"]):
+                    score = round(score - 0.12, 6)
+                elif candidate_is_indian:
+                    score = round(score + 0.08, 6)
+            # Discovery surfaces deliberately de-rank artists already in the
+            # seed set, mirroring how Discover Weekly avoids the known rotation.
+            if facet == "discover":
+                score = round(score - 0.25 * profile.artist_affinity(candidate["artist"]), 6)
+            scored.append((candidate, score, signals))
+
+        selected = select_ranked(scored, limit=limit, max_per_artist=2)
+        if not selected:
+            selected = [(cand, score, signals) for cand, score, signals in scored[:limit]]
+
+        results: List[Dict[str, Any]] = []
+        seen_result_artists: Set[str] = set()
+        for candidate, score, signals in selected:
+            explanation = build_explanation(candidate, signals, facet)
+            artist_key = primary_artist(candidate["artist"]).lower()
+            if explanation["type"] == "artist_affinity" and artist_key in seen_result_artists:
+                explanation = {
+                    "type": "artist_affinity",
+                    "text": "More from this artist",
+                    "fact": "same artist, different track",
+                }
+            if artist_key:
+                seen_result_artists.add(artist_key)
+            results.append({
+                **candidate,
+                "score": score,
+                "signals": signals,
+                "why": explanation["text"],
+                "recsplanation": explanation,
+            })
+
+        with self._profile_cache_lock:
+            self._profile_cache[cache_key] = {"timestamp": time.time(), "items": results}
+            if len(self._profile_cache) > self._profile_cache_max:
+                oldest = min(self._profile_cache.items(), key=lambda kv: kv[1]["timestamp"])[0]
+                self._profile_cache.pop(oldest, None)
+
+        return [dict(item) for item in results]
+
+    # ---------------------------------------------------------
+    # Telemetry loop (impressions, clicks, plays, skips, likes)
+    # ---------------------------------------------------------
+    def record_feedback_events(self, profile_id: str, events: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Stores listening telemetry and invalidates the profile's feed cache."""
+        snapshot = self.feedback_store.record(profile_id, events)
+        scored_actions = {"like", "unlike", "skip", "complete", "dislike", "play"}
+        if any(str(e.get("action") or "").lower() in scored_actions for e in events):
+            with self._profile_cache_lock:
+                self._profile_cache.clear()
+        return snapshot
+
+    def get_feedback_snapshot(self, profile_id: str) -> Dict[str, Any]:
+        return self.feedback_store.snapshot(profile_id)
+
 
     # ---------------------------------------------------------
     # 5. Flagship Personalized Mixes: Daily Mix 1-6 & Discover Weekly

@@ -1,6 +1,6 @@
 import re
-from typing import Optional
-from pydantic import BaseModel, Field, field_validator
+from typing import List, Optional
+from pydantic import BaseModel, Field, StrictStr, field_validator
 
 class SearchQueryValidator(BaseModel):
     q: str = Field(..., min_length=1, max_length=200)
@@ -43,3 +43,107 @@ class UserCredentialsValidator(BaseModel):
         if not any(c.isdigit() for c in v):
             raise ValueError("Password must contain at least one number.")
         return v
+
+
+FEEDBACK_ACTIONS = {
+    "impression", "click", "play", "complete", "skip", "like", "unlike", "dislike",
+}
+FEEDBACK_FACETS = {"home", "radio", "smart_shuffle", "discover", "player"}
+
+
+def _sanitize_text(value: str) -> str:
+    return re.sub(r'[\x00-\x1f<>"\']', "", value.strip())
+
+
+class RecentTrackValidator(BaseModel):
+    id: Optional[StrictStr] = Field(default=None, max_length=64)
+    title: Optional[StrictStr] = Field(default=None, max_length=300)
+    artist: Optional[StrictStr] = Field(default=None, max_length=200)
+
+    @field_validator("id", "title", "artist")
+    @classmethod
+    def sanitize_fields(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return _sanitize_text(v) or None
+
+
+class RecommendationProfileValidator(BaseModel):
+    history_ids: List[StrictStr] = Field(default_factory=list, max_length=50)
+    liked_artists: List[StrictStr] = Field(default_factory=list, max_length=20)
+    recent_tracks: List[RecentTrackValidator] = Field(default_factory=list, max_length=50)
+    facet: Optional[StrictStr] = Field(default="home", max_length=32)
+    profile_id: Optional[StrictStr] = Field(default=None, max_length=128)
+
+    @field_validator("history_ids")
+    @classmethod
+    def validate_history_ids(cls, items: List[str]) -> List[str]:
+        cleaned: List[str] = []
+        for raw in items:
+            s = re.sub(r'[\x00-\x1f<>]', "", raw.strip())
+            if not s or len(s) > 64:
+                raise ValueError("Each history_id must be 1..64 valid characters.")
+            cleaned.append(s)
+        return cleaned
+
+    @field_validator("liked_artists")
+    @classmethod
+    def validate_liked_artists(cls, items: List[str]) -> List[str]:
+        cleaned: List[str] = []
+        for raw in items:
+            s = re.sub(r'[\x00-\x1f<>]', "", raw.strip())
+            if not s or len(s) > 100:
+                raise ValueError("Each liked_artist must be 1..100 valid characters.")
+            cleaned.append(s)
+        return cleaned
+
+    @field_validator("facet")
+    @classmethod
+    def validate_facet(cls, value: Optional[str]) -> str:
+        cleaned = re.sub(r"[^a-z_]", "", (value or "home").lower())
+        return cleaned if cleaned in FEEDBACK_FACETS - {"player"} else "home"
+
+    @field_validator("profile_id")
+    @classmethod
+    def validate_profile_id(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = re.sub(r"[^A-Za-z0-9_.:-]", "", value.strip())
+        return cleaned[:128] or None
+
+
+class FeedbackEventValidator(BaseModel):
+    track_id: Optional[StrictStr] = Field(default=None, max_length=64)
+    artist: Optional[StrictStr] = Field(default=None, max_length=200)
+    action: StrictStr
+    position: Optional[int] = Field(default=None, ge=0, le=1000)
+    facet: Optional[StrictStr] = Field(default="home", max_length=32)
+    listen_seconds: Optional[float] = Field(default=None, ge=0, le=86400)
+
+    @field_validator("track_id", "artist", "facet")
+    @classmethod
+    def sanitize_fields(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return _sanitize_text(v) or None
+
+    @field_validator("action")
+    @classmethod
+    def validate_action(cls, value: str) -> str:
+        cleaned = re.sub(r"[^a-z_]", "", (value or "").lower())
+        if cleaned not in FEEDBACK_ACTIONS:
+            raise ValueError(f"action must be one of: {', '.join(sorted(FEEDBACK_ACTIONS))}")
+        return cleaned
+
+
+class FeedbackRequestValidator(BaseModel):
+    profile_id: StrictStr = Field(..., min_length=1, max_length=128)
+    events: List[FeedbackEventValidator] = Field(default_factory=list, max_length=50)
+
+    @field_validator("profile_id")
+    @classmethod
+    def validate_profile_id(cls, value: str) -> str:
+        cleaned = re.sub(r"[^A-Za-z0-9_.:-]", "", value.strip())
+        if not cleaned:
+            raise ValueError("profile_id must contain at least one valid character.")
+        return cleaned[:128]

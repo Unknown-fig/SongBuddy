@@ -148,8 +148,8 @@
 
       App.addListener('backButton', ({ canGoBack }) => {
         // 1. Close Lyrics view if open
-        const lyricsModal = document.getElementById('lyrics-drawer') || document.querySelector('.lyrics-panel.active');
-        if (lyricsModal && (lyricsModal.classList.contains('active') || lyricsModal.classList.contains('open'))) {
+        const lyricsOverlay = document.getElementById('lyrics-overlay');
+        if (lyricsOverlay && !lyricsOverlay.classList.contains('hidden')) {
           if (window.songBuddyControls && window.songBuddyControls.toggleLyrics) {
             window.songBuddyControls.toggleLyrics();
             return;
@@ -164,9 +164,14 @@
         }
 
         // 3. Close mobile queue drawer if open
-        const queueDrawer = document.getElementById('queue-drawer');
-        if (queueDrawer && queueDrawer.classList.contains('active')) {
-          queueDrawer.classList.remove('active');
+        const queueOverlay = document.getElementById('queue-drawer-overlay');
+        if (queueOverlay && !queueOverlay.classList.contains('hidden')) {
+          if (window.songBuddyControls && window.songBuddyControls.closeQueueDrawer) {
+            window.songBuddyControls.closeQueueDrawer();
+          } else {
+            queueOverlay.classList.add('hidden');
+            queueOverlay.setAttribute('aria-hidden', 'true');
+          }
           return;
         }
 

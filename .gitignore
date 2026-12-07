@@ -45,3 +45,10 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+
+# Recommendation telemetry state (runtime, per-deployment)
+recs_feedback.json
+
+# Brag video build artifacts
+brag-output/
+brag-output-*/

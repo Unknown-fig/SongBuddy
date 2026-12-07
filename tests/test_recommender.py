@@ -1,9 +1,58 @@
-"""
+﻿"""
 Unit tests for SongBuddy Recommendation Engine (recommender.py) and its API / MCP interfaces.
 """
+import io
+import json
+
 import pytest
-from recommender import RecommendationEngine, recommendation_engine, is_indian_hindi_track
+
+from recommender import (
+    AcousticVector,
+    AnnoyIndexSimulator,
+    BaRTContextualBandit,
+    RecommendationEngine,
+    is_blatant_western_track,
+    is_indian_hindi_track,
+    recommendation_engine,
+)
+from recs_rank import FeedbackStore, build_explanation, select_ranked
 from mcp_server import get_similar_tracks
+
+
+def _invoke_handler_post(handler_cls, path: str, body_obj, client_ip: str = "127.0.0.1"):
+    """Calls do_POST on a stub handler and returns (status, headers, decoded body)."""
+    raw_body = json.dumps(body_obj).encode("utf-8") if not isinstance(body_obj, (bytes, bytearray)) else body_obj
+    out_buf = io.BytesIO()
+
+    class DummyHandler(handler_cls):
+        def __init__(self):
+            self.path = path
+            self.headers = {"Content-Length": str(len(raw_body)), "Content-Type": "application/json"}
+            self.rfile = io.BytesIO(raw_body)
+            self.wfile = out_buf
+            self.client_address = (client_ip, 55555)
+            self.requestline = f"POST {path} HTTP/1.1"
+            self.request_version = "HTTP/1.1"
+            self.command = "POST"
+            self._status = None
+            self._resp_headers = {}
+
+        def send_response(self, code, message=None):
+            self._status = code
+
+        def send_header(self, keyword, value):
+            self._resp_headers[keyword] = value
+
+        def end_headers(self):
+            pass
+
+        def get_client_ip(self):
+            return client_ip
+
+    h = DummyHandler()
+    h.do_POST()
+    payload = out_buf.getvalue().decode("utf-8")
+    return h._status, h._resp_headers, json.loads(payload) if payload else None
 
 def test_clean_title():
     engine = RecommendationEngine()
@@ -312,3 +361,191 @@ def test_get_daylist_and_dayparting():
 
 
 
+
+@pytest.mark.unit
+def test_vercel_entrypoint_post_recommendations(monkeypatch):
+    import api.index as vercel_api
+    monkeypatch.setattr(recommendation_engine, "get_recommendations", lambda **kw: [])
+
+    status, _, data = _invoke_handler_post(
+        vercel_api.handler,
+        "/api/index.py?__path__=/api/recommendations",
+        {"history_ids": ["4NRXx6U8ABQ"], "liked_artists": ["The Weeknd"]},
+    )
+    assert status == 200
+    assert isinstance(data, list) and len(data) > 0
+    assert all(t["id"] != "4NRXx6U8ABQ" for t in data)
+
+
+# ============================================================================
+# Ranking, recsplanation and feedback loop
+# ============================================================================
+def test_profile_recommendations_carry_explanations(monkeypatch):
+    engine = RecommendationEngine()
+    monkeypatch.setattr(engine, "get_recommendations", lambda **kw: [])
+
+    recs = engine.recommend_for_profile(
+        history_ids=["4NRXx6U8ABQ"],
+        liked_artists=["The Weeknd", "Arijit Singh"],
+        recent_tracks=[
+            {"id": "4NRXx6U8ABQ", "title": "Blinding Lights", "artist": "The Weeknd"},
+            {"id": "Umqb9KENgmk", "title": "Tum Hi Ho", "artist": "Arijit Singh"},
+        ],
+        limit=6,
+        facet="home",
+        profile_id="p_explain",
+    )
+
+    assert len(recs) > 0
+    assert all(r["id"] != "4NRXx6U8ABQ" for r in recs)
+    for rec in recs:
+        assert {"id", "title", "artist", "why", "recsplanation", "signals", "score"} <= set(rec.keys())
+        assert isinstance(rec["why"], str) and rec["why"]
+        assert rec["recsplanation"]["type"] in {
+            "artist_affinity", "repeat_affinity", "sound_match", "exploration", "recent_rotation"
+        }
+        assert set(rec["signals"].keys()) == {"affinity", "taste", "novelty", "feedback", "source", "position"}
+    scores = [r["score"] for r in recs]
+    assert scores == sorted(scores, reverse=True)
+
+
+def test_explanation_prefers_dominant_signal():
+    signals = {"affinity": 0.9, "taste": 0.6, "novelty": 0.1, "feedback": 0.0, "source": 0.9, "position": 1.0}
+    explanation = build_explanation({"artist": "Arijit Singh, Pritam"}, signals, "home")
+    assert explanation["type"] == "artist_affinity"
+    assert "Arijit Singh" in explanation["text"]
+
+    explore = build_explanation(
+        {"artist": "New Artist"},
+        {"affinity": 0.0, "taste": 0.5, "novelty": 0.95, "feedback": 0.0, "source": 0.8, "position": 0.5},
+        "discover",
+    )
+    assert explore["type"] == "exploration"
+
+
+def test_select_ranked_caps_artists_then_backfills():
+    scored = [
+        ({"id": "a1", "artist": "Drake"}, 0.9, {}),
+        ({"id": "a2", "artist": "Drake"}, 0.8, {}),
+        ({"id": "a3", "artist": "Drake"}, 0.7, {}),
+        ({"id": "b1", "artist": "Future"}, 0.6, {}),
+    ]
+    selected = select_ranked(scored, limit=4, max_per_artist=2)
+    ids = [entry[0]["id"] for entry in selected]
+    assert len(ids) == 4
+    assert ids.count("a1") + ids.count("a2") + ids.count("a3") == 3  # backfilled after the cap pass
+    assert ids[0] == "a1"
+    assert [entry[1] for entry in selected] == sorted([entry[1] for entry in selected], reverse=True)
+
+
+def test_feedback_store_affinity_and_persistence(tmp_path):
+    path = tmp_path / "recs_feedback.json"
+    store = FeedbackStore(path=path)
+    store.record("p1", [{"action": "like", "artist": "Arijit Singh", "track_id": "track_a"}])
+
+    snapshot = store.snapshot("p1")
+    assert snapshot["artists"]["arijit singh"] > 0
+    assert snapshot["tracks"]["track_a"] > 0
+    assert snapshot["counts"]["like"] == 1
+
+    reloaded = FeedbackStore(path=path)
+    assert reloaded.snapshot("p1")["artists"]["arijit singh"] == snapshot["artists"]["arijit singh"]
+
+    store.record("p1", [{"action": "skip", "artist": "Arijit Singh"}])
+    assert store.snapshot("p1")["artists"]["arijit singh"] < snapshot["artists"]["arijit singh"]
+    assert store.top_artists("p1")[0][0] == "arijit singh"
+
+
+def test_feedback_seeds_recommendations(monkeypatch, tmp_path):
+    engine = RecommendationEngine()
+    engine.feedback_store = FeedbackStore(path=tmp_path / "fb.json")
+    monkeypatch.setattr(engine, "get_recommendations", lambda **kw: [])
+
+    for _ in range(3):
+        engine.feedback_store.record("p9", [{"action": "like", "artist": "Arijit Singh"}])
+
+    recs = engine.recommend_for_profile([], [], limit=4, facet="home", profile_id="p9")
+    assert len(recs) > 0
+    assert all("Arijit Singh" in rec["artist"] for rec in recs[:2])
+    assert recs[0]["signals"]["affinity"] >= 0.5
+    assert recs[0]["why"].startswith("Because you listen to")
+
+
+@pytest.mark.unit
+def test_feedback_endpoint_records_and_validates(monkeypatch, tmp_path):
+    from server import SongBuddyHandler
+    store = FeedbackStore(path=tmp_path / "api_feedback.json")
+    monkeypatch.setattr(recommendation_engine, "feedback_store", store)
+
+    status, _, data = _invoke_handler_post(
+        SongBuddyHandler,
+        "/api/feedback",
+        {
+            "profile_id": "p_api",
+            "events": [
+                {"action": "click", "track_id": "abc123", "artist": "Arijit Singh", "facet": "home"},
+                {"action": "like", "track_id": "abc123", "artist": "Arijit Singh", "facet": "home"},
+            ],
+        },
+    )
+    assert status == 200
+    assert data["accepted"] == 2
+    assert data["counts"]["click"] == 1
+    assert ["arijit singh", 1.15] == data["artists"][0]
+
+    bad_action, _, _ = _invoke_handler_post(
+        SongBuddyHandler,
+        "/api/feedback",
+        {"profile_id": "p_api", "events": [{"action": "teleport", "track_id": "abc123"}]},
+    )
+    assert bad_action == 400
+
+    missing_profile, _, _ = _invoke_handler_post(
+        SongBuddyHandler,
+        "/api/feedback",
+        {"events": [{"action": "click", "track_id": "abc123"}]},
+    )
+    assert missing_profile == 400
+
+
+@pytest.mark.unit
+def test_recommendations_accept_facet_and_recent_tracks(monkeypatch, tmp_path):
+    from server import SongBuddyHandler
+    store = FeedbackStore(path=tmp_path / "facet_feedback.json")
+    monkeypatch.setattr(recommendation_engine, "feedback_store", store)
+    monkeypatch.setattr(recommendation_engine, "get_recommendations", lambda **kw: [])
+
+    status, _, data = _invoke_handler_post(
+        SongBuddyHandler,
+        "/api/recommendations",
+        {
+            "history_ids": ["4NRXx6U8ABQ"],
+            "liked_artists": ["Arijit Singh"],
+            "recent_tracks": [{"id": "Umqb9KENgmk", "title": "Tum Hi Ho", "artist": "Arijit Singh"}],
+            "facet": "discover",
+            "profile_id": "p_facet",
+        },
+    )
+    assert status == 200
+    assert isinstance(data, list) and len(data) > 0
+    assert all("why" in item and "signals" in item for item in data)
+
+    bad_recent, _, _ = _invoke_handler_post(
+        SongBuddyHandler,
+        "/api/recommendations",
+        {"history_ids": [], "liked_artists": [], "recent_tracks": ["not-an-object"]},
+    )
+    assert bad_recent == 400
+
+
+def test_low_quality_candidates_are_filtered():
+    engine = RecommendationEngine()
+    tracks = [
+        {"id": "good", "title": "Kesariya", "artist": "Arijit Singh", "duration": 268},
+        {"id": "long", "title": "Best of Arijit Singh", "artist": "T-Series", "duration": 10800},
+        {"id": "comp", "title": "Arijit Singh Full Album Jukebox", "artist": "T-Series", "duration": 240},
+        {"id": "mash", "title": "Arijit Singh Hit Songs 2026 | Best Bollywood Mashup | Collection", "artist": "Nikhil", "duration": 588},
+        {"id": "hours", "title": "Non-Stop Bollywood Hits 3 Hours", "artist": "T-Series", "duration": 300},
+    ]
+    filtered = engine._filter_and_diversify(tracks, limit=5)
+    assert [t["id"] for t in filtered] == ["good"]

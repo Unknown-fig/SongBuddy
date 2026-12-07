@@ -35,7 +35,9 @@ from validators import (
     SearchQueryValidator,
     VideoIDValidator,
     LyricsQueryValidator,
-    UserCredentialsValidator
+    UserCredentialsValidator,
+    RecommendationProfileValidator,
+    FeedbackRequestValidator
 )
 from rate_limiter import AdvancedRateLimiter
 from library_store import library_store
@@ -1854,7 +1856,13 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             return
 
         if os.getenv("ENVIRONMENT") != "test":
-            allowed, rate_info = RATE_LIMITER.is_allowed(client_ip, endpoint="api_auth")
+            if path == "/api/recommendations":
+                rl_endpoint = "api_recommendations"
+            elif path == "/api/feedback":
+                rl_endpoint = "api_feedback"
+            else:
+                rl_endpoint = "api_auth"
+            allowed, rate_info = RATE_LIMITER.is_allowed(client_ip, endpoint=rl_endpoint)
             if not allowed:
                 self.send_response(429)
                 self.send_header("Retry-After", str(rate_info.get("retry_after", 60)))
@@ -1867,6 +1875,58 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             post_data = json.loads(body_bytes.decode("utf-8"))
         except Exception:
             self.send_json_error(400, "Invalid JSON body.")
+            return
+
+        # Profile-scoped feed builder: returns a bare array with score/why/signals
+        # per item so the client can render recsplanations inline.
+        if path == "/api/recommendations":
+            try:
+                validator = RecommendationProfileValidator(**post_data)
+            except ValidationError as ve:
+                errors = [e["msg"] for e in ve.errors()]
+                self.send_json_error(400, f"Validation error: {'; '.join(errors)}")
+                return
+
+            try:
+                tracks = recommendation_engine.recommend_for_profile(
+                    history_ids=validator.history_ids,
+                    liked_artists=validator.liked_artists,
+                    limit=12,
+                    recent_tracks=[t.model_dump() for t in validator.recent_tracks],
+                    facet=validator.facet or "home",
+                    profile_id=validator.profile_id,
+                )
+                self.send_json_response(tracks)
+            except Exception as e:
+                logger.error(f"Profile recommendation failure: {e}")
+                self.send_json_error(500, "Recommendation generation failure.")
+            return
+
+        # Batched listening telemetry (impression/click/play/complete/skip/like).
+        if path == "/api/feedback":
+            try:
+                validator = FeedbackRequestValidator(**post_data)
+            except ValidationError as ve:
+                errors = [e["msg"] for e in ve.errors()]
+                self.send_json_error(400, f"Validation error: {'; '.join(errors)}")
+                return
+
+            try:
+                snapshot = recommendation_engine.record_feedback_events(
+                    validator.profile_id,
+                    [event.model_dump() for event in validator.events],
+                )
+                self.send_json_response({
+                    "accepted": snapshot.get("accepted", 0),
+                    "profile_id": snapshot.get("profile_id"),
+                    "counts": snapshot.get("counts", {}),
+                    "artists": recommendation_engine.feedback_store.top_artists(
+                        validator.profile_id, limit=12
+                    ),
+                })
+            except Exception as e:
+                logger.error(f"Feedback ingestion failure: {e}")
+                self.send_json_error(500, "Feedback ingestion failure.")
             return
 
         if path == "/api/auth/register":
@@ -2278,7 +2338,7 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             "/api/share/mint", "/api/share/resolve", "/api/recommendations",
             "/api/recommendations/daily-mixes", "/api/recommendations/discover-weekly",
             "/api/recommendations/daylist",
-            "/api/recommendations/feedback", "/api/recommendations/context",
+            "/api/recommendations/feedback", "/api/recommendations/context", "/api/feedback",
             "/api/user/playlists", "/api/user/favorites", "/api/user/history",
             "/api/user/smart-playlists", "/api/import/playlist",
             "/api/social/buddy-feed", "/api/social/buddy-feed/stream", "/api/social/sync", "/api/social/privacy",

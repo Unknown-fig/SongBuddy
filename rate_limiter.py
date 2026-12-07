@@ -31,6 +31,7 @@ class AdvancedRateLimiter:
             "api_radio": {"requests": 60, "window": 60, "burst": 15},
             "api_lyrics": {"requests": 60, "window": 60, "burst": 15},
             "rest_subsonic": {"requests": 300, "window": 60, "burst": 60},
+            "api_feedback": {"requests": 240, "window": 60, "burst": 60},
             "default": {"requests": 120, "window": 60, "burst": 25}
         }
 
