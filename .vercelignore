@@ -1,0 +1,41 @@
+# Secrets, cookies & local env
+.env
+.env.local
+.env.*.local
+cookies.txt
+cookies_b64.txt
+*cookie*.txt
+users.json
+revoked_tokens.json
+
+# VCS, planning & test/verification artifacts
+/.git
+/.github
+/.planning
+.pytest_cache
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+/.coverage
+/htmlcov
+*.log
+/tests
+/tests_e2e
+/verify_phase*.py
+/scripts
+/brag-output
+/brag-output-*
+
+# Non-web runtime folders & caches
+/.venv
+/venv
+node_modules
+/downloads
+/android
+/electron
+/nginx
+/assets
+/dist-desktop
+/firebase.json
+/firestore.rules
