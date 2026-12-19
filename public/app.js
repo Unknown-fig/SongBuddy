@@ -270,10 +270,15 @@ let ytReady = false;
 let isYTActive = false;
 let pendingYTTrack = null;
 let ytProgressInterval = null;
+// True while the backend stream is the chosen transport, so a stream error does
+// not bounce the track back to a YouTube frame that already failed.
+let streamFallbackActive = false;
 
 // YouTube Official Player Audio Driver (100% Genuine Songs, No IP Blocks, Zero Buffer Lag)
 function initYouTubeAudioDriver() {
-  if (ytPlayer && typeof ytPlayer.loadVideoById === 'function') return;
+  // One player instance per page. If the embed never handshakes, the instance
+  // stays a stub and playback routes through /api/stream instead.
+  if (ytPlayer) return;
   if (!window.YT || !window.YT.Player) return;
 
   const playerEl = $('yt-audio-player');
@@ -331,10 +336,14 @@ function onYTPlayerReady() {
 
 function onYTPlayerStateChange(event) {
   // 1 = PLAYING, 2 = PAUSED, 0 = ENDED, 3 = BUFFERING
+  // A frame that was already abandoned can still emit events; ignoring them
+  // keeps it from advancing the queue or overwriting stream progress.
+  if (streamFallbackActive) return;
   if (event.data === 1) {
     state.isPlaying = true;
     updatePlayPauseIcons(true);
     startYTProgressTracker();
+    clearYTFallback();
     enableBackgroundAudioSession();
     if (state.currentTrack) updateMediaSession(state.currentTrack);
   } else if (event.data === 2) {
@@ -376,32 +385,12 @@ function onYTPlayerStateChange(event) {
 
 async function onYTPlayerError(e) {
   console.warn('[YouTube Player Error]:', e && e.data, e);
-  const errorCode = e && e.data;
-  // If video has embed restrictions (101, 150) or is unavailable (100, 2):
-  if ((errorCode === 101 || errorCode === 150 || errorCode === 100 || errorCode === 2) && state.currentTrack) {
-    console.info('[YouTube Embed Restriction] Searching for alternative audio stream...');
-    showToastNotification(`Switching to alternate stream for "${state.currentTrack.title}"...`, 3000);
-    try {
-      const q = `${state.currentTrack.artist} - ${state.currentTrack.title} official audio`;
-      const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(q)}&limit=3`));
-      if (res.ok) {
-        const results = await res.json();
-        const alt = (results || []).find(r => r.id && r.id !== state.currentTrack.id);
-        if (alt && alt.id) {
-          console.log('[Failover to alt track]:', alt.id);
-          state.currentTrack.id = alt.id;
-          if (ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
-            ytPlayer.loadVideoById(alt.id);
-            ytPlayer.playVideo();
-            updatePlayPauseIcons(true);
-            return;
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('[Fallback search error]:', err);
-    }
-  }
+  // 2, 5, 100, 101 and 150 all mean the same thing for this app: the frame will
+  // not deliver this track. The backend stream is not subject to embed policy,
+  // so go there instead of hunting for another embeddable copy.
+  if (!state.currentTrack) return;
+  showToastNotification(`Streaming "${state.currentTrack.title}"...`, 2500);
+  await playViaAudioStream(state.currentTrack, 0);
 }
 
 function updateProgressUI(cur, dur) {
@@ -440,6 +429,78 @@ function stopYTProgressTracker() {
   if (ytProgressInterval) {
     clearInterval(ytProgressInterval);
     ytProgressInterval = null;
+  }
+}
+
+// The YouTube frame only exposes video controls once its embed has actually
+// loaded. A constructed-but-stubbed player is truthy yet lacks loadVideoById,
+// so every `typeof x === 'function'` guard has to be checked together.
+function ytDriverReady() {
+  return !!(ytPlayer
+    && typeof ytPlayer.loadVideoById === 'function'
+    && typeof ytPlayer.playVideo === 'function'
+    && typeof ytPlayer.getPlayerState === 'function');
+}
+
+let ytFallbackTimer = null;
+
+function clearYTFallback() {
+  if (ytFallbackTimer) {
+    clearTimeout(ytFallbackTimer);
+    ytFallbackTimer = null;
+  }
+}
+
+// Watchdog: the embed can sit in BUFFERING forever when its network requests
+// are blocked. Only playback progress proves the frame is alive, so compare the
+// reported position against the value seen when playback was requested.
+function armYTFallback(track, resumeAt) {
+  clearYTFallback();
+  const baseTime = (ytPlayer && typeof ytPlayer.getCurrentTime === 'function')
+    ? (ytPlayer.getCurrentTime() || 0)
+    : 0;
+  ytFallbackTimer = setTimeout(() => {
+    ytFallbackTimer = null;
+    if (!state.currentTrack || state.currentTrack.id !== track.id) return;
+    const frameTime = (ytPlayer && typeof ytPlayer.getCurrentTime === 'function')
+      ? (ytPlayer.getCurrentTime() || 0)
+      : 0;
+    if (frameTime > baseTime + 0.5) return;
+    console.info('[Playback] YouTube frame made no progress; using the backend stream.');
+    playViaAudioStream(track, resumeAt);
+  }, 7000);
+}
+
+// Backend stream path: /api/stream serves ranged audio bytes, so it works even
+// when the YouTube embed is blocked, restricted or still warming up.
+async function playViaAudioStream(track, resumeAt = 0) {
+  clearYTFallback();
+  isYTActive = false;
+  streamFallbackActive = true;
+  pendingYTTrack = null;
+  stopYTProgressTracker();
+  if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
+    try { ytPlayer.pauseVideo(); } catch (pauseErr) { console.debug('Player pause warning:', pauseErr); }
+  }
+  if (!audio) return;
+  const streamUrl = track.streamUrl || apiUrl(`/api/stream?id=${encodeURIComponent(track.id)}`);
+  try { audio.pause(); } catch (pauseErr) { console.debug('Audio pause warning:', pauseErr); }
+  audio.src = streamUrl;
+  audio.load();
+  if (resumeAt > 0) {
+    const applyResume = () => {
+      try { audio.currentTime = resumeAt; } catch (seekErr) { console.debug('Resume seek warning:', seekErr); }
+    };
+    if (audio.readyState >= 1) applyResume();
+    else audio.addEventListener('loadedmetadata', applyResume, { once: true });
+  }
+  try {
+    await audio.play();
+    state.isPlaying = true;
+    updatePlayPauseIcons(true);
+  } catch (err) {
+    console.warn('[Audio play exception]:', err);
+    updatePlayPauseIcons(false);
   }
 }
 
@@ -2495,56 +2556,47 @@ async function playTrack(track, options = { startRadio: true }) {
   }
   updateMediaSession(track);
 
-  // Primary: Use YouTube Official Player for 100% genuine song playback (zero bot blocks / zero test sounds)
-  if (track.id && (!track.streamUrl || track.id.length === 11)) {
+  // Primary path: the YouTube iframe player. It only counts as a driver once it
+  // has finished the iframe handshake; an unloaded embed exposes a stub with no
+  // transport methods, and every guard below has to agree on that.
+  const wantsYouTube = !!(track.id && (!track.streamUrl || track.id.length === 11));
+
+  if (wantsYouTube && !ytDriverReady()) {
+    initYouTubeAudioDriver();
+  }
+
+  if (wantsYouTube && ytDriverReady()) {
     isYTActive = true;
+    streamFallbackActive = false;
     if (audio) {
       audio.pause();
       audio.src = '';
     }
-    if (!ytPlayer && window.YT && window.YT.Player) {
-      initYouTubeAudioDriver();
-    }
-    if (ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
-      try {
-        ytPlayer.unMute();
-        ytPlayer.setVolume(state.volume * 100);
-      } catch (e) {
-        console.debug('Player audio level setup warning:', e);
-      }
-      if (resumeAt > 0) {
-        ytPlayer.loadVideoById({ videoId: track.id, startSeconds: resumeAt });
-      } else {
-        ytPlayer.loadVideoById(track.id);
-      }
-      ytPlayer.playVideo();
-      state.isPlaying = true;
-      updatePlayPauseIcons(true);
-      startYTProgressTracker();
-    } else {
-      pendingYTTrack = resumeAt > 0 ? { ...track, _resumeAt: resumeAt } : track;
-    }
-  } else {
-    isYTActive = false;
-    stopYTProgressTracker();
-    if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
-    const streamUrl = track.streamUrl || apiUrl(`/api/stream?id=${encodeURIComponent(track.id)}`);
-    audio.src = streamUrl;
-    audio.load();
-    if (resumeAt > 0) {
-      const applyStreamResume = () => {
-        try { audio.currentTime = resumeAt; } catch (seekErr) { console.debug('Resume seek warning:', seekErr); }
-      };
-      if (audio.readyState >= 1) applyStreamResume();
-      else audio.addEventListener('loadedmetadata', applyStreamResume, { once: true });
-    }
     try {
-      await audio.play();
-      updatePlayPauseIcons(true);
-    } catch (err) {
-      console.warn('[Audio play exception]:', err);
-      updatePlayPauseIcons(false);
+      ytPlayer.unMute();
+      ytPlayer.setVolume(state.volume * 100);
+    } catch (e) {
+      console.debug('Player audio level setup warning:', e);
     }
+    if (resumeAt > 0) {
+      ytPlayer.loadVideoById({ videoId: track.id, startSeconds: resumeAt });
+    } else {
+      ytPlayer.loadVideoById(track.id);
+    }
+    ytPlayer.playVideo();
+    state.isPlaying = true;
+    updatePlayPauseIcons(true);
+    startYTProgressTracker();
+    // If the frame never reaches PLAYING, the watchdog swaps to the stream.
+    armYTFallback(track, resumeAt);
+  } else {
+    // Either the track is not a YouTube id, or the embed never became usable
+    // (blocked network, restricted video, ad scripts blocked). Stream the audio
+    // from the backend so the play button is never a silent no-op.
+    if (wantsYouTube) {
+      console.info('[Playback] YouTube driver not ready; streaming from /api/stream.');
+    }
+    await playViaAudioStream(track, resumeAt);
   }
 
   // Load lyrics asynchronously
@@ -5156,6 +5208,15 @@ function setupAudioListeners() {
   });
   audio.addEventListener('error', () => {
     if (isYTActive) return;
+    if (streamFallbackActive) {
+      // The backend stream was a deliberate choice; booting back to the frame
+      // that already failed would just loop between two dead transports.
+      console.warn('[Stream] Backend stream failed for this track.');
+      showToastNotification('Could not load this stream. Try another track.');
+      updatePlayPauseIcons(false);
+      state.isPlaying = false;
+      return;
+    }
     if (state.currentTrack && state.currentTrack.id && ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
       console.info('[Failover] Native stream unavailable; seamlessly switching to YouTube player engine.');
       isYTActive = true;
