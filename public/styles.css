@@ -7217,6 +7217,23 @@ html.is-capacitor body {
   color: #ef4444;
 }
 
+.sb-permission-btn {
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  padding: 3px 9px;
+  margin-left: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sb-permission-btn:hover {
+  background: rgba(225, 29, 72, 0.08);
+}
+
 .sb-modal-footer {
   padding: 14px 22px;
   background: rgba(0, 0, 0, 0.2);
@@ -9625,6 +9642,18 @@ body.yt-fullscreen-active {
 
 [data-theme="neumorphic"] .sb-quick-presets {
   color: #373a48;
+}
+
+[data-theme="neumorphic"] .sb-test-result.testing {
+  color: #b45309;
+}
+
+[data-theme="neumorphic"] .sb-test-result.success {
+  color: #15803d;
+}
+
+[data-theme="neumorphic"] .sb-test-result.error {
+  color: #be123c;
 }
 
 /* ==========================================================================

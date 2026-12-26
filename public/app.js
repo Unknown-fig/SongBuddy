@@ -2142,7 +2142,7 @@ async function searchMobileMusic(query) {
     if (e.name === 'AbortError') return;
     console.warn('Mobile search error:', e);
     if (statusEl) statusEl.textContent = `Search error — displaying popular tracks:`;
-    fetch('/api/trending')
+    fetch(apiUrl('/api/trending'))
       .then(r => r.json())
       .then(trending => {
         if (Array.isArray(trending) && trending.length) {

@@ -141,6 +141,10 @@ Open your browser at **[http://127.0.0.1:8000/](http://127.0.0.1:8000/)**.
 - Open synchronized lyrics in the player panel or press L. Tap the **Lyrics** button in the bottom player bar or press `L` to view real-time scrolling karaoke lyrics.
 - Keyboard shortcuts include Space (Play/Pause), Ctrl+Right (Next), Ctrl+Left (Previous), L (Lyrics), Q (Queue). `Space` (Play/Pause), `Ctrl+Right` (Next), `Ctrl+Left` (Previous), `L` (Lyrics), `Q` (Queue).
 
+### Android App
+
+The whole web client also ships as an installable Android app in [`mobile/`](mobile/) (Capacitor 9.2.1 wrapper around `public/`), locked to the Editorial Light theme. The app talks to `server.py`: use `http://10.0.2.2:8000` on the Android emulator (or `adb reverse tcp:8000 tcp:8000` with `http://127.0.0.1:8000` if `10.0.2.2` is unreachable), or your computer's LAN address on a phone. On Android 17 the app requests the Nearby devices (`ACCESS_LOCAL_NETWORK`) permission when connecting to a local-network server. Build steps, server setup, verification notes, and troubleshooting are in [`README_APP.md`](README_APP.md).
+
 ## Spot-Extractor CLI & MCP Server
 
 ### Standalone CLI
