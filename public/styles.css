@@ -11103,3 +11103,14 @@ body.yt-fullscreen-active {
     padding: 8px 14px;
   }
 }
+
+/* Phones: backdrop blur allocates extra offscreen GPU layers in WebView.
+   The translucent backgrounds stay, so modals/drawers keep their contrast. */
+@media (max-width: 768px) {
+  *,
+  *::before,
+  *::after {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}

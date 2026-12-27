@@ -996,6 +996,7 @@ function scheduleAutoSkipAfterFailure() {
 
 // YouTube Official Player Audio Driver (100% Genuine Songs, No IP Blocks, Zero Buffer Lag)
 let ytApiScriptRequested = false;
+let ytPlaybackRequested = false;
 let ytDriverWaiters = [];
 let ytDriverNeedsReset = false;
 
@@ -1057,6 +1058,7 @@ function ensureYouTubeApiScript() {
 // this only when a YouTube-backed track is actually requested. A warm-up call
 // may resolve false without failing a real playback attempt.
 function ensureYouTubeDriver(timeoutMs = 4500, { warmup = false } = {}) {
+  if (!warmup) ytPlaybackRequested = true;
   if (ytDriverReady()) return Promise.resolve(true);
   if (ytPlayer && ytDriverNeedsReset) {
     resetYouTubeDriverStub();
@@ -1077,18 +1079,21 @@ function ensureYouTubeDriver(timeoutMs = 4500, { warmup = false } = {}) {
     }, Math.max(500, timeoutMs));
     ytDriverWaiters.push(done);
     ensureYouTubeApiScript();
-    if (window.YT && window.YT.Player) {
+    if (window.YT && window.YT.Player && ytPlaybackRequested) {
       initYouTubeAudioDriver();
     }
   });
 }
 
 function scheduleYouTubeWarmup() {
+  // Warm only the small IFrame API script; do not construct YT.Player (and its
+  // iframe/decoder pipeline) until a track is actually requested. Constructing
+  // it at idle kept a full YouTube embed alive on the home screen.
   const run = () => {
     if (document.visibilityState === 'hidden') return;
     if (navigator.onLine === false) return;
-    if (ytDriverReady()) return;
-    ensureYouTubeDriver(6000, { warmup: true }).catch(() => {});
+    if (window.YT && window.YT.Player) return;
+    ensureYouTubeApiScript();
   };
   if ('requestIdleCallback' in window) {
     requestIdleCallback(() => setTimeout(run, 900), { timeout: 2500 });
@@ -1165,9 +1170,9 @@ function initYouTubeAudioDriver() {
 window.initYouTubeAudioDriver = initYouTubeAudioDriver;
 window.onYouTubeIframeAPIReady = function() {
   window.__ytApiReadyFired = true;
-  initYouTubeAudioDriver();
+  if (ytPlaybackRequested) initYouTubeAudioDriver();
 };
-if (window.__ytApiReadyFired || (window.YT && window.YT.Player)) {
+if ((window.__ytApiReadyFired || (window.YT && window.YT.Player)) && ytPlaybackRequested) {
   initYouTubeAudioDriver();
 }
 
