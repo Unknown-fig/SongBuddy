@@ -363,16 +363,23 @@ Verified locally with the pinned toolchain (JDK 21.0.13.1+2, Android SDK build-t
 36.0.0, platform android-37.0, Node 26.14.0, npm 11.21.3, Python 3.14.10):
 
 - `check-contracts`: PASS for all four contracts and toolchain lock.
-- `build-unsigned`: produced unsigned APK (`2,950,848` bytes, SHA-256
+- `build-unsigned`: run from clean committed `main` (`dff7ed2`) with provenance
+  `dirty=false`, `cleanBeforeBuild=true`, `cleanAfterBuild=true`, `changedDuringBuild=false`,
+  and input tree SHA-256 `08e7dcccac9fbe3f19535afc6e33e62b4e6310b5c09a57c778cad8c65113cfbf`.
+  It produced unsigned APK (`2,950,848` bytes, SHA-256
   `e98d5202347828f6edd81fef832ea6b76cba75631f62124501a444ad0b343d68`) and AAB
   (`3,389,231` bytes, SHA-256
-  `18de4d5a3c45b38fa861701e4268c730f74717288de269819ecb6d3a103ed465`) for `1.3 (4)`.
-  Provenance from that pre-commit working tree reports `dirty=true`; only a clean commit
-  on `main` can be signed.
-- `release/selftest.py`: 37/37 checks passed.
+  `18de4d5a3c45b38fa861701e4268c730f74717288de269819ecb6d3a103ed465`) for `1.3 (4)`
+  without changing the Git worktree; the same unsigned hashes were reproduced from the
+  clean v1.3 fixture build.
+- `release/selftest.py`: 37/37 checks passed with throwaway keys.
 - `pytest tests/test_release_pipeline.py`: 23 passed (unit + workflow static checks).
 - Full pytest suite: `python -m pytest tests -q` -> 161 passed, 1 warning. Tests do not
   require JDK/Node/Android SDK.
+- Test-channel lineage upgrade: `check-upgrade --verify` on the two fixture receipts
+  returned `COMPATIBLE lineage=testKey versionCode 3 -> 4`; emulator-5554 test-key-signed
+  v1.2 (`3`) -> v1.3 (`4`) `adb install -r` kept `firstInstallTime=2026-12-27 15:37:21`
+  and updated `versionCode=4`, `versionName=1.3` (details above).
 - `.github/workflows/android-release.yml`: parsed and statically checked locally with
   PyYAML; it has not been executed on GitHub Actions because the workflow is not yet on
   the default branch and real signing identities are not provisioned.
