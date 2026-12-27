@@ -16,6 +16,12 @@ ENV/
 *.pem
 *.key
 *.crt
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.mobileprovision
+*.p8
 users.json
 revoked_tokens.json
 cookies.txt
@@ -52,3 +58,6 @@ recs_feedback.json
 # Brag video build artifacts
 brag-output/
 brag-output-*/
+
+# Mobile release pipeline outputs (unsigned, signed artifacts, receipts, handoff)
+release/out/

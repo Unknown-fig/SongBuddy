@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "contractId": "android-test",
+  "platform": "android",
+  "channel": "internal-test",
+  "distribution": "internal-test-apk",
+  "status": "active",
+  "artifactType": "apk",
+  "application": {
+    "packageId": "com.songbuddy.app",
+    "versionName": "1.3",
+    "versionCode": 4,
+    "minSdk": 26,
+    "targetSdk": 37,
+    "compileSdk": 37
+  },
+  "sourcePolicy": {
+    "repository": "Unknown-fig/SongBuddy",
+    "allowedRefs": [
+      "refs/heads/main"
+    ],
+    "requireCleanWorktree": true
+  },
+  "signing": {
+    "scheme": "apk",
+    "verificationTool": "apksigner",
+    "identity": {
+      "role": "testKey",
+      "kind": "test",
+      "keyAlias": "songbuddy-test",
+      "keystoreType": "PKCS12",
+      "credentials": {
+        "keystoreBase64Env": "ANDROID_TEST_KEYSTORE_BASE64",
+        "storePasswordEnv": "ANDROID_TEST_STORE_PASSWORD",
+        "keyPasswordEnv": "ANDROID_TEST_KEY_PASSWORD"
+      },
+      "keyAlgorithm": "RSA",
+      "keySizeBits": 2048,
+      "sha256": "UNPROVISIONED",
+      "provisioningStatus": "pending",
+      "secretStore": "GitHub environment android-release secrets ANDROID_TEST_KEYSTORE_BASE64 / ANDROID_TEST_STORE_PASSWORD / ANDROID_TEST_KEY_PASSWORD"
+    },
+    "relatedIdentities": {},
+    "allowDebugCertificate": false,
+    "expectedVerification": {
+      "signerCount": 1,
+      "requireJarVerified": false
+    }
+  },
+  "appLinks": {
+    "configured": false,
+    "hosts": [],
+    "assetLinksPath": "/.well-known/assetlinks.json",
+    "trustIdentity": "testKey",
+    "note": "Internal-test builds are not for App Links / assetlinks.json. A production assetlinks.json must never trust the test key."
+  },
+  "permissions": {
+    "expectedDeclared": [
+      "android.permission.INTERNET",
+      "android.permission.ACCESS_LOCAL_NETWORK"
+    ],
+    "permitted": [
+      "android.permission.INTERNET",
+      "android.permission.ACCESS_LOCAL_NETWORK",
+      "com.songbuddy.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+    ],
+    "rationale": "INTERNET for streaming/search; ACCESS_LOCAL_NETWORK for Android 17+ LAN server access. DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION is the signature-level permission auto-added by androidx.core for non-exported dynamic receivers."
+  },
+  "upgradeContract": {
+    "applicationIdStable": true,
+    "requiresVersionCodeIncrease": true,
+    "signingLineage": "testKey",
+    "testChannel": "internal-test",
+    "previous": {
+      "versionName": "1.2",
+      "versionCode": 3
+    },
+    "notes": "Internal-test channel: upgrades within this channel require the same com.songbuddy.app applicationId, the same test signing certificate, and a strictly higher versionCode so app data survives. Debug-signed builds are not valid test-channel artifacts and are rejected by the pipeline. This channel's test key lineage is separate from releaseKey and appSigningKey."
+  },
+  "authorization": {
+    "prepare": true,
+    "testDistribution": false,
+    "upload": false,
+    "publicRelease": false
+  },
+  "notes": "Preparation contract for internal upgrade-test APKs signed with an explicitly provisioned test key (never Android's debug keystore). The signed artifact can be installed over an earlier build in the same test lineage to verify data preservation."
+}

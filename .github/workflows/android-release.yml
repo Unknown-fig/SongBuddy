@@ -1,0 +1,227 @@
+name: SongBuddy Android Signed Release Preparation
+
+# Manual preparation only: builds unsigned artifacts without credentials, signs one
+# contract-selected artifact in the protected android-release environment, then
+# verifies, gates, and records a pending handoff. Nothing is uploaded or published.
+
+on:
+  workflow_dispatch:
+    inputs:
+      contract:
+        description: "Contract id to build, sign, and hand off (android-test, android-direct, or android-play)"
+        required: true
+        default: "android-test"
+        type: choice
+        options:
+          - android-test
+          - android-play
+          - android-direct
+
+permissions:
+  contents: read
+
+jobs:
+  unsigned-build:
+    name: Unsigned build (no signing credentials)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.14.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14.10"
+
+      - name: Set up Node.js 26.14.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26.14.0"
+          cache: "npm"
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+          architecture: "x64"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install pinned Android SDK packages
+        run: sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Pin npm 11.21.3
+        run: |
+          if [ "$(npm --version)" != "11.21.3" ]; then
+            npm install --global npm@11.21.3
+          fi
+          test "$(npm --version)" = "11.21.3"
+
+      - name: Install mobile dependencies from lockfile
+        working-directory: mobile
+        run: npm ci --no-audit --no-fund
+
+      - name: Check contracts and build unsigned release artifacts
+        run: |
+          python release/release_pipeline.py check-contracts
+          python release/release_pipeline.py build-unsigned --out release/out
+
+      - name: Upload unsigned artifacts and build provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-release
+          path: release/out
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    name: Sign and verify in protected environment
+    needs: unsigned-build
+    if: github.ref == 'refs/heads/main'
+    environment: android-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SONGBUDDY_EPHEMERAL_DIR: ${{ runner.temp }}/songbuddy-ephemeral
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.14.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14.10"
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+          architecture: "x64"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install pinned Android SDK packages
+        run: sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Download unsigned build artifacts and provenance
+        uses: actions/download-artifact@v4
+        with:
+          name: unsigned-release
+          path: release/out
+
+      - name: Sign internal test APK with test key
+        if: inputs.contract == 'android-test'
+        env:
+          ANDROID_TEST_KEYSTORE_BASE64: ${{ secrets.ANDROID_TEST_KEYSTORE_BASE64 }}
+          ANDROID_TEST_STORE_PASSWORD: ${{ secrets.ANDROID_TEST_STORE_PASSWORD }}
+          ANDROID_TEST_KEY_PASSWORD: ${{ secrets.ANDROID_TEST_KEY_PASSWORD }}
+        run: |
+          python release/release_pipeline.py sign \
+            --contract release/contracts/android-test.json \
+            --out release/out
+
+      - name: Sign direct release APK with release key
+        if: inputs.contract == 'android-direct'
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          python release/release_pipeline.py sign \
+            --contract release/contracts/android-direct.json \
+            --out release/out
+
+      - name: Sign upload-key app bundle
+        if: inputs.contract == 'android-play'
+        env:
+          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_PLAY_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_STORE_PASSWORD }}
+          ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_PASSWORD }}
+        run: |
+          python release/release_pipeline.py sign \
+            --contract release/contracts/android-play.json \
+            --out release/out
+
+      - name: Wipe ephemeral signing workspace
+        if: always()
+        run: |
+          if [ -n "${SONGBUDDY_EPHEMERAL_DIR:-}" ] && [ -e "$SONGBUDDY_EPHEMERAL_DIR" ]; then
+            rm -rf -- "$SONGBUDDY_EPHEMERAL_DIR"
+          fi
+          if [ -n "${SONGBUDDY_EPHEMERAL_DIR:-}" ] && [ -e "$SONGBUDDY_EPHEMERAL_DIR" ]; then
+            echo "Ephemeral signing workspace still exists: $SONGBUDDY_EPHEMERAL_DIR" >&2
+            exit 1
+          fi
+
+      - name: Upload signed artifact, receipt, and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-release
+          path: release/out
+          if-no-files-found: error
+          retention-days: 7
+
+  handoff:
+    name: Verify, gate, and prepare pending handoff
+    needs: sign
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.14.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14.10"
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+          architecture: "x64"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install pinned Android SDK packages
+        run: sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Download signed artifact, receipt, and provenance
+        uses: actions/download-artifact@v4
+        with:
+          name: signed-release
+          path: release/out
+
+      - name: Verify exact artifact, gate prepare, and hand off without rebuild
+        env:
+          CONTRACT_ID: ${{ inputs.contract }}
+        run: |
+          set -euo pipefail
+          CONTRACT="release/contracts/${CONTRACT_ID}.json"
+          mapfile -t RECEIPTS < <(find release/out/receipts -maxdepth 1 -type f -name "${CONTRACT_ID}-*.receipt.json" -print)
+          if [ "${#RECEIPTS[@]}" -ne 1 ]; then
+            echo "Expected exactly one receipt for ${CONTRACT_ID}, found ${#RECEIPTS[@]}" >&2
+            exit 1
+          fi
+          RECEIPT="${RECEIPTS[0]}"
+          python release/release_pipeline.py verify --contract "$CONTRACT" --receipt "$RECEIPT"
+          python release/release_pipeline.py gate --contract "$CONTRACT" --receipt "$RECEIPT" --action prepare --out release/out
+          python release/release_pipeline.py handoff --contract "$CONTRACT" --receipt "$RECEIPT" --action prepare --out release/out
+
+      - name: Upload prepared pending handoff
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-prepared-${{ inputs.contract }}
+          path: release/out
+          if-no-files-found: error
+          retention-days: 14

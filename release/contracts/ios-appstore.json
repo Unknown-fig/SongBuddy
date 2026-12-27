@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "contractId": "ios-appstore",
+  "platform": "ios",
+  "channel": "app-store",
+  "distribution": "app-store",
+  "status": "not-configured",
+  "statusReason": "No iOS project exists in this repository (mobile/ios is absent and no signing certificate, App Store provisioning profile, or macOS codesign verification environment is provisioned). A local development or simulator install is not App Store distribution and does not exercise profile entitlements or App Store signing.",
+  "artifactType": "ipa",
+  "application": {
+    "bundleId": "com.songbuddy.app",
+    "versionName": "1.3",
+    "buildNumber": "4",
+    "minimumOSVersion": "15.0"
+  },
+  "sourcePolicy": {
+    "repository": "Unknown-fig/SongBuddy",
+    "allowedRefs": [
+      "refs/heads/main"
+    ],
+    "requireCleanWorktree": true
+  },
+  "signing": {
+    "teamId": "UNPROVISIONED",
+    "distributionMethod": "app-store",
+    "signingCertificate": {
+      "type": "Apple Distribution",
+      "sha256": "UNPROVISIONED",
+      "provisioningStatus": "pending"
+    },
+    "provisioningProfile": {
+      "name": "SongBuddy App Store",
+      "uuid": "UNPROVISIONED",
+      "sha256": "UNPROVISIONED",
+      "expiresOn": "UNPROVISIONED",
+      "provisioningStatus": "pending",
+      "expectedEntitlements": {
+        "application-identifier": "UNPROVISIONED.com.songbuddy.app",
+        "get-task-allow": false,
+        "beta-reports-active": true
+      }
+    },
+    "appEntitlements": {
+      "application-identifier": "UNPROVISIONED.com.songbuddy.app",
+      "get-task-allow": false,
+      "beta-reports-active": true,
+      "com.apple.developer.associated-domains": []
+    },
+    "embeddedExtensions": []
+  },
+  "authorization": {
+    "prepare": false,
+    "testDistribution": false,
+    "upload": false,
+    "publicRelease": false
+  },
+  "notes": "Reserved App Store contract. Before an iOS release is prepared: add the Capacitor iOS project, provision the Apple Distribution certificate and App Store provisioning profile in the approved secret store, record the team ID, certificate SHA-256, profile UUID/expiry, and verify signed app and embedded-extension entitlements against the profile and expected App Store configuration (get-task-allow must be false, beta-reports-active true, application-identifier matches team + bundle ID, profile not expired, distribution method App Store). Local or simulator installs are not evidence of App Store distribution."
+}

@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "contractId": "android-direct",
+  "platform": "android",
+  "channel": "direct",
+  "distribution": "direct-apk",
+  "status": "active",
+  "artifactType": "apk",
+  "application": {
+    "packageId": "com.songbuddy.app",
+    "versionName": "1.3",
+    "versionCode": 4,
+    "minSdk": 26,
+    "targetSdk": 37,
+    "compileSdk": 37
+  },
+  "sourcePolicy": {
+    "repository": "Unknown-fig/SongBuddy",
+    "allowedRefs": [
+      "refs/heads/main"
+    ],
+    "requireCleanWorktree": true
+  },
+  "signing": {
+    "scheme": "apk",
+    "verificationTool": "apksigner",
+    "identity": {
+      "role": "releaseKey",
+      "kind": "release",
+      "keyAlias": "songbuddy-release",
+      "keystoreType": "PKCS12",
+      "credentials": {
+        "keystoreBase64Env": "ANDROID_RELEASE_KEYSTORE_BASE64",
+        "storePasswordEnv": "ANDROID_RELEASE_STORE_PASSWORD",
+        "keyPasswordEnv": "ANDROID_RELEASE_KEY_PASSWORD"
+      },
+      "keyAlgorithm": "RSA",
+      "keySizeBits": 2048,
+      "sha256": "UNPROVISIONED",
+      "provisioningStatus": "pending",
+      "secretStore": "GitHub environment android-release secrets ANDROID_RELEASE_KEYSTORE_BASE64 / ANDROID_RELEASE_STORE_PASSWORD / ANDROID_RELEASE_KEY_PASSWORD"
+    },
+    "relatedIdentities": {},
+    "allowDebugCertificate": false,
+    "expectedVerification": {
+      "signerCount": 1,
+      "requireJarVerified": false
+    }
+  },
+  "appLinks": {
+    "configured": false,
+    "hosts": [],
+    "assetLinksPath": "/.well-known/assetlinks.json",
+    "trustIdentity": "releaseKey",
+    "note": "For direct-download APKs, assetlinks.json must trust the release key certificate SHA-256 recorded here. The manifest currently declares no autoVerify App Link intent filters."
+  },
+  "permissions": {
+    "expectedDeclared": [
+      "android.permission.INTERNET",
+      "android.permission.ACCESS_LOCAL_NETWORK"
+    ],
+    "permitted": [
+      "android.permission.INTERNET",
+      "android.permission.ACCESS_LOCAL_NETWORK",
+      "com.songbuddy.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+    ],
+    "rationale": "INTERNET for streaming/search; ACCESS_LOCAL_NETWORK for Android 17+ LAN server access. DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION is the signature-level permission auto-added by androidx.core for non-exported dynamic receivers."
+  },
+  "upgradeContract": {
+    "applicationIdStable": true,
+    "requiresVersionCodeIncrease": true,
+    "signingLineage": "releaseKey",
+    "testChannel": "internal-test",
+    "previous": {
+      "versionName": "1.2",
+      "versionCode": 3
+    },
+    "notes": "Non-Play channel: Android only installs an update over an existing com.songbuddy.app install when the APK is signed by the same release certificate and versionCode strictly increases. Changing the applicationId or signing key requires a new package identity or an explicit uninstall (data loss), never a silent key rotation."
+  },
+  "authorization": {
+    "prepare": true,
+    "testDistribution": false,
+    "upload": false,
+    "publicRelease": false
+  },
+  "notes": "Preparation contract for signed direct-download release APKs. Signing is verified with zipalign + apksigner. Upload, testing distribution, and public release require separate authorization."
+}
