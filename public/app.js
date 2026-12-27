@@ -2547,7 +2547,7 @@ async function searchMobileMusic(query) {
     const res = await fetchWithTimeout(
       apiUrl(`/api/search?q=${encodeURIComponent(cleanQuery)}&limit=20`),
       { signal: activeController.signal },
-      9000
+      12000
     );
     if (activeController.signal.aborted) return;
     if (!res.ok) throw new Error('Search failed with status ' + res.status);
@@ -3787,7 +3787,7 @@ function handleSearch(query, immediate = false) {
       const res = await fetchWithTimeout(
         apiUrl(`/api/search?q=${encodeURIComponent(cleanQuery)}&limit=20`),
         { signal: activeController.signal },
-        9000
+        12000
       );
       if (activeController.signal.aborted) return;
       if (loading) loading.classList.add('hidden');
