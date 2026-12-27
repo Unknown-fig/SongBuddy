@@ -3,7 +3,7 @@
  * Client-side State Manager, Audio Driver & Interactive Player
  */
 
-const APP_BUILD = '1.2.0';
+const APP_BUILD = '1.3.0';
 window.SONGBUDDY_BUILD = APP_BUILD;
 
 // ============================================================================
@@ -970,6 +970,25 @@ function checkAuthState() {
     if ($('btn-menu-logout')) $('btn-menu-logout').classList.add('hidden');
     if ($('made-for-user-heading')) $('made-for-user-heading').textContent = 'Made for You';
   }
+
+  updateMobileMasthead();
+  updateDockPopoverUser();
+}
+
+function updateMobileMasthead() {
+  const greetingEl = $('sb-masthead-greeting');
+  if (greetingEl) {
+    const hour = new Date().getHours();
+    const part = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    greetingEl.textContent = part;
+  }
+  const chip = $('sb-masthead-chip');
+  if (chip) {
+    const user = state.user;
+    const name = user && user.name ? String(user.name).trim().split(/\s+/)[0] : 'Guest';
+    chip.textContent = name;
+    chip.title = user ? (user.plan || 'Cloud Synced') : 'Listening locally';
+  }
 }
 
 const _modalReturnFocus = new WeakMap();
@@ -1478,6 +1497,11 @@ async function initApp() {
   // Attach event listeners safely
   setupEventListeners();
   setupVisualViewportFit();
+  syncMobileSearchEntry();
+  window.addEventListener('resize', () => {
+    syncMobileSearchEntry();
+    if (window.innerWidth > 768) document.body.classList.remove('dock-popover-open');
+  });
   setupAudioListeners();
   setupMediaSession();
   updateScreenOffUI();
@@ -1512,8 +1536,13 @@ async function initApp() {
 
   updateQueueBadge();
 
-  if (window.innerWidth <= 768 && !document.body.classList.contains('mobile-tab-explore')) {
-    updateDockActive('dock-btn-music');
+  // Mobile opens on Home (Explore) first — the Now Playing tab is always a
+  // deliberate tap away (dock Player button or the mini-player bar).
+  if (isMobileTabLayout()) {
+    document.body.classList.add('mobile-tab-explore');
+    document.body.classList.remove('dock-popover-open');
+    switchView('home');
+    updateDockActive('dock-btn-home');
   }
 
   // Rotate Hero slide every 10 seconds if not currently playing
@@ -2478,6 +2507,72 @@ function closeQueueDrawer() {
 // Mobile Dedicated Search & Discovery Drawer
 // ============================================================================
 let mobileSearchDebounce = null;
+// Set while the mobile search drawer closes so restoring focus to the top
+// search box cannot immediately reopen the drawer.
+let mobileSearchFocusGuard = false;
+
+function isMobileTabLayout() {
+  return window.innerWidth <= 768;
+}
+
+function showMobileNowPlayingTab() {
+  document.body.classList.remove('mobile-tab-explore');
+  document.body.classList.remove('dock-popover-open');
+  updateDockActive('dock-btn-music');
+}
+
+function showMobileExploreTab(activeDockId = 'dock-btn-home') {
+  document.body.classList.add('mobile-tab-explore');
+  document.body.classList.remove('dock-popover-open');
+  updateDockActive(activeDockId);
+}
+
+// Android back button helper: steps back to the Home tab first. Returns true
+// when the press was consumed (switched tabs or views).
+function goHomeTab() {
+  const mobile = isMobileTabLayout();
+  if (mobile && !document.body.classList.contains('mobile-tab-explore')) {
+    showMobileExploreTab('dock-btn-home');
+    switchView('home');
+    $('main-feed')?.scrollTo({ top: 0, behavior: getScrollBehavior() });
+    return true;
+  }
+  if (state.activeView !== 'home') {
+    switchView('home');
+    if (mobile) $('main-feed')?.scrollTo({ top: 0, behavior: getScrollBehavior() });
+    return true;
+  }
+  return false;
+}
+
+// On phones the top-nav search box becomes a tap target that opens the
+// dedicated search drawer (one search UI instead of two competing inputs).
+function syncMobileSearchEntry() {
+  const input = $('search-input');
+  if (!input) return;
+  const mobile = isMobileTabLayout();
+  const enteringMobile = mobile && !input.readOnly;
+  const leavingMobile = !mobile && input.readOnly;
+  if (!enteringMobile && !leavingMobile) return;
+  if (mobile) {
+    input.readOnly = true;
+    input.setAttribute('readonly', '');
+    input.setAttribute('inputmode', 'none');
+    input.placeholder = 'Search songs, artists, albums...';
+    input.setAttribute('aria-label', 'Open search and discovery');
+    input.setAttribute('role', 'button');
+    $('search-shortcut-badge')?.classList.add('hidden');
+    $('search-clear-btn')?.classList.add('hidden');
+  } else {
+    input.readOnly = false;
+    input.removeAttribute('readonly');
+    input.setAttribute('inputmode', 'search');
+    input.placeholder = 'What do you want to play?';
+    input.removeAttribute('aria-label');
+    input.removeAttribute('role');
+    $('search-shortcut-badge')?.classList.remove('hidden');
+  }
+}
 
 function updateMobileSearchClearButton(hasText) {
   $('mobile-search-clear')?.classList.toggle('hidden', !hasText);
@@ -2487,6 +2582,7 @@ function openMobileSearch(initialQuery = '') {
   const overlay = $('mobile-search-drawer');
   if (!overlay) return;
   $('pwa-install-toast')?.classList.add('hidden');
+  document.body.classList.remove('dock-popover-open');
   const input = $('mobile-search-input');
   openAccessibleModal(overlay, input || $('btn-close-mobile-search'));
   updateDockActive('dock-btn-home');
@@ -2507,14 +2603,29 @@ function openMobileSearch(initialQuery = '') {
 
 function closeMobileSearch() {
   const overlay = $('mobile-search-drawer');
+  const topInput = $('search-input');
   if (overlay) {
-    closeAccessibleModal(overlay);
+    // Keep the top search box from re-opening the drawer when closeAccessibleModal
+    // restores focus to it on phones.
+    mobileSearchFocusGuard = true;
+    try {
+      closeAccessibleModal(overlay);
+    } finally {
+      setTimeout(() => { mobileSearchFocusGuard = false; }, 0);
+    }
   }
   // Dropping focus closes the soft keyboard and clears the shared typing class.
   const input = $('mobile-search-input');
   if (input && document.activeElement === input) input.blur();
+  if (topInput && document.activeElement === topInput) topInput.blur();
+  // Keep the (read-only) top box in step with the last drawer query so reopening
+  // the drawer on phones prefills what the user was just looking at.
+  if (input && topInput && isMobileTabLayout()) {
+    topInput.value = input.value;
+    $('search-clear-btn')?.classList.toggle('hidden', !input.value.trim());
+  }
   document.body.classList.remove('search-input-focused');
-  if (window.innerWidth <= 768) {
+  if (isMobileTabLayout()) {
     updateDockActive(document.body.classList.contains('mobile-tab-explore') ? 'dock-btn-home' : 'dock-btn-music');
   } else {
     updateDockActive(state.activeView === 'home' ? 'dock-btn-home' : 'dock-btn-music');
@@ -4051,6 +4162,7 @@ function handleSearch(query, immediate = false) {
 
   const cleanQuery = query.trim();
   switchView('search');
+  $('btn-mq-podcasts')?.classList.toggle('active', cleanQuery === 'Popular Podcasts 2024');
 
   // Always reset search filter to 'all' so results are never collapsed to 1 track
   state.activeSearchFilter = 'all';
@@ -4234,12 +4346,25 @@ function updateDockActive(activeId) {
   });
 }
 
+const GUEST_POPOVER_AVATAR = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80';
+
 function updateDockPopoverUser() {
-  const user = state.user || DEFAULT_USER;
+  const user = state.user;
   const nameEl = $('dock-popover-name');
   const avatarEl = $('dock-popover-avatar');
-  if (nameEl) nameEl.textContent = user.name;
-  if (avatarEl) avatarEl.src = user.avatar;
+  const badgeEl = $('dock-popover-badge');
+  const accountLabel = $('dock-action-account-label');
+  if (user) {
+    if (nameEl) nameEl.textContent = user.name || 'Listener';
+    if (avatarEl && user.avatar) avatarEl.src = user.avatar;
+    if (badgeEl) badgeEl.textContent = user.plan || 'Cloud Synced';
+    if (accountLabel) accountLabel.textContent = 'Account / Switch';
+  } else {
+    if (nameEl) nameEl.textContent = 'Guest Listener';
+    if (avatarEl) avatarEl.src = GUEST_POPOVER_AVATAR;
+    if (badgeEl) badgeEl.textContent = 'Local Only';
+    if (accountLabel) accountLabel.textContent = 'Sign In / Cloud Sync';
+  }
 }
 
 function toggleDockUserPopover(forceClose = false) {
@@ -4247,7 +4372,12 @@ function toggleDockUserPopover(forceClose = false) {
   if (!popover) return;
   if (forceClose || !popover.classList.contains('hidden')) {
     popover.classList.add('hidden');
-    if (state.activeView === 'home') {
+    // On phones the mini-player is hidden while the popover is open so the full
+    // action list stays reachable; closing restores it.
+    document.body.classList.remove('dock-popover-open');
+    if (isMobileTabLayout()) {
+      updateDockActive(document.body.classList.contains('mobile-tab-explore') ? 'dock-btn-home' : 'dock-btn-music');
+    } else if (state.activeView === 'home') {
       updateDockActive('dock-btn-home');
     } else {
       updateDockActive('dock-btn-music');
@@ -4255,6 +4385,7 @@ function toggleDockUserPopover(forceClose = false) {
   } else {
     updateDockPopoverUser();
     popover.classList.remove('hidden');
+    document.body.classList.add('dock-popover-open');
     updateDockActive('dock-btn-user');
   }
 }
@@ -4300,6 +4431,7 @@ function switchView(viewName, subMode = 'favourites') {
     const matchesView = pill.dataset.mqView === viewName || (viewName === 'library' && pill.dataset.mqView === subMode);
     pill.classList.toggle('active', matchesView);
   });
+  if (viewName !== 'search') $('btn-mq-podcasts')?.classList.remove('active');
 
   // Sync floating dock active status
   if (window.innerWidth <= 768) {
@@ -6356,7 +6488,17 @@ function setupEventListeners() {
   const searchClearBtn = $('search-clear-btn');
   const searchSubmitBtn = $('search-submit-btn');
 
+  // On phones the top-nav search box is a read-only entry point into the
+  // dedicated search drawer. Opening it carries over any existing query.
+  const openSearchDrawerFromTop = () => {
+    if (!searchInput) return;
+    const existing = searchInput.value.trim();
+    if (document.activeElement === searchInput) searchInput.blur();
+    openMobileSearch(existing);
+  };
+
   searchInput?.addEventListener('input', (e) => {
+    if (isMobileTabLayout()) return;
     const val = e.target.value;
     searchClearBtn?.classList.toggle('hidden', !val.trim());
     handleSearch(val, false);
@@ -6367,6 +6509,10 @@ function setupEventListeners() {
   const runTopSearchNow = () => {
     const val = searchInput.value.trim();
     if (!val) return;
+    if (isMobileTabLayout()) {
+      openSearchDrawerFromTop();
+      return;
+    }
     clearTimeout(state.searchDebounceTimer);
     handleSearch(val, true);
     searchInput.blur(); // Dismiss mobile on-screen keyboard so results are visible immediately!
@@ -6380,7 +6526,28 @@ function setupEventListeners() {
     }
   });
   searchInput?.addEventListener('focus', () => {
+    if (isMobileTabLayout()) {
+      searchInput.blur();
+      if (mobileSearchFocusGuard) return;
+      openSearchDrawerFromTop();
+      return;
+    }
     document.body.classList.add('search-input-focused');
+  });
+  searchInput?.addEventListener('click', (e) => {
+    if (!isMobileTabLayout()) return;
+    e.preventDefault();
+    searchInput.blur();
+    if (mobileSearchFocusGuard) return;
+    openSearchDrawerFromTop();
+  });
+  $('search-box-wrapper')?.addEventListener('click', (e) => {
+    if (!isMobileTabLayout()) return;
+    // Clicks on the input or submit button are handled by their own listeners.
+    if (e.target.closest('#search-input, #search-submit-btn, #search-clear-btn')) return;
+    e.preventDefault();
+    if (mobileSearchFocusGuard) return;
+    openSearchDrawerFromTop();
   });
   searchInput?.addEventListener('blur', () => {
     document.body.classList.remove('search-input-focused');
@@ -6388,6 +6555,10 @@ function setupEventListeners() {
 
   // Search Icon / Button Click
   searchSubmitBtn?.addEventListener('click', () => {
+    if (isMobileTabLayout()) {
+      openSearchDrawerFromTop();
+      return;
+    }
     const val = searchInput?.value.trim();
     if (val) {
       clearTimeout(state.searchDebounceTimer);
@@ -6399,6 +6570,7 @@ function setupEventListeners() {
   });
 
   searchClearBtn?.addEventListener('click', () => {
+    if (isMobileTabLayout()) return;
     if (searchInput) {
       searchInput.value = '';
       searchInput.focus();
@@ -6812,9 +6984,8 @@ function setupEventListeners() {
     toggleDockUserPopover(true);
     closeMobileSearch();
     closeQueueDrawer();
-    if (window.innerWidth <= 768) {
-      document.body.classList.remove('mobile-tab-explore');
-      updateDockActive('dock-btn-music');
+    if (isMobileTabLayout()) {
+      showMobileNowPlayingTab();
       return;
     }
     updateDockActive('dock-btn-music');
@@ -6836,10 +7007,9 @@ function setupEventListeners() {
     }
     closeMobileSearch();
     closeQueueDrawer();
-    if (window.innerWidth <= 768) {
-      document.body.classList.add('mobile-tab-explore');
-      switchView(state.activeView || 'home');
-      updateDockActive('dock-btn-home');
+    if (isMobileTabLayout()) {
+      showMobileExploreTab('dock-btn-home');
+      switchView('home');
       $('main-feed')?.scrollTo({ top: 0, behavior: getScrollBehavior() });
       return;
     }
@@ -6863,6 +7033,14 @@ function setupEventListeners() {
   });
   $('btn-mq-drop')?.addEventListener('click', () => {
     $('btn-sidebar-drop-music')?.click();
+  });
+  $('btn-mq-podcasts')?.addEventListener('click', () => {
+    document.querySelectorAll('.mq-pill[data-mq-view]').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.spotify-feed-pill').forEach(p => p.classList.remove('active'));
+    document.querySelector('.spotify-feed-pill[data-feed-filter="podcasts"]')?.classList.add('active');
+    const input = $('search-input');
+    if (input) input.value = 'Popular Podcasts 2024';
+    handleSearch('Popular Podcasts 2024', true);
   });
 
   // Mobile Header Search Button
@@ -6954,10 +7132,9 @@ function setupEventListeners() {
   // Actions inside Dock User Popover
   $('dock-action-favs')?.addEventListener('click', () => {
     toggleDockUserPopover(true);
-    if (window.innerWidth <= 768) {
-      document.body.classList.add('mobile-tab-explore');
+    if (isMobileTabLayout()) {
+      showMobileExploreTab('dock-btn-home');
       switchView('library', 'favourites');
-      updateDockActive('dock-btn-home');
       return;
     }
     switchView('library');
@@ -7024,9 +7201,8 @@ function setupEventListeners() {
   });
 
   $('mobile-mini-info-tap')?.addEventListener('click', () => {
-    if (window.innerWidth <= 768) {
-      document.body.classList.remove('mobile-tab-explore');
-      updateDockActive('dock-btn-music');
+    if (isMobileTabLayout()) {
+      showMobileNowPlayingTab();
       return;
     }
     if (state.currentTrack) {
@@ -7035,9 +7211,8 @@ function setupEventListeners() {
   });
 
   $('mobile-mini-thumb')?.addEventListener('click', () => {
-    if (window.innerWidth <= 768) {
-      document.body.classList.remove('mobile-tab-explore');
-      updateDockActive('dock-btn-music');
+    if (isMobileTabLayout()) {
+      showMobileNowPlayingTab();
       return;
     }
     if (state.currentTrack) {
@@ -7409,7 +7584,11 @@ window.songBuddyControls = {
     }
   },
   closeQueueDrawer: () => closeQueueDrawer(),
-  closeMobileSearch: () => closeMobileSearch()
+  closeMobileSearch: () => closeMobileSearch(),
+  closeDockPopover: () => toggleDockUserPopover(true),
+  closeAuthModal: () => closeAuthModal(),
+  closeCinema: () => closeCinemaAmbilight(),
+  goHomeTab: () => goHomeTab()
 };
 
 // Start application when DOM is ready

@@ -10428,3 +10428,670 @@ body.yt-fullscreen-active {
   opacity: 0.85;
   word-break: break-word;
 }
+
+/* ==========================================================================
+   BUILD 1.3 — HOME-FIRST MOBILE, EDITORIAL PALETTE CLEANUP & TOUCH POLISH
+   Locked to the Editorial Light palette: paper #f6f1e6, ink #0b0b12,
+   rose #e11d48, acid lime #c8f536. Violet accents are retired here.
+   ========================================================================== */
+
+/* ---- 1. Palette cleanup: violet -> rose / ink / acid / cyan ---- */
+[data-theme="neumorphic"] :is(button, a, [tabindex], input, textarea, .nav-item, .spotify-quick-card, .spotify-album-card, .chart-row, .volume-range):focus-visible,
+[data-theme="neumorphic"] .mobile-search-input-wrapper:focus-within {
+  outline: 2px solid var(--wrap-coral, #e11d48);
+  outline-offset: 2px;
+}
+
+[data-theme="neumorphic"] .ambient-glow {
+  background:
+    radial-gradient(circle at 22% 20%, rgba(225, 29, 72, 0.13) 0%, transparent 56%),
+    radial-gradient(circle at 78% 18%, rgba(200, 245, 54, 0.20) 0%, transparent 52%),
+    radial-gradient(circle at 50% 70%, rgba(219, 39, 119, 0.10) 0%, transparent 60%);
+}
+
+[data-theme="neumorphic"] .logo-symbol {
+  background: linear-gradient(135deg, var(--wrap-coral, #e11d48) 0%, var(--wrap-magenta, #db2777) 56%, var(--wrap-ink, #0b0b12) 100%);
+  box-shadow: 0 4px 12px rgba(225, 29, 72, 0.28);
+}
+
+[data-theme="neumorphic"] .drop-playlist-nav {
+  color: var(--wrap-coral, #e11d48) !important;
+  border-color: rgba(225, 29, 72, 0.35);
+}
+
+[data-theme="neumorphic"] .device-icon-box {
+  color: var(--wrap-coral, #e11d48);
+}
+
+[data-theme="neumorphic"] .pwa-install-banner {
+  border-color: rgba(225, 29, 72, 0.32);
+}
+
+[data-theme="neumorphic"] .search-box-wrapper:focus-within {
+  background: #ffffff;
+  border-color: var(--wrap-coral, #e11d48);
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.16);
+}
+
+[data-theme="neumorphic"] .spotify-feed-container {
+  background:
+    radial-gradient(ellipse 72% 320px at 14% 0%, rgba(225, 29, 72, 0.10) 0%, transparent 72%),
+    radial-gradient(ellipse 65% 280px at 88% 4%, rgba(200, 245, 54, 0.16) 0%, transparent 70%),
+    linear-gradient(180deg, #f6f1e6 0%, #f6f1e6 100%) !important;
+}
+
+[data-theme="neumorphic"] .spotify-feed-container::before {
+  background-image:
+    linear-gradient(135deg, rgba(225, 29, 72, 0.04) 25%, transparent 25%),
+    linear-gradient(225deg, rgba(11, 11, 18, 0.03) 25%, transparent 25%);
+}
+
+[data-theme="neumorphic"] .library-drop-banner {
+  border-color: var(--wrap-coral, #e11d48);
+}
+
+[data-theme="neumorphic"] .demo-arrow {
+  color: var(--wrap-coral, #e11d48);
+}
+
+[data-theme="neumorphic"] .auth-input:focus,
+[data-theme="neumorphic"] .drop-modal-textarea:focus,
+[data-theme="neumorphic"] .drop-modal-name-input:focus,
+[data-theme="neumorphic"] .sb-input-group input:focus {
+  background: #ffffff;
+  border-color: var(--wrap-coral, #e11d48);
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.16);
+}
+
+[data-theme="neumorphic"] .modal-drop-zone {
+  border-color: rgba(225, 29, 72, 0.35);
+}
+
+[data-theme="neumorphic"] .neu-scrubber-fill {
+  background: linear-gradient(90deg, var(--wrap-coral, #e11d48) 0%, var(--wrap-magenta, #db2777) 100%);
+}
+
+/* Wrapped hero & story modal: warm rose -> paper -> acid wash (no violet) */
+[data-theme="neumorphic"] .wrapped-hero-banner {
+  background: linear-gradient(135deg, #ffe8ee 0%, #fff8ea 52%, #eefad2 100%);
+  border: 1.5px solid rgba(11, 11, 18, 0.16);
+  box-shadow: 4px 4px 0 rgba(11, 11, 18, 0.10);
+}
+
+[data-theme="neumorphic"] .wrapped-slide-stage {
+  background: radial-gradient(circle at top right, rgba(225, 29, 72, 0.12), transparent 55%),
+              radial-gradient(circle at bottom left, rgba(200, 245, 54, 0.24), transparent 55%),
+              rgba(255, 255, 255, 0.72);
+  border-color: rgba(11, 11, 18, 0.1);
+}
+
+/* Card accent strips: acid / magenta / cyan / rose — never violet */
+[data-theme="neumorphic"] .spotify-quick-card:nth-child(4n+4)::before {
+  background: var(--wrap-coral, #e11d48);
+}
+
+[data-theme="neumorphic"] .spotify-album-card:nth-child(4n+3)::before {
+  background: linear-gradient(90deg, var(--wrap-cyan, #0891b2), var(--wrap-coral, #e11d48));
+}
+
+[data-theme="neumorphic"] .spotify-album-card:nth-child(4n+4)::before {
+  background: linear-gradient(90deg, var(--wrap-coral, #e11d48), var(--wrap-acid, #c8f536));
+}
+
+/* ---- 2. Play button: ink disc + acid glyph; no stuck violet hover on touch ---- */
+[data-theme="neumorphic"] .pinterest-btn-play,
+[data-theme="neumorphic"] .neu-btn-play {
+  background: var(--wrap-ink, #0b0b12);
+  color: var(--wrap-acid, #c8f536);
+  box-shadow: 0 8px 20px rgba(11, 11, 18, 0.24);
+}
+
+/* Touch WebViews keep :hover stuck after a tap, so touch devices get the resting
+   ink/acid look on hover; only real pointers get the rose hover. */
+@media (hover: none) {
+  .pinterest-btn-play:hover,
+  .neu-btn-play:hover {
+    background: var(--wrap-ink, #0b0b12);
+    color: var(--wrap-acid, #c8f536);
+    box-shadow: 0 8px 20px rgba(11, 11, 18, 0.24);
+    transform: none;
+  }
+
+  [data-theme="neumorphic"] .pinterest-btn-play:hover,
+  [data-theme="neumorphic"] .neu-btn-play:hover {
+    background: var(--wrap-ink, #0b0b12);
+    color: var(--wrap-acid, #c8f536);
+    box-shadow: 0 8px 20px rgba(11, 11, 18, 0.24);
+    transform: none;
+  }
+
+  /* Neutralise sticky hover lifts on touch where they only add noise */
+  .neu-dock-item:hover,
+  .neu-menu-btn:hover,
+  .dock-popover-item:hover,
+  .spotify-quick-card:hover,
+  .spotify-album-card:hover {
+    transform: none;
+  }
+}
+
+@media (hover: hover) {
+  [data-theme="neumorphic"] .pinterest-btn-play:hover,
+  [data-theme="neumorphic"] .neu-btn-play:hover {
+    background: var(--wrap-coral, #e11d48);
+    color: #ffffff;
+    box-shadow: 0 12px 28px rgba(225, 29, 72, 0.34);
+  }
+}
+
+[data-theme="neumorphic"] .pinterest-btn-play:active,
+[data-theme="neumorphic"] .neu-btn-play:active {
+  background: var(--wrap-ink, #0b0b12);
+  color: var(--wrap-acid, #c8f536);
+  transform: scale(0.95);
+}
+
+/* ---- 3. Mobile editorial masthead (phones only) ---- */
+.sb-mobile-masthead {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .sb-mobile-masthead {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 2px 12px;
+  }
+
+  .sb-masthead-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .sb-masthead-kicker {
+    font-family: 'Space Grotesk', var(--font-sans);
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: #585c6e;
+  }
+
+  .sb-masthead-title {
+    margin: 0;
+    font-family: 'Syne', 'Plus Jakarta Sans', sans-serif;
+    font-size: clamp(1.32rem, 6.2vw, 1.68rem);
+    font-weight: 800;
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+    color: var(--wrap-ink, #0b0b12);
+    white-space: nowrap;
+  }
+
+  .sb-masthead-dot {
+    color: var(--wrap-coral, #e11d48);
+  }
+
+  .sb-masthead-chip {
+    flex-shrink: 0;
+    max-width: 42vw;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: var(--wrap-acid, #c8f536);
+    border: 1.5px solid var(--wrap-ink, #0b0b12);
+    color: var(--wrap-ink, #0b0b12);
+    font-family: 'Space Grotesk', var(--font-sans);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    box-shadow: 2px 2px 0 var(--wrap-ink, #0b0b12);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  [data-theme="neumorphic"] .sb-masthead-title {
+    color: var(--wrap-ink, #0b0b12);
+  }
+
+  /* ---- 4. Home feed: single-row ribbon, compact hero, 2-col quick grid ---- */
+  .spotify-feed-filters {
+    display: none !important;
+  }
+
+  .mobile-quick-nav-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px 24px 12px 2px;
+    margin-right: -14px;
+    gap: 8px;
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 86%, transparent 100%);
+    mask-image: linear-gradient(90deg, #000 0%, #000 86%, transparent 100%);
+  }
+
+  .mobile-quick-nav-bar .mq-pill {
+    flex: 0 0 auto;
+    scroll-snap-align: start;
+    min-height: 44px;
+    padding: 10px 16px;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 700;
+  }
+
+  [data-theme="neumorphic"] .mobile-quick-nav-bar .mq-pill.active {
+    background: var(--wrap-ink, #0b0b12);
+    border-color: var(--wrap-ink, #0b0b12);
+    color: var(--wrap-acid, #c8f536);
+  }
+
+  .wrapped-hero-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+    border-radius: 16px;
+  }
+
+  .wrapped-hero-copy {
+    gap: 4px;
+  }
+
+  .wrapped-hero-banner .wrap-section-kicker {
+    font-size: 0.58rem;
+    padding: 3px 8px;
+    letter-spacing: 0.08em;
+  }
+
+  .wrapped-hero-title {
+    font-size: 1.24rem;
+    line-height: 1.12;
+    letter-spacing: -0.025em;
+  }
+
+  .wrapped-hero-subtitle {
+    font-size: 0.76rem;
+    line-height: 1.32;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .wrapped-hero-cta {
+    padding: 9px 15px;
+    font-size: 0.78rem;
+    gap: 7px;
+    min-height: 40px;
+  }
+
+  .wrapped-hero-cta svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .spotify-quick-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 22px;
+  }
+
+  .spotify-quick-card {
+    height: 56px;
+    min-width: 0;
+    border-radius: 12px;
+  }
+
+  .spotify-quick-card::before {
+    width: 3px;
+  }
+
+  [data-theme="neumorphic"] .spotify-quick-card {
+    box-shadow: 2px 2px 0 rgba(11, 11, 18, 0.10);
+  }
+
+  .quick-card-cover-wrap {
+    width: 50px;
+    height: 56px;
+  }
+
+  .quick-card-title {
+    padding: 0 8px 0 9px;
+    font-size: 0.76rem;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+  }
+
+  /* Card tap plays immediately on phones; hover-only play disc is noise */
+  .quick-card-play-btn {
+    display: none !important;
+  }
+
+  .spotify-section-heading {
+    font-size: 1.18rem;
+  }
+
+  body.mobile-tab-explore #view-home .spotify-made-for-wrapper,
+  body.mobile-tab-explore #view-home .spotify-getting-started-wrapper,
+  body.mobile-tab-explore #view-home .spotify-recents-wrapper {
+    margin-bottom: 22px;
+  }
+
+  /* ---- 5. Explorer content clearance for the taller labelled dock + mini-player ---- */
+  body.mobile-tab-explore .main-content {
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 178px) !important;
+  }
+
+  .neu-player-panel {
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 96px) !important;
+  }
+
+  /* ---- 6. Mini-player: crisp white card, ink border, offset shadow, ink play disc ---- */
+  [data-theme="neumorphic"] body.mobile-tab-explore .mobile-mini-player:not(.hidden) {
+    left: 12px;
+    right: 12px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 88px);
+    gap: 10px;
+    padding: 8px 10px;
+    background: #ffffff;
+    border: 1.5px solid var(--wrap-ink, #0b0b12);
+    border-radius: 16px;
+    box-shadow: 3px 3px 0 var(--wrap-ink, #0b0b12), 0 14px 30px rgba(11, 11, 18, 0.16);
+    overflow: hidden;
+    z-index: 880;
+  }
+
+  .mobile-mini-thumb {
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+    border: 1px solid rgba(11, 11, 18, 0.14);
+  }
+
+  .mobile-mini-title {
+    font-size: 0.86rem;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    color: var(--wrap-ink, #0b0b12);
+  }
+
+  .mobile-mini-artist {
+    font-size: 0.72rem;
+    color: #585c6e;
+  }
+
+  .mobile-mini-btn {
+    width: 40px;
+    height: 40px;
+    color: var(--wrap-ink, #0b0b12);
+    transition: transform 0.12s ease;
+  }
+
+  #mobile-mini-play {
+    width: 42px;
+    height: 42px;
+    background: var(--wrap-ink, #0b0b12);
+    color: var(--wrap-acid, #c8f536);
+    border: 1.5px solid var(--wrap-ink, #0b0b12);
+  }
+
+  #mobile-mini-play:active,
+  #mobile-mini-next:active {
+    transform: scale(0.94);
+  }
+
+  .mobile-mini-progress {
+    height: 3px;
+    background: var(--wrap-coral, #e11d48);
+  }
+
+  /* Hide the mini-player while the account popover is open so the whole action
+     list is reachable (the popover paints within the app-container stacking context). */
+  body.dock-popover-open .mobile-mini-player:not(.hidden),
+  [data-theme="neumorphic"] body.dock-popover-open .mobile-mini-player:not(.hidden) {
+    display: none !important;
+  }
+
+  /* ---- 7. Floating dock with labels (Home / Player / Queue / Account) ---- */
+  .neu-dock-container {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 12px) !important;
+    z-index: 940 !important;
+  }
+
+  .neu-floating-dock {
+    padding: 6px 8px;
+    gap: 6px;
+    border-radius: 20px;
+  }
+
+  [data-theme="neumorphic"] .neu-floating-dock {
+    background: #ffffff;
+    border: 1.5px solid var(--wrap-ink, #0b0b12);
+    box-shadow: 3px 3px 0 var(--wrap-ink, #0b0b12), 0 10px 24px rgba(11, 11, 18, 0.16);
+  }
+
+  .neu-dock-item {
+    width: 58px;
+    height: 50px;
+    padding: 0;
+    border-radius: 14px;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .neu-dock-item svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+  }
+
+  .neu-dock-label {
+    font-family: 'Space Grotesk', var(--font-sans);
+    font-size: 0.58rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1;
+    text-transform: uppercase;
+  }
+
+  [data-theme="neumorphic"] .neu-dock-item {
+    background: #ffffff;
+    box-shadow: none;
+    border: 1px solid transparent;
+    color: #4b4f60;
+  }
+
+  [data-theme="neumorphic"] .neu-dock-item:hover {
+    background: #f6f1e6;
+    color: #0b0b12;
+    box-shadow: none;
+  }
+
+  [data-theme="neumorphic"] .neu-dock-item.active {
+    background: var(--wrap-ink, #0b0b12);
+    color: var(--wrap-acid, #c8f536);
+    border-color: var(--wrap-ink, #0b0b12);
+    box-shadow: none;
+  }
+
+  [data-theme="neumorphic"] .neu-dock-item.active .neu-dock-label {
+    color: var(--wrap-acid, #c8f536);
+  }
+
+  /* ---- 8. Account popover: full width above the dock, scrollable, 44px rows ---- */
+  .neu-dock-popover {
+    bottom: calc(100% + 12px);
+    width: min(300px, calc(100vw - 28px));
+    max-height: min(58vh, 430px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 14px 12px;
+    border-radius: 18px;
+    gap: 6px;
+    z-index: 950;
+  }
+
+  [data-theme="neumorphic"] .neu-dock-popover {
+    background: #ffffff;
+    border: 1.5px solid var(--wrap-ink, #0b0b12);
+    box-shadow: 3px 3px 0 var(--wrap-ink, #0b0b12), 0 18px 42px rgba(11, 11, 18, 0.18);
+  }
+
+  .dock-popover-avatar {
+    width: 44px;
+    height: 44px;
+    border: 1.5px solid rgba(11, 11, 18, 0.16);
+    box-shadow: none;
+  }
+
+  [data-theme="neumorphic"] .dock-popover-name {
+    font-size: 0.94rem;
+    color: #0b0b12;
+  }
+
+  [data-theme="neumorphic"] .dock-popover-badge {
+    font-size: 0.64rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    color: var(--wrap-coral, #e11d48);
+  }
+
+  .dock-popover-divider {
+    background: rgba(11, 11, 18, 0.12);
+  }
+
+  .dock-popover-item {
+    min-height: 44px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    font-size: 0.84rem;
+  }
+
+  .dock-popover-item svg {
+    flex-shrink: 0;
+  }
+
+  [data-theme="neumorphic"] .dock-popover-item {
+    color: #2a2d3a;
+  }
+
+  [data-theme="neumorphic"] .dock-popover-item:hover {
+    background: #f6f1e6;
+    color: #0b0b12;
+    transform: none;
+  }
+
+  /* ---- 9. Now Playing header: keep badge + title + Search + Queue only ---- */
+  #btn-toggle-video-pip,
+  #btn-yt-fullscreen,
+  #btn-cinema-mode {
+    display: none !important;
+  }
+
+  .neu-panel-actions {
+    gap: 6px;
+  }
+
+  .neu-menu-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* ---- 10. Mobile search drawer polish ---- */
+  [data-theme="neumorphic"] .mobile-search-card {
+    background: #ffffff;
+    border: 1.5px solid var(--wrap-ink, #0b0b12);
+    border-bottom: none;
+    border-radius: 26px 26px 0 0;
+    box-shadow: 0 -12px 40px rgba(11, 11, 18, 0.26);
+  }
+
+  [data-theme="neumorphic"] .mobile-search-backdrop {
+    background: rgba(11, 11, 18, 0.45);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+
+  [data-theme="neumorphic"] .mobile-search-input-wrapper {
+    background: #f6f1e6;
+    border: 1.5px solid rgba(11, 11, 18, 0.2);
+    box-shadow: none;
+  }
+
+  [data-theme="neumorphic"] .mobile-search-input-wrapper:focus-within {
+    background: #ffffff;
+    border-color: var(--wrap-coral, #e11d48) !important;
+    box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.16) !important;
+    outline: none !important;
+  }
+
+  [data-theme="neumorphic"] .mobile-search-input {
+    color: #0b0b12;
+  }
+
+  [data-theme="neumorphic"] .mobile-search-input::placeholder {
+    color: #64697d;
+  }
+
+  .mobile-search-close-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .mobile-tag {
+    min-height: 40px;
+    padding: 9px 14px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .mobile-track-play-btn,
+  .mobile-track-queue-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* Top-nav search box is now a drawer trigger on phones: no focus ring/caret */
+  [data-theme="neumorphic"] .search-box-wrapper:focus-within {
+    border-color: rgba(11, 11, 18, 0.18);
+    box-shadow: none;
+  }
+
+  .search-box-input {
+    cursor: pointer;
+    caret-color: transparent;
+  }
+
+  /* ---- 11. Quick-card search view on phones: title above filter pills ---- */
+  .search-view-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .search-view-header .section-title {
+    margin: 0;
+    font-size: 1.22rem;
+    line-height: 1.16;
+    overflow-wrap: anywhere;
+  }
+
+  .search-filter-pills {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .search-filter-pills .filter-pill {
+    min-height: 40px;
+    padding: 8px 14px;
+  }
+}

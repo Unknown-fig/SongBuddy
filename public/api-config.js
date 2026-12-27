@@ -16,7 +16,7 @@
   // URL still takes priority and the runtime falls back here if it is unreachable.
   const HOSTED_BACKEND_URL = 'https://songbuddy-swart.vercel.app';
   const STARTUP_TEST_TIMEOUT_MS = 4500;
-  const APP_BUILD = '1.2.0';
+  const APP_BUILD = '1.3.0';
 
   // Resolves once native bridge startup checks (including any hosted fallback)
   // have settled. app.js awaits this before its first API call so the runtime
@@ -321,11 +321,20 @@
       let lastBackPress = 0;
 
       App.addListener('backButton', ({ canGoBack }) => {
+        const controls = window.songBuddyControls || {};
+
+        // Every back press that closes something or steps back a level resets
+        // the exit timer, so a later press on Home always needs a fresh double-tap.
+        const consumed = () => {
+          lastBackPress = 0;
+        };
+
         // 1. Close Lyrics view if open
         const lyricsOverlay = document.getElementById('lyrics-overlay');
         if (lyricsOverlay && !lyricsOverlay.classList.contains('hidden')) {
-          if (window.songBuddyControls && window.songBuddyControls.toggleLyrics) {
-            window.songBuddyControls.toggleLyrics();
+          if (typeof controls.toggleLyrics === 'function') {
+            controls.toggleLyrics();
+            consumed();
             return;
           }
         }
@@ -333,12 +342,13 @@
         // 2. Close mobile search drawer if open
         const mobileSearchDrawer = document.getElementById('mobile-search-drawer');
         if (mobileSearchDrawer && !mobileSearchDrawer.classList.contains('hidden')) {
-          if (window.songBuddyControls && typeof window.songBuddyControls.closeMobileSearch === 'function') {
-            window.songBuddyControls.closeMobileSearch();
+          if (typeof controls.closeMobileSearch === 'function') {
+            controls.closeMobileSearch();
           } else {
             mobileSearchDrawer.classList.add('hidden');
             mobileSearchDrawer.setAttribute('aria-hidden', 'true');
           }
+          consumed();
           return;
         }
 
@@ -346,30 +356,80 @@
         const serverModal = document.getElementById('server-settings-modal');
         if (serverModal && serverModal.classList.contains('active')) {
           serverModal.classList.remove('active');
+          serverModal.setAttribute('aria-hidden', 'true');
+          consumed();
           return;
         }
 
         // 4. Close mobile queue drawer if open
         const queueOverlay = document.getElementById('queue-drawer-overlay');
         if (queueOverlay && !queueOverlay.classList.contains('hidden')) {
-          if (window.songBuddyControls && window.songBuddyControls.closeQueueDrawer) {
-            window.songBuddyControls.closeQueueDrawer();
+          if (typeof controls.closeQueueDrawer === 'function') {
+            controls.closeQueueDrawer();
           } else {
             queueOverlay.classList.add('hidden');
             queueOverlay.setAttribute('aria-hidden', 'true');
           }
+          consumed();
           return;
         }
 
-        // 5. Return to home view if in search/library
+        // 5. Close dock account popover if open
+        const dockPopover = document.getElementById('dock-user-popover');
+        if (dockPopover && !dockPopover.classList.contains('hidden')) {
+          if (typeof controls.closeDockPopover === 'function') {
+            controls.closeDockPopover();
+          } else {
+            dockPopover.classList.add('hidden');
+            document.body.classList.remove('dock-popover-open');
+          }
+          consumed();
+          return;
+        }
+
+        // 6. Close sign-in overlay if open
+        const authOverlay = document.getElementById('auth-overlay');
+        if (authOverlay && !authOverlay.classList.contains('hidden')) {
+          if (typeof controls.closeAuthModal === 'function') {
+            controls.closeAuthModal();
+          } else {
+            authOverlay.classList.add('hidden');
+            authOverlay.setAttribute('aria-hidden', 'true');
+          }
+          consumed();
+          return;
+        }
+
+        // 7. Close TV / Cinema Ambilight mode if open
+        const cinemaModal = document.getElementById('cinema-ambilight-modal');
+        if (cinemaModal && !cinemaModal.classList.contains('hidden')) {
+          if (typeof controls.closeCinema === 'function') {
+            controls.closeCinema();
+          } else {
+            cinemaModal.classList.add('hidden');
+            cinemaModal.setAttribute('aria-hidden', 'true');
+          }
+          consumed();
+          return;
+        }
+
+        // 8. On phones, back from the Now Playing tab (or any non-Home view)
+        // returns to the Home tab first instead of leaving the app.
+        if (typeof controls.goHomeTab === 'function' && controls.goHomeTab()) {
+          consumed();
+          return;
+        }
+
+        // 9. Return to home view if in search/library/radio
         if (window.state && window.state.activeView !== 'home') {
           if (typeof window.switchView === 'function') {
             window.switchView('home');
+            consumed();
             return;
           }
         }
 
-        // 6. Double tap to exit app
+        // 10. Double tap to exit app
         const now = Date.now();
         if (now - lastBackPress < 2000) {
           App.exitApp();

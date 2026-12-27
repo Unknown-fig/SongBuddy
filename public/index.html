@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Space+Grotesk:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=79">
+  <link rel="stylesheet" href="styles.css?v=80">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fa2d48'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
 
   <!-- Progressive Web App (PWA) Manifest & Meta Tags -->
@@ -23,7 +23,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/assets/icons/icon-192.png">
   <link rel="icon" type="image/png" sizes="512x512" href="/assets/icons/icon-512.png">
 </head>
-<body>
+<body class="mobile-tab-explore">
   <!-- Native Electron Desktop Drag Titlebar -->
   <header id="desktop-titlebar" class="desktop-titlebar" aria-label="Window Title Bar">
     <div class="desktop-titlebar-drag">
@@ -375,12 +375,22 @@
         <button type="button" class="mq-pill" data-mq-view="radio">Radio</button>
         <button type="button" class="mq-pill" data-mq-view="favourites">Favourites</button>
         <button type="button" class="mq-pill" data-mq-view="recent">Recent</button>
+        <button type="button" class="mq-pill" id="btn-mq-podcasts">Podcasts</button>
         <button type="button" class="mq-pill" id="btn-mq-drop">Drop / Notepad</button>
         <button type="button" class="mq-pill" data-mq-view="local">Local</button>
       </nav>
 
       <!-- VIEW CONTAINER: HOME / SPOTIFY FEED -->
       <div id="view-home" class="view-panel active spotify-feed-container">
+        <!-- Mobile Editorial Masthead (phones only) -->
+        <div class="sb-mobile-masthead" id="sb-mobile-masthead">
+          <div class="sb-masthead-copy">
+            <span class="sb-masthead-kicker">SongBuddy &middot; Editorial Hi-Fi</span>
+            <h1 class="sb-masthead-title"><span id="sb-masthead-greeting">Good evening</span><span class="sb-masthead-dot" aria-hidden="true">.</span></h1>
+          </div>
+          <span class="sb-masthead-chip" id="sb-masthead-chip">Guest</span>
+        </div>
+
         <!-- Top Atmospheric Filter Pills -->
         <div class="spotify-feed-filters" id="spotify-feed-filters">
           <button class="spotify-feed-pill active" data-feed-filter="all">All</button>
@@ -1180,10 +1190,10 @@
         <!-- Dock User Profile / Settings Popover -->
         <div class="neu-dock-popover hidden" id="dock-user-popover">
           <div class="dock-popover-header">
-            <img src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80" alt="Avatar" class="dock-popover-avatar" id="dock-popover-avatar">
+            <img src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80" alt="Avatar" class="dock-popover-avatar" id="dock-popover-avatar">
             <div class="dock-popover-meta">
-              <span class="dock-popover-name" id="dock-popover-name">Dave Cooper</span>
-              <span class="dock-popover-badge">Hi-Fi Studio VIP</span>
+              <span class="dock-popover-name" id="dock-popover-name">Guest Listener</span>
+              <span class="dock-popover-badge" id="dock-popover-badge">Local Only</span>
             </div>
           </div>
           <div class="dock-popover-divider"></div>
@@ -1216,25 +1226,27 @@
             </button>
             <button class="dock-popover-item" id="dock-action-account" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="20" y1="8" x2="20" y2="14"></line><line x1="23" y1="11" x2="17" y2="11"></line></svg>
-              <span>Account / Switch</span>
+              <span id="dock-action-account-label">Account / Switch</span>
             </button>
           </div>
         </div>
 
         <div class="neu-floating-dock" id="player-neu-dock">
           <button class="neu-dock-item active" id="dock-btn-home" title="Explore Feed" aria-label="Explore Feed">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true">
               <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
               <polyline points="9 22 9 12 15 12 15 22"></polyline>
             </svg>
+            <span class="neu-dock-label" aria-hidden="true">Home</span>
           </button>
           <button class="neu-dock-item" id="dock-btn-music" title="Now Playing &amp; Synced Lyrics" aria-label="Now Playing">
-            <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18" aria-hidden="true">
               <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
             </svg>
+            <span class="neu-dock-label" aria-hidden="true">Player</span>
           </button>
           <button class="neu-dock-item" id="dock-btn-queue" title="Play Queue &amp; Automix" aria-label="Play Queue">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true">
               <line x1="8" y1="6" x2="21" y2="6"></line>
               <line x1="8" y1="12" x2="21" y2="12"></line>
               <line x1="8" y1="18" x2="21" y2="18"></line>
@@ -1242,12 +1254,14 @@
               <circle cx="4" cy="12" r="1.5" fill="currentColor"></circle>
               <circle cx="4" cy="18" r="1.5" fill="currentColor"></circle>
             </svg>
+            <span class="neu-dock-label" aria-hidden="true">Queue</span>
           </button>
           <button class="neu-dock-item" id="dock-btn-user" title="Account Settings &amp; Profile" aria-label="Account Settings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true">
               <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
               <circle cx="12" cy="7" r="4"></circle>
             </svg>
+            <span class="neu-dock-label" aria-hidden="true">Account</span>
           </button>
         </div>
       </div>
@@ -2024,6 +2038,6 @@
   <script type="module" src="firebase-cloud.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=79"></script>
+  <script src="app.js?v=80"></script>
 </body>
 </html>
