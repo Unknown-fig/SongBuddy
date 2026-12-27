@@ -3,6 +3,9 @@
  * Client-side State Manager, Audio Driver & Interactive Player
  */
 
+const APP_BUILD = '1.2.0';
+window.SONGBUDDY_BUILD = APP_BUILD;
+
 // ============================================================================
 // State Definition
 // ============================================================================
@@ -151,6 +154,20 @@ function apiUrl(path) {
     return window.songBuddyApi.url(path);
   }
   return path;
+}
+
+// If a saved LAN/custom server fails a request at runtime, point this session at
+// SongBuddy Cloud and tell the caller to retry against it. The saved URL stays in
+// localStorage so the user's own server is still tried first on the next launch.
+function switchToHostedBackendIfNeeded() {
+  const api = window.songBuddyApi;
+  if (!api || !api.hostedBase) return false;
+  const current = String(api.baseUrl || '').replace(/\/+$/, '');
+  const hosted = String(api.hostedBase).replace(/\/+$/, '');
+  if (!current || current === hosted) return false;
+  api.baseUrl = hosted;
+  showToastNotification('Your server is unreachable — using SongBuddy Cloud for now.', 3200);
+  return true;
 }
 
 // fetch() with a hard timeout so an unreachable backend can never leave the UI
@@ -341,6 +358,146 @@ const FALLBACK_CATALOG = FALLBACK_CATALOG_ROWS.map(([id, title, artist, duration
 
 function getFallbackCatalog() {
   return FALLBACK_CATALOG.map((track) => ({ ...track }));
+}
+
+// Normalize free text for local catalog matching: lowercase, strip accents and
+// punctuation, collapse whitespace. Letters/digits from non-Latin scripts stay
+// intact so Hindi queries simply score zero locally and go to the server.
+function normalizeCatalogText(value) {
+  let text = String(value || '');
+  try {
+    text = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  } catch (e) {
+    // String.prototype.normalize is missing on very old engines; fall through.
+  }
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\u00c0-\u024f\u0900-\u097f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Bounded Levenshtein distance; bails out with max + 1 as soon as it is exceeded.
+function boundedEditDistance(a, b, max) {
+  const s = String(a || '');
+  const t = String(b || '');
+  if (s === t) return 0;
+  if (Math.abs(s.length - t.length) > max) return max + 1;
+  if (!s.length) return t.length;
+  if (!t.length) return s.length;
+  let prev = new Array(t.length + 1);
+  let cur = new Array(t.length + 1);
+  for (let j = 0; j <= t.length; j++) prev[j] = j;
+  for (let i = 1; i <= s.length; i++) {
+    cur[0] = i;
+    let rowMin = i;
+    for (let j = 1; j <= t.length; j++) {
+      const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      if (cur[j] < rowMin) rowMin = cur[j];
+    }
+    if (rowMin > max) return max + 1;
+    const swap = prev;
+    prev = cur;
+    cur = swap;
+  }
+  return prev[t.length];
+}
+
+// Search the built-in 101-track catalog for real matches to a query. Used for
+// instant typeahead results and as the offline fallback when the backend is slow
+// or unreachable, so a search never dead-ends on unrelated "popular picks".
+function searchFallbackCatalog(query, limit = 12) {
+  const q = normalizeCatalogText(query);
+  if (!q) return [];
+  const tokens = q.split(' ').filter(Boolean);
+  if (!tokens.length) return [];
+  const maxResults = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 12;
+  const scored = [];
+  FALLBACK_CATALOG.forEach((track, index) => {
+    const title = normalizeCatalogText(track.title);
+    const artist = normalizeCatalogText(track.artist);
+    const combined = `${title} ${artist}`;
+    const words = combined.split(' ').filter(Boolean);
+    let score = 0;
+    if (title === q) score += 220;
+    else if (title.startsWith(q)) score += 150;
+    else if (title.includes(q)) score += 110;
+    if (artist === q) score += 160;
+    else if (artist.startsWith(q)) score += 110;
+    else if (artist.includes(q)) score += 80;
+    if (!score && tokens.length > 1 && combined.includes(q)) score += 90;
+
+    let matchedTokens = 0;
+    let fuzzyTokens = 0;
+    tokens.forEach((token) => {
+      if (words.some((word) => word.startsWith(token))) {
+        matchedTokens += 1;
+        return;
+      }
+      if (token.length >= 3 && combined.includes(token)) {
+        matchedTokens += 1;
+        return;
+      }
+      if (token.length >= 4 && words.some((word) => word.length >= 4 && boundedEditDistance(token, word, 1) <= 1)) {
+        fuzzyTokens += 1;
+      }
+    });
+    if (matchedTokens === tokens.length) score += 70 + tokens.length * 4;
+    else if (matchedTokens > 0) score += (matchedTokens / tokens.length) * 35;
+    if (fuzzyTokens > 0 && matchedTokens === 0) score += 45 + fuzzyTokens * 8;
+    if (score > 0) scored.push({ track, score, index });
+  });
+  scored.sort((a, b) => (b.score - a.score) || (a.index - b.index));
+  return scored.slice(0, maxResults).map((entry) => ({ ...entry.track }));
+}
+
+// Recent successful searches, kept in localStorage so re-typing a query paints
+// results instantly and a flaky connection can still show the last good answer.
+const SEARCH_CACHE_KEY = 'songbuddy_search_cache_v1';
+const SEARCH_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SEARCH_CACHE_MAX = 24;
+
+function readSearchCacheMap() {
+  try {
+    const raw = localStorage.getItem(SEARCH_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const now = Date.now();
+    const out = {};
+    Object.keys(parsed).forEach((key) => {
+      const entry = parsed[key];
+      if (!entry || typeof entry !== 'object' || !Array.isArray(entry.tracks)) return;
+      if (!Number.isFinite(entry.t) || now - entry.t > SEARCH_CACHE_TTL_MS) return;
+      out[key] = entry;
+    });
+    return out;
+  } catch (e) {
+    return {};
+  }
+}
+
+function getCachedSearchResults(query) {
+  const key = normalizeCatalogText(query);
+  if (!key) return [];
+  const entry = readSearchCacheMap()[key];
+  return entry ? entry.tracks : [];
+}
+
+function saveCachedSearchResults(query, tracks) {
+  const key = normalizeCatalogText(query);
+  if (!key || !Array.isArray(tracks) || !tracks.length) return;
+  try {
+    const map = readSearchCacheMap();
+    map[key] = { t: Date.now(), tracks: tracks.slice(0, 20) };
+    Object.keys(map)
+      .sort((a, b) => (map[b].t || 0) - (map[a].t || 0))
+      .slice(SEARCH_CACHE_MAX)
+      .forEach((oldKey) => { delete map[oldKey]; });
+    localStorage.setItem(SEARCH_CACHE_KEY, JSON.stringify(map));
+  } catch (e) {
+    // Quota or private mode: the cache is optional.
+  }
 }
 
 // ============================================================================
@@ -1267,6 +1424,27 @@ function showToastNotification(message, duration = 2800) {
 }
 window.showToast = (message) => showToastNotification(message);
 
+// Publish the visual viewport size as CSS variables so fixed mobile overlays
+// (the search drawer) sit above the soft keyboard even when the WebView does not
+// resize its layout viewport. Android phones with adjustResize resize both
+// innerHeight and visualViewport, so the overlay simply matches the visible area.
+function setupVisualViewportFit() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const root = document.documentElement;
+  const apply = () => {
+    const height = Math.round(vv.height || window.innerHeight || 0);
+    const top = Math.max(0, Math.round(vv.offsetTop || 0));
+    if (height > 0) {
+      root.style.setProperty('--sb-vv-height', `${height}px`);
+      root.style.setProperty('--sb-vv-top', `${top}px`);
+    }
+  };
+  vv.addEventListener('resize', apply);
+  vv.addEventListener('scroll', apply);
+  apply();
+}
+
 // ============================================================================
 // Initialization
 // ============================================================================
@@ -1299,6 +1477,7 @@ async function initApp() {
 
   // Attach event listeners safely
   setupEventListeners();
+  setupVisualViewportFit();
   setupAudioListeners();
   setupMediaSession();
   updateScreenOffUI();
@@ -2300,6 +2479,10 @@ function closeQueueDrawer() {
 // ============================================================================
 let mobileSearchDebounce = null;
 
+function updateMobileSearchClearButton(hasText) {
+  $('mobile-search-clear')?.classList.toggle('hidden', !hasText);
+}
+
 function openMobileSearch(initialQuery = '') {
   const overlay = $('mobile-search-drawer');
   if (!overlay) return;
@@ -2311,12 +2494,11 @@ function openMobileSearch(initialQuery = '') {
   if (input) {
     if (initialQuery) {
       input.value = initialQuery;
-      searchMobileMusic(initialQuery);
-    } else {
-      // Empty query renders "Popular right now" (trending merged with the
-      // offline catalog); a leftover query is re-run fresh.
-      searchMobileMusic(input.value.trim());
     }
+    updateMobileSearchClearButton(!!input.value.trim());
+    // Empty query renders "Popular right now" (trending merged with the offline
+    // catalog); a leftover query is re-run fresh.
+    searchMobileMusic(input.value.trim());
     setTimeout(() => input.focus({ preventScroll: true }), 150);
   } else {
     searchMobileMusic('');
@@ -2328,6 +2510,10 @@ function closeMobileSearch() {
   if (overlay) {
     closeAccessibleModal(overlay);
   }
+  // Dropping focus closes the soft keyboard and clears the shared typing class.
+  const input = $('mobile-search-input');
+  if (input && document.activeElement === input) input.blur();
+  document.body.classList.remove('search-input-focused');
   if (window.innerWidth <= 768) {
     updateDockActive(document.body.classList.contains('mobile-tab-explore') ? 'dock-btn-home' : 'dock-btn-music');
   } else {
@@ -2336,6 +2522,7 @@ function closeMobileSearch() {
 }
 
 let mobileSearchAbort = null;
+let mobileSearchSeq = 0;
 
 // Merge server-provided tracks with the verified offline catalog, de-duplicated
 // by YouTube id and cleaned title, so Popular/list fallbacks always have real,
@@ -2427,20 +2614,50 @@ function renderMobileSearchRows(tracks, container) {
   });
 }
 
-function renderMobileSearchResults(tracks, label) {
+function renderMobileSearchResults(tracks, label, options = {}) {
   const statusEl = $('mobile-search-status');
   const resultsEl = $('mobile-search-results');
   if (statusEl && label) statusEl.textContent = label;
   if (!resultsEl) return;
+  resultsEl.classList.toggle('is-searching', !!options.searching);
   resultsEl.innerHTML = '';
   renderMobileSearchRows(tracks, resultsEl);
 }
 
-function renderMobileSearchErrorCard(cleanQuery) {
+// Instant, synchronous feedback while the user types: paint built-in catalog
+// matches for the new query right away, or dim the rows already on screen so the
+// list never collapses into an empty spinner.
+function previewMobileSearch(rawQuery) {
   const statusEl = $('mobile-search-status');
   const resultsEl = $('mobile-search-results');
-  if (statusEl) statusEl.textContent = 'Search unavailable';
+  const cleanQuery = (rawQuery || '').trim();
+  if (!cleanQuery) {
+    if (statusEl) statusEl.textContent = 'Loading popular picks...';
+    return;
+  }
   if (!resultsEl) return;
+  const local = searchFallbackCatalog(cleanQuery, 12);
+  if (local.length > 0) {
+    const label = `Matches for "${cleanQuery}" — searching online...`;
+    renderMobileSearchResults(local, label, { searching: true });
+  } else {
+    resultsEl.classList.add('is-searching');
+    if (statusEl) statusEl.textContent = `Searching for "${cleanQuery}"...`;
+  }
+}
+
+function renderMobileSearchErrorCard(cleanQuery, options = {}) {
+  const statusEl = $('mobile-search-status');
+  const resultsEl = $('mobile-search-results');
+  const localTracks = Array.isArray(options.localTracks) ? options.localTracks : [];
+  const cachedTracks = Array.isArray(options.cachedTracks) ? options.cachedTracks : [];
+  if (statusEl) {
+    statusEl.textContent = localTracks.length
+      ? `Offline — built-in matches for "${cleanQuery}"`
+      : (cachedTracks.length ? `Offline — saved results for "${cleanQuery}"` : 'Search unavailable');
+  }
+  if (!resultsEl) return;
+  resultsEl.classList.remove('is-searching');
   const serverLabel = (window.songBuddyApi && (window.songBuddyApi.baseUrl || window.songBuddyApi.hostedBase)) || 'the SongBuddy server';
   resultsEl.innerHTML = '';
   const card = document.createElement('div');
@@ -2454,9 +2671,9 @@ function renderMobileSearchErrorCard(cleanQuery) {
           <line x1="12" y1="17" x2="12.01" y2="17"></line>
         </svg>
       </span>
-      <span class="mobile-search-error-title">Couldn't search right now</span>
+      <span class="mobile-search-error-title">Couldn't reach the search service</span>
     </div>
-    <p class="mobile-search-error-text">We couldn't reach the backend to search for "${escapeHTML(cleanQuery)}". Check your internet connection, or point the app at a reachable server.</p>
+    <p class="mobile-search-error-text">We couldn't reach the backend to search for "${escapeHTML(cleanQuery)}". Check your internet connection and retry.</p>
     <p class="mobile-search-error-server">Server: <code>${escapeHTML(serverLabel)}</code></p>
     <div class="mobile-search-error-actions">
       <button type="button" class="mobile-search-error-btn primary" id="mobile-search-retry-btn">Retry search</button>
@@ -2478,21 +2695,28 @@ function renderMobileSearchErrorCard(cleanQuery) {
 
   const offlineLabel = document.createElement('div');
   offlineLabel.className = 'mobile-search-section-label';
-  offlineLabel.textContent = 'Popular picks while offline (not search results)';
+  if (localTracks.length > 0) {
+    offlineLabel.textContent = `Built-in matches for "${cleanQuery}"`;
+  } else if (cachedTracks.length > 0) {
+    offlineLabel.textContent = `Saved results for "${cleanQuery}"`;
+  } else {
+    offlineLabel.textContent = 'Popular picks while offline (not search results)';
+  }
   resultsEl.appendChild(offlineLabel);
-  renderMobileSearchRows(getFallbackCatalog().slice(0, 16), resultsEl);
+  renderMobileSearchRows(
+    localTracks.length > 0 ? localTracks : (cachedTracks.length > 0 ? cachedTracks : getFallbackCatalog().slice(0, 16)),
+    resultsEl
+  );
 }
 
 async function searchMobileMusic(query) {
   const statusEl = $('mobile-search-status');
   const resultsEl = $('mobile-search-results');
-  const clearBtn = $('mobile-search-clear');
   const rawQuery = typeof query === 'string' ? query : '';
   const cleanQuery = rawQuery.trim();
+  const seq = ++mobileSearchSeq;
 
-  if (clearBtn) {
-    clearBtn.classList.toggle('hidden', !cleanQuery);
-  }
+  updateMobileSearchClearButton(!!cleanQuery);
 
   if (!cleanQuery) {
     if (mobileSearchAbort) {
@@ -2509,6 +2733,7 @@ async function searchMobileMusic(query) {
     fetchWithTimeout(apiUrl('/api/trending'), {}, 6000)
       .then(r => (r.ok ? r.json() : null))
       .then(trending => {
+        if (seq !== mobileSearchSeq) return;
         const inputNow = $('mobile-search-input');
         if (inputNow && inputNow.value.trim()) return; // user started typing
         if (!Array.isArray(trending) || trending.length === 0) {
@@ -2520,6 +2745,7 @@ async function searchMobileMusic(query) {
         renderMobileSearchResults(mergeWithFallbackCatalog(trending, 24), 'Popular right now');
       })
       .catch(() => {
+        if (seq !== mobileSearchSeq) return;
         const inputNow = $('mobile-search-input');
         if (inputNow && inputNow.value.trim()) return;
         state.trendingOffline = true;
@@ -2528,48 +2754,107 @@ async function searchMobileMusic(query) {
     return;
   }
 
-  if (statusEl) statusEl.textContent = `Searching for "${cleanQuery}"...`;
-  if (resultsEl) {
-    resultsEl.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:center;gap:10px;padding:32px 16px;color:var(--text-secondary);font-weight:600;">
-        <div class="spinner" style="width:20px;height:20px;border-width:2px;"></div>
-        <span>Searching all tracks & artists...</span>
-      </div>`;
-  }
-
   if (mobileSearchAbort) {
     mobileSearchAbort.abort();
   }
   mobileSearchAbort = new AbortController();
   const activeController = mobileSearchAbort;
 
-  try {
+  const localMatches = searchFallbackCatalog(cleanQuery, 12);
+  const cachedMatches = getCachedSearchResults(cleanQuery);
+
+  if (localMatches.length > 0) {
+    renderMobileSearchResults(localMatches, `Matches for "${cleanQuery}" — searching online...`, { searching: true });
+  } else if (cachedMatches.length > 0) {
+    renderMobileSearchResults(cachedMatches, `Saved results for "${cleanQuery}" — updating...`, { searching: true });
+  } else {
+    if (statusEl) statusEl.textContent = `Searching for "${cleanQuery}"...`;
+    // Keep whatever rows are already on screen (dimmed) instead of blanking out.
+    if (resultsEl) resultsEl.classList.add('is-searching');
+  }
+
+  const requestSearch = async (timeoutMs) => {
     const res = await fetchWithTimeout(
       apiUrl(`/api/search?q=${encodeURIComponent(cleanQuery)}&limit=20`),
       { signal: activeController.signal },
-      12000
+      timeoutMs
     );
-    if (activeController.signal.aborted) return;
-    if (!res.ok) throw new Error('Search failed with status ' + res.status);
-    const tracks = await res.json();
-    if (activeController.signal.aborted) return;
-    if (Array.isArray(tracks) && tracks.length > 0) {
+    if (!res.ok) {
+      const httpErr = new Error('Search failed with status ' + res.status);
+      httpErr.isHttpStatus = true;
+      httpErr.status = res.status;
+      throw httpErr;
+    }
+    const data = await res.json();
+    return Array.isArray(data)
+      ? data.filter((t) => t && typeof t === 'object' && !Array.isArray(t) && t.id)
+      : [];
+  };
+
+  const isCurrent = () => !activeController.signal.aborted && seq === mobileSearchSeq;
+
+  // After a few seconds of waiting, say so instead of leaving a stale label.
+  const slowSearchTimer = setTimeout(() => {
+    if (!isCurrent() || !statusEl) return;
+    statusEl.textContent = `Still searching for "${cleanQuery}" — slow connection...`;
+  }, 6000);
+
+  try {
+    let tracks;
+    try {
+      tracks = await requestSearch(12000);
+    } catch (firstErr) {
+      if (!isCurrent() || (firstErr && firstErr.name === 'AbortError')) return;
+      // 4xx means the request itself is wrong; 5xx/gateway errors are worth one retry.
+      if (firstErr && firstErr.isHttpStatus && firstErr.status < 500) throw firstErr;
+      // One short retry for timeouts / dropped connections (wakes cold serverless functions).
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (!isCurrent()) return;
+      try {
+        tracks = await requestSearch(8000);
+      } catch (secondErr) {
+        if (!isCurrent() || (secondErr && secondErr.name === 'AbortError')) return;
+        // A dead saved LAN server can heal itself by switching to SongBuddy Cloud.
+        if (switchToHostedBackendIfNeeded()) {
+          tracks = await requestSearch(10000);
+        } else {
+          throw secondErr;
+        }
+      }
+    }
+    clearTimeout(slowSearchTimer);
+    if (!isCurrent()) return;
+
+    if (tracks.length > 0) {
+      saveCachedSearchResults(cleanQuery, tracks);
       renderMobileSearchResults(tracks, `Results for "${cleanQuery}" (${tracks.length}):`);
     } else {
-      if (statusEl) statusEl.textContent = `No exact matches for "${cleanQuery}"`;
-      if (resultsEl) {
-        resultsEl.innerHTML = `
-          <div style="text-align:center;padding:24px 16px;color:var(--text-secondary);">
-            <p style="font-size:0.95rem;font-weight:600;margin-bottom:6px;">No tracks found for "${escapeHTML(cleanQuery)}"</p>
-            <p style="font-size:0.8rem;color:var(--text-muted);">Try checking spelling or search by artist name.</p>
-          </div>`;
+      const localNow = searchFallbackCatalog(cleanQuery, 12);
+      if (localNow.length > 0) {
+        renderMobileSearchResults(localNow, `Built-in matches for "${cleanQuery}" (offline catalog)`);
+      } else {
+        if (statusEl) statusEl.textContent = `No matches for "${cleanQuery}"`;
+        if (resultsEl) {
+          resultsEl.classList.remove('is-searching');
+          resultsEl.innerHTML = `
+            <div style="text-align:center;padding:24px 16px;color:var(--text-secondary);">
+              <p style="font-size:0.95rem;font-weight:600;margin-bottom:6px;">No tracks found for "${escapeHTML(cleanQuery)}"</p>
+              <p style="font-size:0.8rem;color:var(--text-muted);">Try checking spelling, a shorter query, or search by artist name.</p>
+            </div>`;
+        }
       }
     }
   } catch (e) {
+    clearTimeout(slowSearchTimer);
     if (e && e.name === 'AbortError') return;
-    if (activeController.signal.aborted) return;
+    if (!isCurrent()) return;
     console.warn('Mobile search error:', e);
-    renderMobileSearchErrorCard(cleanQuery);
+    const freshLocal = searchFallbackCatalog(cleanQuery, 12);
+    const freshCached = getCachedSearchResults(cleanQuery);
+    renderMobileSearchErrorCard(cleanQuery, {
+      localTracks: freshLocal.length ? freshLocal : localMatches,
+      cachedTracks: freshCached.length ? freshCached : cachedMatches
+    });
   }
 }
 
@@ -3753,6 +4038,13 @@ let desktopSearchAbort = null;
 
 function handleSearch(query, immediate = false) {
   if (!query || !query.trim()) {
+    clearTimeout(state.searchDebounceTimer);
+    if (desktopSearchAbort) {
+      desktopSearchAbort.abort();
+      desktopSearchAbort = null;
+    }
+    $('search-loading')?.classList.add('hidden');
+    $('search-results-list')?.classList.remove('is-searching');
     switchView('home');
     return;
   }
@@ -3771,9 +4063,23 @@ function handleSearch(query, immediate = false) {
   const titleEl = $('search-view-title');
   if (titleEl) titleEl.textContent = `Search Results: "${cleanQuery}"`;
 
-  if (loading) loading.classList.remove('hidden');
-
   clearTimeout(state.searchDebounceTimer);
+
+  // Built-in catalog matches paint instantly on the search view; fresh rows from
+  // the current query replace them once the server answers.
+  const previewLocal = searchFallbackCatalog(cleanQuery, 20);
+  const previewCached = previewLocal.length ? [] : getCachedSearchResults(cleanQuery);
+  const previewTracks = previewLocal.length ? previewLocal : previewCached;
+  if (resultsList && previewTracks.length > 0) {
+    state.lastSearchResults = previewTracks;
+    renderSearchResults(previewTracks);
+    resultsList.classList.add('is-searching');
+    if (loading) loading.classList.add('hidden');
+  } else {
+    if (loading) loading.classList.remove('hidden');
+    // Keep previous rows visible (dimmed) rather than flashing an empty view.
+    if (resultsList && resultsList.children.length > 0) resultsList.classList.add('is-searching');
+  }
 
   const performSearch = async () => {
     if (desktopSearchAbort) {
@@ -3782,25 +4088,68 @@ function handleSearch(query, immediate = false) {
     desktopSearchAbort = new AbortController();
 
     const activeController = desktopSearchAbort;
-
-    try {
+    const requestSearch = async (timeoutMs) => {
       const res = await fetchWithTimeout(
         apiUrl(`/api/search?q=${encodeURIComponent(cleanQuery)}&limit=20`),
         { signal: activeController.signal },
-        12000
+        timeoutMs
       );
+      if (!res.ok) {
+        const httpErr = new Error('Search failed with status ' + res.status);
+        httpErr.isHttpStatus = true;
+        httpErr.status = res.status;
+        throw httpErr;
+      }
+      const data = await res.json();
+      return Array.isArray(data)
+        ? data.filter((t) => t && typeof t === 'object' && !Array.isArray(t) && t.id)
+        : [];
+    };
+
+    try {
+      let tracks;
+      try {
+        tracks = await requestSearch(12000);
+      } catch (firstErr) {
+        if (activeController.signal.aborted || (firstErr && firstErr.name === 'AbortError')) return;
+        if (firstErr && firstErr.isHttpStatus && firstErr.status < 500) throw firstErr;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        if (activeController.signal.aborted) return;
+        try {
+          tracks = await requestSearch(8000);
+        } catch (secondErr) {
+          if (activeController.signal.aborted || (secondErr && secondErr.name === 'AbortError')) return;
+          if (switchToHostedBackendIfNeeded()) {
+            tracks = await requestSearch(10000);
+          } else {
+            throw secondErr;
+          }
+        }
+      }
       if (activeController.signal.aborted) return;
       if (loading) loading.classList.add('hidden');
-      if (!res.ok) throw new Error('Search failed with status ' + res.status);
-      const tracks = await res.json();
-      if (activeController.signal.aborted) return;
-      state.lastSearchResults = Array.isArray(tracks) ? tracks : [];
-      renderSearchResults(state.lastSearchResults);
+      resultsList?.classList.remove('is-searching');
+      if (tracks.length > 0) {
+        state.lastSearchResults = tracks;
+        saveCachedSearchResults(cleanQuery, tracks);
+        renderSearchResults(tracks);
+        return;
+      }
+      // Server returned nothing: fall back to built-in matches before saying "no results".
+      const localNow = searchFallbackCatalog(cleanQuery, 20);
+      const cachedNow = localNow.length ? [] : getCachedSearchResults(cleanQuery);
+      const fallback = localNow.length ? localNow : cachedNow;
+      state.lastSearchResults = fallback;
+      renderSearchResults(fallback);
     } catch (err) {
       if (err && err.name === 'AbortError') return;
       if (activeController.signal.aborted) return;
       if (loading) loading.classList.add('hidden');
-      state.lastSearchResults = [];
+      resultsList?.classList.remove('is-searching');
+      const localNow = searchFallbackCatalog(cleanQuery, 20);
+      const cachedNow = localNow.length ? [] : getCachedSearchResults(cleanQuery);
+      const offlineTracks = localNow.length ? localNow : cachedNow;
+      state.lastSearchResults = offlineTracks;
       if (resultsList) {
         const serverLabel = (window.songBuddyApi && (window.songBuddyApi.baseUrl || window.songBuddyApi.hostedBase)) || 'the SongBuddy server';
         resultsList.innerHTML = `
@@ -3820,6 +4169,15 @@ function handleSearch(query, immediate = false) {
             showToastNotification('Server settings are unavailable right now.');
           }
         });
+        if (offlineTracks.length > 0) {
+          const label = document.createElement('div');
+          label.className = 'search-offline-label';
+          label.textContent = localNow.length
+            ? `Built-in matches for "${cleanQuery}"`
+            : `Saved results for "${cleanQuery}"`;
+          resultsList.appendChild(label);
+          offlineTracks.forEach((track, index) => resultsList.appendChild(createTrackRow(track, index + 1)));
+        }
       }
     }
   };
@@ -6000,21 +6358,32 @@ function setupEventListeners() {
 
   searchInput?.addEventListener('input', (e) => {
     const val = e.target.value;
-    searchClearBtn?.classList.toggle('hidden', !val);
+    searchClearBtn?.classList.toggle('hidden', !val.trim());
     handleSearch(val, false);
   });
 
-  // Mobile virtual keyboard 'Enter' / 'Search' action
+  // Mobile virtual keyboard 'Enter' / 'Search' action. Some Android IMEs send
+  // keyCode 229 / `search` instead of a clean Enter keydown.
+  const runTopSearchNow = () => {
+    const val = searchInput.value.trim();
+    if (!val) return;
+    clearTimeout(state.searchDebounceTimer);
+    handleSearch(val, true);
+    searchInput.blur(); // Dismiss mobile on-screen keyboard so results are visible immediately!
+  };
+  searchInput?.addEventListener('search', runTopSearchNow);
   searchInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' || e.keyCode === 13) {
       e.preventDefault();
-      const val = searchInput.value.trim();
-      if (val) {
-        clearTimeout(state.searchDebounceTimer);
-        handleSearch(val, true);
-        searchInput.blur(); // Dismiss mobile on-screen keyboard so results are visible immediately!
-      }
+      runTopSearchNow();
     }
+  });
+  searchInput?.addEventListener('focus', () => {
+    document.body.classList.add('search-input-focused');
+  });
+  searchInput?.addEventListener('blur', () => {
+    document.body.classList.remove('search-input-focused');
   });
 
   // Search Icon / Button Click
@@ -6512,28 +6881,55 @@ function setupEventListeners() {
       input.value = '';
       input.focus();
     }
-    $('mobile-search-clear')?.classList.add('hidden');
+    updateMobileSearchClearButton(false);
     document.querySelectorAll('.mobile-tag').forEach(t => t.classList.toggle('active', t.dataset.query === 'Trending'));
     searchMobileMusic('');
   });
 
-  $('mobile-search-input')?.addEventListener('input', (e) => {
+  const mobileSearchInput = $('mobile-search-input');
+  let lastMobileSearchFire = { q: '', at: 0 };
+  const runMobileSearchNow = (value) => {
+    const clean = String(value || '').trim();
+    const now = Date.now();
+    // Enter on <input type="search"> can fire both keydown and `search`; run once.
+    if (clean && clean === lastMobileSearchFire.q && now - lastMobileSearchFire.at < 1200) return;
+    lastMobileSearchFire = { q: clean, at: now };
     clearTimeout(mobileSearchDebounce);
+    searchMobileMusic(value);
+  };
+
+  mobileSearchInput?.addEventListener('input', (e) => {
     const q = e.target.value;
+    updateMobileSearchClearButton(!!q.trim());
     document.querySelectorAll('.mobile-tag').forEach(t => t.classList.remove('active'));
+    previewMobileSearch(q);
+    clearTimeout(mobileSearchDebounce);
     mobileSearchDebounce = setTimeout(() => {
       searchMobileMusic(q);
-    }, 280);
+    }, 260);
   });
 
-  // Mobile virtual keyboard 'Enter' / 'Search' key runs the query immediately.
-  $('mobile-search-input')?.addEventListener('keydown', (e) => {
+  // Android keyboards often report Enter as keyCode 229 / isComposing and signal
+  // the final submit through the `search` event instead of a clean keydown.
+  mobileSearchInput?.addEventListener('search', (e) => {
+    runMobileSearchNow(e.target.value);
+  });
+  mobileSearchInput?.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' || e.keyCode === 13) {
       e.preventDefault();
-      clearTimeout(mobileSearchDebounce);
-      searchMobileMusic(e.target.value);
+      runMobileSearchNow(e.target.value);
       e.target.blur();
     }
+  });
+  mobileSearchInput?.addEventListener('compositionend', (e) => {
+    updateMobileSearchClearButton(!!String(e.target.value || '').trim());
+  });
+  mobileSearchInput?.addEventListener('focus', () => {
+    document.body.classList.add('search-input-focused');
+  });
+  mobileSearchInput?.addEventListener('blur', () => {
+    document.body.classList.remove('search-input-focused');
   });
 
   document.querySelectorAll('.mobile-tag').forEach(tag => {
@@ -6863,8 +7259,32 @@ function setupEventListeners() {
 let deferredPWAInstallPrompt = null;
 
 function initPWA() {
-  // 1. Register Service Worker for offline resilience & PWA capabilities
-  if ('serviceWorker' in navigator) {
+  // 1. Service Worker is for the web/PWA build only. Android and Electron shells
+  // already load bundled assets from disk; a service worker there would keep
+  // serving the PREVIOUS APK's index.html/app.js after an update. So native
+  // shells unregister any worker and drop its caches left by older builds.
+  const isNativeShell = !!(window.songBuddyApi && (window.songBuddyApi.isCapacitor || window.songBuddyApi.isElectron));
+  if (isNativeShell) {
+    const sweepNativeServiceWorkerState = () => {
+      if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
+        navigator.serviceWorker.getRegistrations()
+          .then((regs) => Promise.all(regs.map((reg) => reg.unregister())))
+          .catch((err) => console.warn('[SongBuddy] Service Worker cleanup failed:', err));
+      }
+      if (window.caches && typeof window.caches.keys === 'function') {
+        window.caches.keys()
+          .then((keys) => Promise.all(keys.map((key) => window.caches.delete(key))))
+          .catch((err) => console.warn('[SongBuddy] Cache cleanup failed:', err));
+      }
+    };
+    // Run now, then repeat briefly: a worker left over from the previous APK can
+    // stay in control of this first page and write a few assets into its cache
+    // right after the first sweep deletes it. The worker stops controlling the
+    // page (and stops being registered) on the next launch.
+    sweepNativeServiceWorkerState();
+    [1500, 4000].forEach((delay) => setTimeout(sweepNativeServiceWorkerState, delay));
+    window.addEventListener('pagehide', sweepNativeServiceWorkerState);
+  } else if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('/sw.js')
         .then((registration) => {
@@ -6874,7 +7294,7 @@ function initPWA() {
             if (installingWorker) {
               installingWorker.onstatechange = () => {
                 if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                  console.log('[SongBuddy PWA] New update ready; will activate on next launch.');
+                  console.log('[SongBuddy PWA] New version installed; refreshing for the latest build.');
                 }
               };
             }

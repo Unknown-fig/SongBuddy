@@ -16,6 +16,7 @@
   // URL still takes priority and the runtime falls back here if it is unreachable.
   const HOSTED_BACKEND_URL = 'https://songbuddy-swart.vercel.app';
   const STARTUP_TEST_TIMEOUT_MS = 4500;
+  const APP_BUILD = '1.2.0';
 
   // Resolves once native bridge startup checks (including any hosted fallback)
   // have settled. app.js awaits this before its first API call so the runtime
@@ -159,6 +160,7 @@
     isElectron,
     isCapacitor,
     isStandalone,
+    build: APP_BUILD,
     hostedBase: HOSTED_BACKEND_URL,
     baseUrl: defaultBase.replace(/\/+$/, ''),
     ready: apiReadyPromise,
@@ -407,13 +409,31 @@
         }, 700);
       };
 
+      const isStaleLocalAlias = (rawUrl) => {
+        const host = extractHostname(rawUrl);
+        return !!host && (isLoopbackHost(host) || host === '10.0.2.2' || host === '10.0.3.2');
+      };
+
       const tryHostedFallback = async () => {
         if (isHostedTarget) return false;
         const hostedRes = await apiConfig.testConnection(HOSTED_BACKEND_URL, { timeoutMs: STARTUP_TEST_TIMEOUT_MS });
         if (!hostedRes || !hostedRes.success) return false;
-        // Runtime-only switch: keep the user's saved URL so their LAN server is
-        // tried again next launch, but every API call now goes to SongBuddy Cloud.
+        // Runtime-only switch for real LAN servers: keep the user's saved URL so
+        // their own server is tried again next launch, but every API call now
+        // goes to SongBuddy Cloud.
         apiConfig.baseUrl = HOSTED_BACKEND_URL;
+        if (savedApiUrl && isStaleLocalAlias(savedApiUrl)) {
+          // Loopback and Android-emulator host aliases (localhost, 127.x,
+          // 10.0.2.2, 10.0.3.2) can never reach a server from a physical phone.
+          // Drop the stale value so the next launch starts directly on SongBuddy
+          // Cloud instead of waiting out the health-check timeout again.
+          savedApiUrl = '';
+          try {
+            localStorage.removeItem('songbuddy_api_url');
+          } catch (e) {
+            // Storage unavailable; the runtime switch still keeps the app usable.
+          }
+        }
         if (window.showToast) {
           window.showToast('Your server is unreachable — using SongBuddy Cloud for now.', 3600);
         }
@@ -466,11 +486,14 @@
       // Saved LAN/emulator/custom server failed: fall back to hosted so the app stays usable.
       if (await tryHostedFallback()) return;
 
-      if (!hasSavedUrl) {
+      if (!hasSavedUrl && !isHostedTarget) {
+        // Only a local/self-hosted default should ask the user to start server.py.
         openModalWith(`No server answered at ${apiConfig.baseUrl || 'the current origin'}. Start server.py, then tap Test Connection.`);
-      } else if (window.showToast) {
+      } else if (hasSavedUrl && window.showToast) {
         window.showToast('Cannot reach your SongBuddy server. Tap your avatar → Server Connection.');
       }
+      // Hosted cloud unreachable on a cold/weak connection: stay silent and let
+      // the app fall back to its built-in catalog instead of popping a setup modal.
     };
 
     await runStartupConnectionCheck().catch((e) => console.warn('Startup connection check failed:', e));
@@ -526,6 +549,7 @@
                 ? 'SongBuddy Cloud works out of the box with no setup. To use your own server instead, start server.py on your computer and enter its Wi-Fi address (e.g. http://192.168.1.20:8000), or use http://10.0.2.2:8000 on the Android emulator.'
                 : 'Connect to your local SongBuddy Python streaming server, home network IP, or the hosted SongBuddy Cloud backend.'}
             </p>
+            <p class="sb-build-tag">App build ${APP_BUILD} · Cloud: ${HOSTED_BACKEND_URL.replace(/^https?:\/\//, '')}</p>
             <div class="sb-input-group">
               <label for="server-url-input">Server API URL</label>
               <input type="text" id="server-url-input" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="e.g. http://192.168.1.100:8000 or https://songbuddy-swart.vercel.app" value="${apiConfig.baseUrl}" />
