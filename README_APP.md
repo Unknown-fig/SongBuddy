@@ -2,6 +2,8 @@
 
 SongBuddy ships as an installable Android app: a Capacitor 9.2.1 native shell around the complete `public/` web client. The full site experience is in the app — Editorial Light theme, player, search, lyrics, Automix queue, Wrapped, Social Jukebox, library, playlists — and it talks to the Python `server.py` backend over HTTP.
 
+**Current release: 1.1 (versionCode 2).** A fresh install points at the hosted **SongBuddy Cloud** backend (`https://songbuddy-swart.vercel.app`) so it plays, searches, and builds its queue on a physical phone with zero server setup. A saved LAN/local server URL still takes priority, and a built-in catalog of 101 verified YouTube tracks keeps Top Charts, search fallbacks, and Auto Playlist populated whenever the backend is unreachable.
+
 ## What lives where
 
 | Path | Role |
@@ -48,47 +50,66 @@ Or open `mobile/android` in Android Studio and press **Run 'app'**.
 
 ## Point the app at your backend
 
-The app bundles the frontend locally, so API calls go to whichever SongBuddy server URL is configured in the app (stored in `localStorage` as `songbuddy_api_url`).
+The app bundles the frontend locally, so API calls go to whichever SongBuddy server URL is configured in the app (stored in `localStorage` as `songbuddy_api_url`). No configuration is required on a phone: out of the box it uses the hosted SongBuddy Cloud backend.
 
 | Where the app runs | Backend URL | How to start the backend |
 |---|---|---|
-| Android Emulator (default) | `http://10.0.2.2:8000` | `python server.py` on the host machine |
+| Fresh install (phone or emulator, default) | `https://songbuddy-swart.vercel.app` (SongBuddy Cloud) | Nothing to start; uses the hosted Vercel backend |
+| Phone on the same Wi-Fi (own server) | `http://<your-pc-lan-ip>:8000` | `$env:HOST="0.0.0.0"; python server.py`, then allow TCP port 8000 through Windows Firewall |
+| Android Emulator (own server) | `http://10.0.2.2:8000` | `python server.py` on the host machine |
 | Android Emulator (if `10.0.2.2` does not answer) | `http://127.0.0.1:8000` after `adb reverse tcp:8000 tcp:8000` | `python server.py` on the host machine |
-| Phone on the same Wi-Fi | `http://<your-pc-lan-ip>:8000` | `$env:HOST="0.0.0.0"; python server.py`, then allow TCP port 8000 through Windows Firewall |
-| Remote / hosted | `https://your-deployment.example` | Deploy `server.py` or use the hosted Vercel deployment |
+| Other deployment | `https://your-deployment.example` | Deploy `server.py` |
 
 To change the server inside the app: tap the **user avatar → Server Connection**, edit the URL (or use a preset), tap **Test Connection** (hits `/api/health`, 6 second timeout), then **Save & Connect**.
 
-- On Android the only quick preset is **Android Emulator** (`http://10.0.2.2:8000`). The web/Electron build keeps **Local (127.0.0.1)**, **Android Emulator**, and **Current Origin**.
+- On Android the quick presets are **SongBuddy Cloud** (`https://songbuddy-swart.vercel.app`) and **Android Emulator** (`http://10.0.2.2:8000`). The web/Electron build also keeps **Local (127.0.0.1)** and **Current Origin**.
 - A scheme-less URL such as `192.168.1.20:8000` is normalized to `http://192.168.1.20:8000`; only `http://` and `https://` URLs are accepted.
 - **Save & Connect** stores the URL and reloads the WebView on Android so every view refetches from the new backend. On web/Electron it updates the URL and shows a toast without reloading.
-- On first launch, if no server answers at the default URL and nothing has been saved yet, the Server Connection dialog opens automatically with the error. If a saved server later becomes unreachable, a toast points to the same menu.
+- On first launch with no saved URL the app uses SongBuddy Cloud and opens no dialog when it answers. If the hosted backend itself also stops answering, the Server Connection dialog opens automatically with the error.
+- If a **saved** server (LAN/emulator/custom) is unreachable at startup, or Nearby devices permission is denied, the app checks SongBuddy Cloud and — when it answers — switches to it for that session, shows the toast `Your server is unreachable — using SongBuddy Cloud for now.`, and leaves the saved URL in place so the LAN server is tried again next launch. If SongBuddy Cloud does not answer either, a saved URL gets a toast and a fresh install gets the Server Connection dialog.
 
 ### Android 17 Local Network Protection (Nearby devices)
 
 With `targetSdk 37`, Android 17 enforces the runtime permission `android.permission.ACCESS_LOCAL_NETWORK`, shown to users as **Nearby devices** ("Allow SongBuddy to find, connect to, and determine the relative position of nearby devices?"). It is declared in `AndroidManifest.xml` and bridged by `LocalNetworkPlugin`, which reports `{ granted, required }` and opens the app's system settings page. On Android 16 and older the plugin reports `granted: true, required: false` and never prompts.
 
-- **When it prompts**: the app asks for the permission only when the target server is a local-network address — `10.0.0.0/8` (includes the emulator default `10.0.2.2`), `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `0.0.0.0`, IPv6 ULA/link-local, `.local` / `.lan` / `.home.arpa`, or single-label hostnames. Loopback (`127.x.x.x`, `localhost`, `::1`) and public hosts do not prompt at startup. If a public-looking hostname fails the connection test, the app retries once with a permission prompt in case the name resolves onto the LAN.
+- **When it prompts**: the app asks for the permission only when the target server is a local-network address — `10.0.0.0/8` (includes the emulator preset `10.0.2.2`), `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `0.0.0.0`, IPv6 ULA/link-local, `.local` / `.lan` / `.home.arpa`, or single-label hostnames. Loopback (`127.x.x.x`, `localhost`, `::1`) and public hosts (including the SongBuddy Cloud default) do not prompt at startup. If a public-looking saved hostname fails the connection test, the app retries once with a permission prompt in case the name resolves onto the LAN.
 - **Grant**: at startup the app reloads the WebView once after a successful prompt (guarded by `sessionStorage.sb_lnp_reloaded`) so the initial data fetches run with permission. **Save & Connect** also reloads; **Test Connection** continues in place.
-- **Deny**: the Server Connection modal shows "Local network access is blocked…" with an **Open App Settings** button that lands on Android's App info screen. Re-enable under **Permissions → Nearby devices → Allow**, then tap **Test Connection** again.
+- **Deny**: if SongBuddy Cloud answers, the app falls back to it for the session instead of blocking; otherwise the Server Connection modal shows "Local network access is blocked…" with an **Open App Settings** button that lands on Android's App info screen. Re-enable under **Permissions → Nearby devices → Allow**, then tap **Test Connection** again.
 
 ### Networking details
 
 - `server.androidScheme` is set to `http` in `mobile/capacitor.config.json`, so the WebView origin is `http://localhost` rather than `https://localhost`. This avoids WebView mixed-content blocking of plain `http://` LAN fetches.
 - `server.cleartext: true` plus `res/xml/network_security_config.xml` permits plain HTTP backends; `android.allowMixedContent: true` is kept as an extra safety net.
 - `server.py` sends `Access-Control-Allow-Origin` (default `*`), and `/api/stream` supports range requests, so the audio element streams directly.
+- `apiConfig.ready` resolves after the native startup check (and any hosted fallback) finishes; `initApp` waits for it (capped at 7 s) before the first trending request. Startup health checks use a 4.5 s timeout.
+
+### Offline resilience, search, and queue behavior
+
+- **Built-in catalog**: `FALLBACK_CATALOG` in `public/app.js` carries 101 verified YouTube tracks (title, artist, duration, `i.ytimg.com` thumbnail). Every ID was checked against YouTube's oEmbed endpoint.
+- **Top Charts**: if `/api/trending` fails, times out (8 s), or returns an empty list, Top Charts fills from the first 24 catalog tracks and no error is shown. A cached copy is shown first when available.
+- **Mobile search** (magnifier button in the header):
+  - Empty query or **Trending** tag: shows `Popular right now` — live trending merged with the catalog to 24 tracks (deduplicated by YouTube ID and cleaned title) — and refreshes trending in the background for 6 s. Offline it becomes `Popular picks (offline catalog)`.
+  - Typed query / preset tags: searches `/api/search?q=...&limit=20` with a 9 s timeout; the `Enter`/`Search` key on the virtual keyboard runs immediately. Real zero-result responses keep the "No tracks found" message.
+  - Backend error: shows a `Couldn't search right now` card with the current server URL, **Retry search**, and **Server settings** buttons, followed by `Popular picks while offline (not search results)` with 16 catalog tracks. It never silently replaces results with the old 4 hero slides.
+  - Every row has a **+ / ✓** queue button beside the play button. `+` adds the track to the queue (the icon turns to a red check and repeats of the same ID only show an "already in the queue" toast); tapping the row or play icon plays the track and closes the drawer.
+- **Auto Playlist**: `/api/radio` (7.5 s timeout) falls back to `/api/search` (6 s) and then tops up from the built-in catalog so it stays populated offline. When the backend failed and catalog picks were used, the Auto Playlist description reads `Offline picks from the built-in catalog (server unavailable)`. Empty-list auto-refill is throttled to one attempt every 9 s.
+- **Playback failure handling**: a track that fails on both transports (for example the hosted `/api/stream` returning 502) is skipped after 1.2 s with a toast. Three consecutive failures stop playback with `Could not play 3 tracks in a row. Check your connection or Server Connection settings.` instead of burning through the queue. Autoplay-policy blocks (`NotAllowedError`) show `Tap play to start audio playback.` and never count as track failures.
+- **Android back button** order: lyrics → mobile search drawer → Server Connection modal → queue drawer → return Home from another view → double-tap to exit (`Press back again to exit`).
 
 ## Update the app
 
 ```powershell
 # 1. Edit files in public/ (and bump sw.js CACHE_NAME + ?v= query versions for cached assets)
-# 2. Sync web assets and Capacitor config into the Android project
+# 2. Bump versionCode / versionName in mobile/android/app/build.gradle and version in mobile/package.json (+ package-lock.json)
+# 3. Sync web assets and Capacitor config into the Android project
 cd mobile
 npm run sync      # npx cap sync android
-# 3. Rebuild
+# 4. Rebuild
 cd android
 .\gradlew.bat assembleDebug
 ```
+
+The current release is `versionCode 2` / `versionName "1.1"` (`mobile/package.json` `1.1.0`, service worker cache `songbuddy-app-v28`, asset query `?v=78`). `applicationId` stays `com.songbuddy.app`, so a debug build signed with the same debug key installs over the previous 1.0 build via `adb install -r` and keeps app data.
 
 `npx cap sync` rewrites `mobile/android/app/src/main/assets/public` (gitignored) and regenerates `capacitor.settings.gradle` / `capacitor.build.gradle` from installed plugins.
 
@@ -98,9 +119,10 @@ cd android
 - **Launcher icon**: ink tile with the acid note (adaptive icon with a monochrome layer for themed icons; legacy squircle and round PNGs for older launchers).
 - **Launch splash**: the launch theme `AppTheme.NoActionBarLaunch` extends `Theme.SplashScreen.IconBackground` (needed for the icon background colour to map on Android 12+). On Android 12+ the system splash shows the paper `#F6F1E6` background with the ink disc and acid note icon, no spinner, then hands off to `AppTheme.NoActionBar`. `SplashScreen.launchShowDuration` is 600 ms with `launchAutoHide: true`. The serif wordmark and coral kicker are **not** shown on Android 12+; the generated `splash.png` lockup drawables (port/land density buckets) are legacy assets not rendered by the Android 12+ system splash.
 - **Status bar**: paper `#f6f1e6` with dark icons.
-- **Back button**: closes lyrics / Server Connection / queue drawer first, returns to Home from other views, then double-tap exits ("Press back again to exit").
+- **Back button**: closes lyrics, then the mobile search drawer, then Server Connection, then the queue drawer, returns to Home from other views, then double-tap exits ("Press back again to exit").
 - **Safe areas**: `html.is-capacitor body` respects notch and gesture-bar insets.
-- **Playback**: YouTube IFrame when available, with automatic fallback to the backend `/api/stream` endpoint on stall or IFrame error.
+- **Playback**: YouTube IFrame when available, with automatic fallback to the backend `/api/stream` endpoint on stall or IFrame error, and capped auto-skip when a track cannot play on either transport.
+- **Version**: `1.1` (`versionCode 2`).
 - **Cold start on the test emulator**: on a software-GPU Android 17 emulator (SwiftShader), the system splash is visible for roughly 2.5 s, followed by blank paper until the WebView paints its first frame about 14–15 s after launch. The input dispatcher can raise one "SongBuddy isn't responding" dialog around the 10 s mark while the WebView main thread finishes its first frame; it clears on its own when the frame lands. Hardware-accelerated devices should start much faster (not exercised on physical hardware in this pass).
 
 Regenerate icons and splash screens after changing the palette or wordmark:
@@ -157,11 +179,12 @@ SongBuddy/
 
 ## Troubleshooting
 
-- **"No server answered" on the emulator**: make sure `python server.py` is running on the host and `GET http://127.0.0.1:8000/api/health` returns 200 on the host. The emulator normally reaches the host via `10.0.2.2`; if that address is refused or returns 503 on your AVD (observed with emulator 37.2.12.0 / virtio-wifi in this workspace), run `adb reverse tcp:8000 tcp:8000` and save `http://127.0.0.1:8000` in the app. Loopback needs no Nearby devices permission.
-- **"Local network access is blocked"**: allow Nearby devices via **Open App Settings → Permissions → Nearby devices → Allow**, then tap **Test Connection** again. (If the app was freshly granted, restarting it or tapping Save & Connect reloads with access.)
-- **Phone cannot connect**: `server.py` binds `127.0.0.1` by default — start it with `HOST=0.0.0.0`, confirm the phone and PC are on the same Wi-Fi network, allow inbound TCP 8000 in the firewall, and allow the Nearby devices prompt in the app.
+- **"No server answered"**: if you have not saved a custom URL, the app points at SongBuddy Cloud (`https://songbuddy-swart.vercel.app/api/health`). If that host is down or the phone has no internet, the built-in catalog still populates Top Charts and mobile search picks. To use a local server on the emulator, make sure `python server.py` is running and `GET http://127.0.0.1:8000/api/health` returns 200 on the host, then save `http://127.0.0.1:8000` (after `adb reverse tcp:8000 tcp:8000`) or `http://10.0.2.2:8000`. On this workspace's AVD `10.0.2.2` does not answer (emulator 37.2.12.0 / virtio-wifi), so `adb reverse` + `127.0.0.1` is the reliable route. If a saved server is unreachable at startup, the app automatically falls back to SongBuddy Cloud for the session (toast: "Your server is unreachable — using SongBuddy Cloud for now.") and tries the saved URL again on the next launch.
+- **"Local network access is blocked"**: allow Nearby devices via **Open App Settings → Permissions → Nearby devices → Allow**, then tap **Test Connection** again. (If the app was freshly granted, restarting it or tapping Save & Connect reloads with access.) If SongBuddy Cloud is reachable, the app uses it automatically while the permission is blocked.
+- **Phone cannot connect to my own server**: `server.py` binds `127.0.0.1` by default — start it with `HOST=0.0.0.0`, confirm the phone and PC are on the same Wi-Fi network, allow inbound TCP 8000 in the firewall, and allow the Nearby devices prompt in the app. You do not need a local server for normal use: a fresh install uses SongBuddy Cloud.
 - **App shows "isn't responding" on first launch in the emulator**: the first WebView frame is slow on software-GPU emulators. Tap **Wait** (or let the dialog clear once the UI appears); the app recovers and loads normally.
-- **A track fails with "Could not load this stream"**: the backend could not extract that video via yt-dlp (HTTP 502); pick another track.
+- **A track is skipped with "Could not play this track — skipping to the next one..."**: the hosted backend's `/api/stream` currently answers 502 for some videos, so playback relies on the YouTube IFrame; when a video cannot play on either transport the app advances automatically. Three failures in a row stop playback with a message — pick another track or check your connection.
 - **Plain HTTP backend fails with a mixed-content error**: keep `server.androidScheme` at `http` in `mobile/capacitor.config.json` and re-run `npx cap sync android` before rebuilding.
 - **Gradle asks for a newer Java**: set `JAVA_HOME` to JDK 21 before running `gradlew.bat`.
 - **Build fails resolving SDK 37**: install Android SDK Platform 37 (or the `android-37.0` package) through Android Studio's SDK Manager.
+- **"App not installed" when updating a phone build**: the debug APK is signed with the workspace debug keystore. If the installed copy was signed with a different key, uninstall it once (`adb uninstall com.songbuddy.app` or Settings → Apps → SongBuddy → Uninstall) and install the new APK.

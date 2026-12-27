@@ -11,6 +11,20 @@
   const isCapacitor = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
+  // Hosted SongBuddy backend (Vercel). The Android app ships pointed here so a
+  // fresh install works on a phone with zero server setup. A saved LAN/emulator
+  // URL still takes priority and the runtime falls back here if it is unreachable.
+  const HOSTED_BACKEND_URL = 'https://songbuddy-swart.vercel.app';
+  const STARTUP_TEST_TIMEOUT_MS = 4500;
+
+  // Resolves once native bridge startup checks (including any hosted fallback)
+  // have settled. app.js awaits this before its first API call so the runtime
+  // baseUrl is final before trending/search/radio fetches go out.
+  let resolveApiReady;
+  const apiReadyPromise = new Promise((resolve) => {
+    resolveApiReady = resolve;
+  });
+
   // ---------------------------------------------------------------------------
   // Android 17+ (API 37) Local Network Protection helpers
   // ---------------------------------------------------------------------------
@@ -119,22 +133,35 @@
   }
 
   // Persistent server configuration for mobile & desktop
-  const savedApiUrl = localStorage.getItem('songbuddy_api_url');
+  let savedApiUrl = '';
+  try {
+    savedApiUrl = normalizeServerUrl(localStorage.getItem('songbuddy_api_url') || '');
+  } catch (e) {
+    savedApiUrl = '';
+  }
   let defaultBase = '';
   if (isCapacitor) {
-    // Default Android emulator loopback or stored local network IP
-    defaultBase = savedApiUrl || 'http://10.0.2.2:8000';
+    // Saved LAN/emulator server first; otherwise the hosted backend (works on a
+    // physical phone out of the box).
+    defaultBase = savedApiUrl || HOSTED_BACKEND_URL;
   } else if (isElectron) {
     defaultBase = savedApiUrl || 'http://127.0.0.1:8000';
   } else {
     defaultBase = savedApiUrl || '';
   }
 
+  function formatTimeoutSeconds(timeoutMs) {
+    const secs = timeoutMs / 1000;
+    return Number.isInteger(secs) ? String(secs) : secs.toFixed(1);
+  }
+
   const apiConfig = {
     isElectron,
     isCapacitor,
     isStandalone,
+    hostedBase: HOSTED_BACKEND_URL,
     baseUrl: defaultBase.replace(/\/+$/, ''),
+    ready: apiReadyPromise,
 
     /**
      * Resolves an API endpoint with the proper protocol/host.
@@ -171,7 +198,9 @@
     /**
      * Test connection to configured backend
      */
-    async testConnection(testUrl) {
+    async testConnection(testUrl, options) {
+      const opts = options || {};
+      const timeoutMs = Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : 6000;
       const target = normalizeServerUrl(testUrl || this.baseUrl || '');
       if (!target) {
         return { success: false, error: 'No server URL configured', latency: 0 };
@@ -179,7 +208,7 @@
       const healthEndpoint = `${target}/api/health`;
       const startTime = performance.now();
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 6000) : null;
+      const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
       try {
         const response = await fetch(healthEndpoint, {
           method: 'GET',
@@ -196,7 +225,7 @@
         const timedOut = err && err.name === 'AbortError';
         return {
           success: false,
-          error: timedOut ? 'Connection timed out after 6s' : (err && err.message) || 'Network error',
+          error: timedOut ? `Connection timed out after ${formatTimeoutSeconds(timeoutMs)}s` : (err && err.message) || 'Network error',
           latency: Math.round(performance.now() - startTime)
         };
       } finally {
@@ -208,23 +237,35 @@
   window.songBuddyApi = apiConfig;
 
   // Add platform markers to DOM root
-  document.addEventListener('DOMContentLoaded', () => {
+  function onDomReady() {
     const root = document.documentElement;
     if (isElectron) root.classList.add('is-electron');
     if (isCapacitor) root.classList.add('is-capacitor', 'is-android');
     if (isStandalone) root.classList.add('is-standalone');
 
-      if (isElectron) {
+    if (isElectron) {
       setupElectronBridge();
-    }
-
-      if (isCapacitor) {
-      setupCapacitorBridge();
     }
 
     // Setup global server settings modal trigger
     setupServerSettingsUI();
-  });
+
+    if (isCapacitor) {
+      setupCapacitorBridge()
+        .catch((e) => console.warn('Capacitor bridge setup failed:', e))
+        .then(() => {
+          if (typeof resolveApiReady === 'function') resolveApiReady();
+        });
+    } else if (typeof resolveApiReady === 'function') {
+      resolveApiReady();
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', onDomReady);
+  } else {
+    onDomReady();
+  }
 
   function setupElectronBridge() {
     // Wire up titlebar buttons if present
@@ -287,14 +328,26 @@
           }
         }
 
-        // 2. Close Server Modal if open
+        // 2. Close mobile search drawer if open
+        const mobileSearchDrawer = document.getElementById('mobile-search-drawer');
+        if (mobileSearchDrawer && !mobileSearchDrawer.classList.contains('hidden')) {
+          if (window.songBuddyControls && typeof window.songBuddyControls.closeMobileSearch === 'function') {
+            window.songBuddyControls.closeMobileSearch();
+          } else {
+            mobileSearchDrawer.classList.add('hidden');
+            mobileSearchDrawer.setAttribute('aria-hidden', 'true');
+          }
+          return;
+        }
+
+        // 3. Close Server Modal if open
         const serverModal = document.getElementById('server-settings-modal');
         if (serverModal && serverModal.classList.contains('active')) {
           serverModal.classList.remove('active');
           return;
         }
 
-        // 3. Close mobile queue drawer if open
+        // 4. Close mobile queue drawer if open
         const queueOverlay = document.getElementById('queue-drawer-overlay');
         if (queueOverlay && !queueOverlay.classList.contains('hidden')) {
           if (window.songBuddyControls && window.songBuddyControls.closeQueueDrawer) {
@@ -306,7 +359,7 @@
           return;
         }
 
-        // 4. Return to home view if in search/library
+        // 5. Return to home view if in search/library
         if (window.state && window.state.activeView !== 'home') {
           if (typeof window.switchView === 'function') {
             window.switchView('home');
@@ -314,7 +367,7 @@
           }
         }
 
-        // 5. Double tap to exit app
+        // 6. Double tap to exit app
         const now = Date.now();
         if (now - lastBackPress < 2000) {
           App.exitApp();
@@ -329,9 +382,14 @@
       });
     }
 
-    // Startup check: make sure LAN access is granted (Android 17+), then verify the backend.
-    (async () => {
+    // Startup check: make sure LAN access is granted (Android 17+), verify the backend,
+    // and fall back to the hosted backend at runtime when a saved LAN server is unreachable.
+    // Returns a promise that settles when the runtime baseUrl is final.
+    const runStartupConnectionCheck = async () => {
+      const hasSavedUrl = !!savedApiUrl;
       const target = apiConfig.baseUrl;
+      const isHostedTarget = target === HOSTED_BACKEND_URL;
+
       const openModalWith = (message, extraClass) => {
         setTimeout(() => {
           if (typeof window.openServerSettings === 'function') {
@@ -349,8 +407,22 @@
         }, 700);
       };
 
+      const tryHostedFallback = async () => {
+        if (isHostedTarget) return false;
+        const hostedRes = await apiConfig.testConnection(HOSTED_BACKEND_URL, { timeoutMs: STARTUP_TEST_TIMEOUT_MS });
+        if (!hostedRes || !hostedRes.success) return false;
+        // Runtime-only switch: keep the user's saved URL so their LAN server is
+        // tried again next launch, but every API call now goes to SongBuddy Cloud.
+        apiConfig.baseUrl = HOSTED_BACKEND_URL;
+        if (window.showToast) {
+          window.showToast('Your server is unreachable — using SongBuddy Cloud for now.', 3600);
+        }
+        return true;
+      };
+
       let perm = await apiConfig.ensureLocalNetworkAccess(target);
       if (perm.denied) {
+        if (await tryHostedFallback()) return;
         openModalWith('', 'permission');
         return;
       }
@@ -358,39 +430,50 @@
         // The WebView started fetching before permission existed, so reload once with access.
         if (!sessionStorage.getItem('sb_lnp_reloaded')) {
           sessionStorage.setItem('sb_lnp_reloaded', '1');
+          if (typeof resolveApiReady === 'function') resolveApiReady();
           window.location.reload();
           return;
         }
       }
       sessionStorage.removeItem('sb_lnp_reloaded');
 
-      let res = await apiConfig.testConnection(target);
+      let res = await apiConfig.testConnection(target, { timeoutMs: STARTUP_TEST_TIMEOUT_MS });
       if (res && res.success) return;
 
-      // A hostname that looked public may resolve to a LAN address; ask for permission and retry.
-      if (perm.required && !perm.granted) {
+      // A saved hostname that looked public may resolve to a LAN address (local DNS,
+      // mDNS, split-horizon). Ask for Nearby devices permission and retry once.
+      // Skip this for the hosted default: it is a real public service and needs no
+      // local-network permission to fail over.
+      if (perm.required && !perm.granted && !isHostedTarget) {
         perm = await apiConfig.ensureLocalNetworkAccess(target, { forcePrompt: true });
         if (perm.denied) {
+          if (await tryHostedFallback()) return;
           openModalWith('', 'permission');
           return;
         }
         if (perm.granted) {
           if (!sessionStorage.getItem('sb_lnp_reloaded')) {
             sessionStorage.setItem('sb_lnp_reloaded', '1');
+            if (typeof resolveApiReady === 'function') resolveApiReady();
             window.location.reload();
             return;
           }
-          res = await apiConfig.testConnection(target);
+          res = await apiConfig.testConnection(target, { timeoutMs: STARTUP_TEST_TIMEOUT_MS });
           if (res && res.success) return;
         }
       }
 
-      if (!localStorage.getItem('songbuddy_api_url')) {
+      // Saved LAN/emulator/custom server failed: fall back to hosted so the app stays usable.
+      if (await tryHostedFallback()) return;
+
+      if (!hasSavedUrl) {
         openModalWith(`No server answered at ${apiConfig.baseUrl || 'the current origin'}. Start server.py, then tap Test Connection.`);
       } else if (window.showToast) {
         window.showToast('Cannot reach your SongBuddy server. Tap your avatar → Server Connection.');
       }
-    })().catch((e) => console.warn('Startup connection check failed:', e));
+    };
+
+    await runStartupConnectionCheck().catch((e) => console.warn('Startup connection check failed:', e));
   }
 
   function showLocalNetworkError(resultDiv) {
@@ -440,16 +523,17 @@
           <div class="sb-modal-body">
             <p class="sb-modal-desc">
               ${isCapacitor
-                ? 'Point the app at your SongBuddy streaming server. On the Android emulator use http://10.0.2.2:8000. On a phone, start server.py on your computer and enter its Wi-Fi address, e.g. http://192.168.1.20:8000.'
-                : 'Connect to your local SongBuddy Python streaming server, home network IP, or production hosted cloud backend.'}
+                ? 'SongBuddy Cloud works out of the box with no setup. To use your own server instead, start server.py on your computer and enter its Wi-Fi address (e.g. http://192.168.1.20:8000), or use http://10.0.2.2:8000 on the Android emulator.'
+                : 'Connect to your local SongBuddy Python streaming server, home network IP, or the hosted SongBuddy Cloud backend.'}
             </p>
             <div class="sb-input-group">
               <label for="server-url-input">Server API URL</label>
-              <input type="text" id="server-url-input" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="e.g. http://192.168.1.100:8000 or http://127.0.0.1:8000" value="${apiConfig.baseUrl}" />
+              <input type="text" id="server-url-input" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="e.g. http://192.168.1.100:8000 or https://songbuddy-swart.vercel.app" value="${apiConfig.baseUrl}" />
             </div>
             <div class="sb-quick-presets">
               <span>Quick Presets:</span>
               ${isCapacitor ? '' : '<button type="button" class="preset-pill" data-url="http://127.0.0.1:8000">Local (127.0.0.1)</button>'}
+              <button type="button" class="preset-pill" data-url="${HOSTED_BACKEND_URL}">SongBuddy Cloud</button>
               <button type="button" class="preset-pill" data-url="http://10.0.2.2:8000">Android Emulator</button>
               ${isCapacitor ? '' : '<button type="button" class="preset-pill" data-url="">Current Origin</button>'}
             </div>
@@ -533,7 +617,7 @@
       const val = apiConfig.normalizeServerUrl(input.value);
       if (isCapacitor && !val) {
         resultDiv.className = 'sb-test-result error';
-        resultDiv.textContent = 'Enter a server URL, e.g. http://10.0.2.2:8000 (emulator) or http://192.168.1.20:8000 (phone on the same Wi-Fi).';
+        resultDiv.textContent = `Enter a server URL, or tap SongBuddy Cloud (${HOSTED_BACKEND_URL}) for the hosted backend. For a local server use http://10.0.2.2:8000 (emulator) or http://192.168.x.x:8000 (phone on the same Wi-Fi).`;
         return;
       }
       if (val && !isValidHttpUrl(val)) {
@@ -570,6 +654,7 @@
       resultDiv.className = 'sb-test-result';
       resultDiv.textContent = '';
       modal.classList.add('active');
+      modal.setAttribute('aria-hidden', 'false');
     };
   }
 })();

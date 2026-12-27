@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Space+Grotesk:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=77">
+  <link rel="stylesheet" href="styles.css?v=78">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fa2d48'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
 
   <!-- Progressive Web App (PWA) Manifest & Meta Tags -->
@@ -1410,8 +1410,8 @@
     <div class="lyrics-overlay-card">
       <div class="lyrics-overlay-header">
         <div class="lyrics-meta">
-          <h3 class="lyrics-track-title" id="lyrics-track-title">Butterfly Effect</h3>
-          <p class="lyrics-track-artist" id="lyrics-track-artist">Travis Scott</p>
+          <h3 class="lyrics-track-title" id="lyrics-track-title">Way Down We Go</h3>
+          <p class="lyrics-track-artist" id="lyrics-track-artist">KALEO</p>
         </div>
         <button type="button" class="close-overlay-btn" id="btn-close-lyrics-overlay" aria-label="Close Lyrics">&times;</button>
       </div>
@@ -1435,7 +1435,7 @@
             <circle cx="11" cy="11" r="8"></circle>
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
-          <input type="text" id="mobile-search-input" class="mobile-search-input" placeholder="Search any song, artist, album..." autocomplete="off">
+          <input type="search" id="mobile-search-input" class="mobile-search-input" placeholder="Search any song, artist, album..." autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" inputmode="search" aria-label="Search songs, artists, albums">
           <button type="button" id="mobile-search-clear" class="mobile-search-clear hidden" aria-label="Clear Search">&times;</button>
         </div>
         <button type="button" class="mobile-search-close-btn" id="btn-close-mobile-search" aria-label="Cancel Search">Cancel</button>
@@ -1443,8 +1443,9 @@
 
       <div class="mobile-search-tags" id="mobile-search-tags">
         <button type="button" class="mobile-tag active" data-query="Trending">Trending</button>
-        <button type="button" class="mobile-tag" data-query="Travis Scott">Travis Scott</button>
         <button type="button" class="mobile-tag" data-query="The Weeknd">The Weeknd</button>
+        <button type="button" class="mobile-tag" data-query="Dua Lipa">Dua Lipa</button>
+        <button type="button" class="mobile-tag" data-query="KALEO">KALEO</button>
         <button type="button" class="mobile-tag" data-query="Arijit Singh">Arijit Singh</button>
         <button type="button" class="mobile-tag" data-query="Taylor Swift">Taylor Swift</button>
         <button type="button" class="mobile-tag" data-query="Lo-Fi Chill">Lo-Fi</button>
@@ -1509,8 +1510,8 @@
         <div class="queue-now-playing-card" id="queue-now-playing-card">
           <img id="queue-np-thumb" src="/assets/artists/travis_scott.jpg" alt="Now Playing" class="queue-np-thumb" onerror="this.onerror=null;this.src='/assets/artists/travis_scott.jpg';">
           <div class="queue-np-info">
-            <span class="queue-np-title" id="queue-np-title">Butterfly Effect</span>
-            <span class="queue-np-artist" id="queue-np-artist">Travis Scott</span>
+            <span class="queue-np-title" id="queue-np-title">Way Down We Go</span>
+            <span class="queue-np-artist" id="queue-np-artist">KALEO</span>
           </div>
           <div class="queue-np-eq" id="queue-np-eq">
             <span class="q-bar bar-1"></span>
@@ -2023,6 +2024,6 @@
   <script type="module" src="firebase-cloud.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=77"></script>
+  <script src="app.js?v=78"></script>
 </body>
 </html>

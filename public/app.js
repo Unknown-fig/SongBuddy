@@ -65,12 +65,15 @@ const state = {
   queue: sanitizeTrackArray(safeParseStorageJSON('songbuddy_queue', [])),
   radioQueue: [],
   radioLoading: false,
+  radioOffline: false,
+  radioLastAttemptAt: 0,
   autoplay: localStorage.getItem('songbuddy_autoplay') !== 'false',
   history: sanitizeTrackArray(safeParseStorageJSON('songbuddy_history', [])),
   sessionPlayedIds: new Set(),
   sessionPlayedSignatures: [],
   recentSkipIds: new Set(),
   featuredTracks: [],
+  trendingOffline: false,
   likedTracks: sanitizeTrackArray(safeParseStorageJSON('songbuddy_liked_tracks', [])),
   volume: (() => {
     const v = parseFloat(localStorage.getItem('songbuddy_volume') || '0.8');
@@ -150,6 +153,48 @@ function apiUrl(path) {
   return path;
 }
 
+// fetch() with a hard timeout so an unreachable backend can never leave the UI
+// spinning forever. Caller-provided AbortSignals still abort immediately; a
+// timeout throws a TimeoutError (not AbortError) so callers can tell them apart.
+function fetchWithTimeout(url, options = {}, timeoutMs = 9000) {
+  if (typeof AbortController !== 'function') return fetch(url, options);
+  const external = options.signal || null;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) {
+      clearTimeout(timer);
+      controller.abort();
+    } else {
+      external.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const cleanup = () => {
+    clearTimeout(timer);
+    if (external) external.removeEventListener('abort', onExternalAbort);
+  };
+  return fetch(url, { ...options, signal: controller.signal }).then(
+    (res) => {
+      cleanup();
+      return res;
+    },
+    (err) => {
+      cleanup();
+      if (timedOut) {
+        const timeoutErr = new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
+        timeoutErr.name = 'TimeoutError';
+        throw timeoutErr;
+      }
+      throw err;
+    }
+  );
+}
+
 function notifyNativePlaybackState(isPlaying, track) {
   // Update desktop custom titlebar ticker
   const ticker = document.getElementById('titlebar-track-ticker');
@@ -176,18 +221,141 @@ function notifyNativePlaybackState(isPlaying, track) {
 }
 
 // ============================================================================
+// Built-in Fallback Catalog (offline / backend-down safety net)
+// Every YouTube ID below was verified against YouTube's oEmbed endpoint, so the
+// embedded player and thumbnails resolve. Used for Top Charts when /api/trending
+// fails, for mobile "Popular picks" when search cannot reach the backend, and
+// to top up Auto Playlist when /api/radio is unreachable.
+// ============================================================================
+const FALLBACK_CATALOG_ROWS = [
+  ['4NRXx6U8ABQ', 'Blinding Lights', 'The Weeknd', '3:20'],
+  ['34Na4j8AVgA', 'Starboy', 'The Weeknd ft. Daft Punk', '3:50'],
+  ['XXYlFuWEuKI', 'Save Your Tears', 'The Weeknd', '3:35'],
+  ['yzTuBuRdAyA', 'The Hills', 'The Weeknd', '4:02'],
+  ['KEI4qSrkPAs', "Can't Feel My Face", 'The Weeknd', '3:35'],
+  ['qFLhGq0060w', 'I Feel It Coming', 'The Weeknd ft. Daft Punk', '4:29'],
+  ['M4ZoCHID9GI', 'Call Out My Name', 'The Weeknd', '3:48'],
+  ['waU75jdUnYw', 'Earned It', 'The Weeknd', '4:37'],
+  ['TUVcZfQe-Kw', 'Levitating', 'Dua Lipa', '3:23'],
+  ['oygrmJFKYZY', "Don't Start Now", 'Dua Lipa', '3:03'],
+  ['k2qgadSvNyU', 'New Rules', 'Dua Lipa', '3:29'],
+  ['kTJczUoc26U', 'STAY', 'The Kid LAROI, Justin Bieber', '2:21'],
+  ['tQ0yjYUFKAE', 'Peaches', 'Justin Bieber ft. Daniel Caesar, Giveon', '3:18'],
+  ['fRh_vgS2dFE', 'Sorry', 'Justin Bieber', '3:20'],
+  ['oyEuk8j8imI', 'Love Yourself', 'Justin Bieber', '3:53'],
+  ['0-7IHOXkiV8', 'Way Down We Go', 'KALEO', '3:39'],
+  ['JGwWNGJdvx8', 'Shape of You', 'Ed Sheeran', '3:53'],
+  ['2Vv-BfVoq4g', 'Perfect', 'Ed Sheeran', '4:23'],
+  ['nSDgHBxUbVQ', 'Photograph', 'Ed Sheeran', '4:18'],
+  ['lp-EO5I60KA', 'Thinking Out Loud', 'Ed Sheeran', '4:41'],
+  ['orJSJGHjBLI', 'Bad Habits', 'Ed Sheeran', '3:51'],
+  ['_NGQfFCFUn4', 'Afterglow', 'Ed Sheeran', '3:05'],
+  ['e-ORhEE9VVg', 'Blank Space', 'Taylor Swift', '3:52'],
+  ['nfWlot6h_JM', 'Shake It Off', 'Taylor Swift', '3:39'],
+  ['b1kbLwvqugk', 'Anti-Hero', 'Taylor Swift', '3:20'],
+  ['ic8j13piAhQ', 'Cruel Summer', 'Taylor Swift', '2:58'],
+  ['3tmd-ClpJxA', 'Look What You Made Me Do', 'Taylor Swift', '3:31'],
+  ['QcIy9NiNbmo', 'Bad Blood', 'Taylor Swift', '3:31'],
+  ['_f4yoKJL7IQ', 'Hits Different', 'Taylor Swift', '3:54'],
+  ['Sl6en1NPTYM', 'I Can Do It With A Broken Heart', 'Taylor Swift', '3:38'],
+  ['QUwxKWT6m7U', 'Back To December', 'Taylor Swift', '4:53'],
+  ['ko70cExuzZM', 'The Fate of Ophelia', 'Taylor Swift', '3:46'],
+  ['DyDfgMOUjCI', 'bad guy', 'Billie Eilish', '3:14'],
+  ['V1Pl8CzNzCw', 'lovely', 'Billie Eilish, Khalid', '3:20'],
+  ['wXhTHyIgQ_U', 'Circles', 'Post Malone', '3:35'],
+  ['ApXoWvfEYVU', 'Sunflower', 'Post Malone, Swae Lee', '2:38'],
+  ['E07s5ZYygMg', 'Watermelon Sugar', 'Harry Styles', '2:54'],
+  ['ZmDBbnmKpqQ', 'drivers license', 'Olivia Rodrigo', '4:02'],
+  ['gl1aHhXnN1k', 'thank u, next', 'Ariana Grande', '3:27'],
+  ['Pkh8UtuejGw', 'Señorita', 'Shawn Mendes, Camila Cabello', '3:11'],
+  ['nfs8NYg7yQM', 'Attention', 'Charlie Puth', '3:28'],
+  ['rYEDA3JcQqw', 'Rolling in the Deep', 'Adele', '3:48'],
+  ['hLQl3WQQoQ0', 'Someone Like You', 'Adele', '4:45'],
+  ['U3ASj1L6_sY', 'Easy On Me', 'Adele', '3:44'],
+  ['yKNxeF4KMsY', 'Yellow', 'Coldplay', '4:26'],
+  ['dvgZkm1xWPE', 'Viva La Vida', 'Coldplay', '4:02'],
+  ['1G4isv_Fylg', 'Paradise', 'Coldplay', '4:21'],
+  ['7wtfhZwyrcc', 'Believer', 'Imagine Dragons', '3:24'],
+  ['fKopy74weus', 'Thunder', 'Imagine Dragons', '3:07'],
+  ['09R8_2nJtjg', 'Sugar', 'Maroon 5', '3:55'],
+  ['SlPhMPnQ58k', 'Memories', 'Maroon 5', '3:09'],
+  ['hT_nvWreIhg', 'Counting Stars', 'OneRepublic', '4:17'],
+  ['ZSM3w1v-A_Y', 'Apologize', 'OneRepublic', '3:28'],
+  ['LjhCEhWiKXk', 'Just The Way You Are', 'Bruno Mars', '3:40'],
+  ['OPf0YbXqDm0', 'Uptown Funk', 'Mark Ronson ft. Bruno Mars', '4:30'],
+  ['QGJuMBdaqIw', 'Firework', 'Katy Perry', '3:47'],
+  ['CevxZvSJLk8', 'Roar', 'Katy Perry', '3:42'],
+  ['lWA2pjMjpBs', 'Diamonds', 'Rihanna', '3:45'],
+  ['CvBfHwUxHIk', 'Umbrella', 'Rihanna ft. Jay-Z', '4:36'],
+  ['bESGLojNYSo', 'Poker Face', 'Lady Gaga', '3:56'],
+  ['bo_efYhYU2A', 'Shallow', 'Lady Gaga, Bradley Cooper', '3:36'],
+  ['eVTXPUF4Oz4', 'In The End', 'Linkin Park', '3:36'],
+  ['kXYiU_JCYtU', 'Numb', 'Linkin Park', '3:07'],
+  ['hTWKbfoikeg', 'Smells Like Teen Spirit', 'Nirvana', '5:01'],
+  ['1w7OgIMMRc4', "Sweet Child O' Mine", "Guns N' Roses", '5:03'],
+  ['lDK9QqIzhwk', "Livin' On A Prayer", 'Bon Jovi', '4:09'],
+  ['1k8craCGpgs', "Don't Stop Believin'", 'Journey', '4:11'],
+  ['fJ9rUzIMcZQ', 'Bohemian Rhapsody', 'Queen', '5:59'],
+  ['BciS5krYL80', 'Hotel California', 'Eagles', '6:30'],
+  ['v2AC41dglnM', 'Thunderstruck', 'AC/DC', '4:52'],
+  ['W1LsRShUPtY', 'Old Time Rock & Roll', 'Bob Seger', '3:12'],
+  ['BOTIIw76qiE', 'Paranoid', 'Black Sabbath', '2:48'],
+  ['GCdwKhTtNNw', 'Sweater Weather', 'The Neighbourhood', '4:00'],
+  ['XFkzRNyygfk', 'Creep', 'Radiohead', '3:58'],
+  ['_Yhyp-_hX2s', 'Lose Yourself', 'Eminem', '5:26'],
+  ['uelHwf8o7_U', 'Love The Way You Lie', 'Eminem ft. Rihanna', '4:23'],
+  ['YVkUvmDQ3HY', 'Without Me', 'Eminem', '4:50'],
+  ['XbGs_qK2PQA', 'Rap God', 'Eminem', '6:03'],
+  ['5qm8PH4xAss', 'In Da Club', '50 Cent', '3:15'],
+  ['_CL6n0FJZpk', 'Still D.R.E.', 'Dr. Dre ft. Snoop Dogg', '4:30'],
+  ['tvTRZJ-4EyI', 'HUMBLE.', 'Kendrick Lamar', '2:57'],
+  ['T6eK-2OQtew', 'Not Like Us', 'Kendrick Lamar', '4:34'],
+  ['JQbjS0_ZfJ0', 'All The Stars', 'Kendrick Lamar, SZA', '3:55'],
+  ['xpVfcZ0ZcFM', "God's Plan", 'Drake', '3:19'],
+  ['uxpDa-c-4Mc', 'Hotline Bling', 'Drake', '4:27'],
+  ['S-sJp1FfG7Q', 'Bad and Boujee', 'Migos ft. Lil Uzi Vert', '5:34'],
+  ['6ONRf7h3Mdk', 'SICKO MODE', 'Travis Scott', '5:12'],
+  ['Dst9gZkq1a8', 'goosebumps', 'Travis Scott', '4:03'],
+  ['PsO6ZnUZI0g', 'Stronger', 'Kanye West', '5:11'],
+  ['6vwNcNOTVzY', 'Gold Digger', 'Kanye West ft. Jamie Foxx', '3:27'],
+  ['Co0tTeuUVhU', 'Heartless', 'Kanye West', '3:31'],
+  ['LDZX4ooRsWs', 'Anaconda', 'Nicki Minaj', '4:20'],
+  ['PEGccV-NOm8', 'Bodak Yellow', 'Cardi B', '3:43'],
+  ['w2Ov5jzm3j8', 'Old Town Road', 'Lil Nas X ft. Billy Ray Cyrus', '2:37'],
+  ['Umqb9KENgmk', 'Tum Hi Ho', 'Arijit Singh', '4:22'],
+  ['284Ov7ysmfA', 'Channa Mereya', 'Arijit Singh', '4:49'],
+  ['BddP6PYo2gs', 'Kesariya', 'Arijit Singh', '4:28'],
+  ['ElZfdU54Cp8', 'Apna Bana Le', 'Arijit Singh', '4:21'],
+  ['9MX-QejdVaQ', 'Chaiyya Chaiyya', 'Sukhwinder Singh', '6:50'],
+  ['RlSRxyxFwXI', 'Aankhon Se Tune Kya Keh Diya', 'Kumar Sanu, Alka Yagnik', '4:00'],
+  ['OGj3b6Gw1tI', 'Ore Mon Udashi', 'Arijit Singh', '4:15']
+];
+
+const FALLBACK_CATALOG = FALLBACK_CATALOG_ROWS.map(([id, title, artist, duration_formatted]) => ({
+  id,
+  title,
+  artist,
+  duration_formatted,
+  thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
+}));
+
+function getFallbackCatalog() {
+  return FALLBACK_CATALOG.map((track) => ({ ...track }));
+}
+
+// ============================================================================
 // Curated Data: Hero Slides, Top Artists & Initial Charts
 // ============================================================================
 const HERO_SLIDES = [
   {
     id: "kTJczUoc26U",
-    title: "In My Feelings",
-    artist: "Camila Cabello",
+    title: "STAY",
+    artist: "The Kid LAROI, Justin Bieber",
     plays: "63 Million Plays",
     tag: "Trending New Hits",
-    image: "/assets/artists/camila_cabello.jpg",
-    thumbnail: "/assets/artists/camila_cabello.jpg",
-    duration_formatted: "3:40"
+    image: "https://i.ytimg.com/vi/kTJczUoc26U/hqdefault.jpg",
+    thumbnail: "https://i.ytimg.com/vi/kTJczUoc26U/hqdefault.jpg",
+    duration_formatted: "2:21"
   },
   {
     id: "4NRXx6U8ABQ",
@@ -211,13 +379,13 @@ const HERO_SLIDES = [
   },
   {
     id: "0-7IHOXkiV8",
-    title: "Butterfly Effect",
-    artist: "Travis Scott",
+    title: "Way Down We Go",
+    artist: "KALEO",
     plays: "84 Million Plays",
-    tag: "Astroworld Hit",
-    image: "/assets/artists/travis_scott.jpg",
-    thumbnail: "/assets/artists/travis_scott.jpg",
-    duration_formatted: "3:10"
+    tag: "Alt-Rock Anthem",
+    image: "https://i.ytimg.com/vi/0-7IHOXkiV8/hqdefault.jpg",
+    thumbnail: "https://i.ytimg.com/vi/0-7IHOXkiV8/hqdefault.jpg",
+    duration_formatted: "3:39"
   }
 ];
 
@@ -273,6 +441,59 @@ let ytProgressInterval = null;
 // True while the backend stream is the chosen transport, so a stream error does
 // not bounce the track back to a YouTube frame that already failed.
 let streamFallbackActive = false;
+
+// Auto-skip guard: when a track cannot be played on either transport (for
+// example /api/stream returning 502 from the hosted backend), advance to the
+// next track after a short pause instead of stalling. Three consecutive failed
+// tracks stop playback with an honest message rather than burning the queue.
+let consecutivePlaybackFailures = 0;
+let streamAutoSkipTimer = null;
+let lastFailedTrackKey = null;
+let lastFailedAt = 0;
+
+function resetPlaybackFailures() {
+  consecutivePlaybackFailures = 0;
+  lastFailedTrackKey = null;
+  lastFailedAt = 0;
+  if (streamAutoSkipTimer) {
+    clearTimeout(streamAutoSkipTimer);
+    streamAutoSkipTimer = null;
+  }
+}
+
+function cancelPendingAutoSkip() {
+  if (streamAutoSkipTimer) {
+    clearTimeout(streamAutoSkipTimer);
+    streamAutoSkipTimer = null;
+  }
+}
+
+function scheduleAutoSkipAfterFailure() {
+  const track = state.currentTrack;
+  const key = track && track.id ? String(track.id) : '';
+  const now = Date.now();
+  // A failed audio source surfaces twice (play() rejection + error event);
+  // count it once.
+  if (key && key === lastFailedTrackKey && now - lastFailedAt < 2000) {
+    return;
+  }
+  lastFailedTrackKey = key;
+  lastFailedAt = now;
+  consecutivePlaybackFailures += 1;
+  cancelPendingAutoSkip();
+  if (consecutivePlaybackFailures >= 3) {
+    state.isPlaying = false;
+    updatePlayPauseIcons(false);
+    showToastNotification('Could not play 3 tracks in a row. Check your connection or Server Connection settings.', 4200);
+    return;
+  }
+  showToastNotification('Could not play this track — skipping to the next one...', 2200);
+  streamAutoSkipTimer = setTimeout(() => {
+    streamAutoSkipTimer = null;
+    if (!state.currentTrack) return;
+    playNextTrack(true);
+  }, 1200);
+}
 
 // YouTube Official Player Audio Driver (100% Genuine Songs, No IP Blocks, Zero Buffer Lag)
 function initYouTubeAudioDriver() {
@@ -344,6 +565,7 @@ function onYTPlayerStateChange(event) {
     updatePlayPauseIcons(true);
     startYTProgressTracker();
     clearYTFallback();
+    resetPlaybackFailures();
     enableBackgroundAudioSession();
     if (state.currentTrack) updateMediaSession(state.currentTrack);
   } else if (event.data === 2) {
@@ -388,7 +610,7 @@ async function onYTPlayerError(e) {
   // 2, 5, 100, 101 and 150 all mean the same thing for this app: the frame will
   // not deliver this track. The backend stream is not subject to embed policy,
   // so go there instead of hunting for another embeddable copy.
-  if (!state.currentTrack) return;
+  if (!state.currentTrack || streamFallbackActive) return;
   showToastNotification(`Streaming "${state.currentTrack.title}"...`, 2500);
   await playViaAudioStream(state.currentTrack, 0);
 }
@@ -501,6 +723,18 @@ async function playViaAudioStream(track, resumeAt = 0) {
   } catch (err) {
     console.warn('[Audio play exception]:', err);
     updatePlayPauseIcons(false);
+    state.isPlaying = false;
+    if (err && err.name === 'NotAllowedError') {
+      // Autoplay policy blocked play() before the audio source was even tried.
+      // That is not a broken track, so never auto-skip; ask for a tap instead.
+      showToastNotification('Tap play to start audio playback.', 2800);
+      return;
+    }
+    if (audio.error) {
+      // The media element's error event owns failure handling / auto-skip.
+      return;
+    }
+    scheduleAutoSkipAfterFailure();
   }
 }
 
@@ -1077,6 +1311,20 @@ async function initApp() {
   // Seed session anti-repetition memory from recent history
   if (Array.isArray(state.history)) {
     state.history.forEach(t => markTrackAsPlayed(t));
+  }
+
+  // Let the native bridge finish its startup health check / hosted fallback
+  // before the first API call goes out. Bounded wait so a wedged check can
+  // never stall app startup.
+  if (window.songBuddyApi && window.songBuddyApi.ready && typeof window.songBuddyApi.ready.then === 'function') {
+    try {
+      await Promise.race([
+        window.songBuddyApi.ready,
+        new Promise((resolve) => setTimeout(resolve, 7000))
+      ]);
+    } catch (e) {
+      console.warn('[Startup] apiConfig.ready wait failed:', e);
+    }
   }
 
   // Load live trending tracks from server
@@ -1659,16 +1907,25 @@ function writeTrendingCache(tracks) {
 }
 
 async function fetchLiveTrendingTracks() {
-  const res = await fetch(apiUrl('/api/trending'), { cache: 'no-store' });
+  const res = await fetchWithTimeout(apiUrl('/api/trending'), { cache: 'no-store' }, 8000);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const tracks = await res.json();
   if (!Array.isArray(tracks)) throw new Error('Invalid trending payload');
   return tracks;
 }
 
+function applyTrendingFallback() {
+  const fallbacks = getFallbackCatalog().slice(0, 24);
+  state.trendingOffline = true;
+  state.featuredTracks = fallbacks;
+  renderTopCharts(fallbacks);
+  return fallbacks;
+}
+
 async function loadTrendingTracks() {
   const cached = readTrendingCache();
-  if (cached) {
+  if (cached && Array.isArray(cached.data) && cached.data.length > 0) {
+    state.trendingOffline = false;
     state.featuredTracks = cached.data;
     renderTopCharts(cached.data);
 
@@ -1682,6 +1939,7 @@ async function loadTrendingTracks() {
       .then((freshTracks) => {
         if (freshTracks.length === 0) return;
         writeTrendingCache(freshTracks);
+        state.trendingOffline = false;
         if (JSON.stringify(freshTracks) !== JSON.stringify(cached.data)) {
           state.featuredTracks = freshTracks;
           renderTopCharts(freshTracks);
@@ -1695,22 +1953,19 @@ async function loadTrendingTracks() {
 
   try {
     const tracks = await fetchLiveTrendingTracks();
-    state.featuredTracks = tracks;
-    if (tracks.length > 0) {
-      writeTrendingCache(tracks);
+    if (tracks.length === 0) {
+      applyTrendingFallback();
+      return;
     }
+    state.trendingOffline = false;
+    state.featuredTracks = tracks;
+    writeTrendingCache(tracks);
     renderTopCharts(tracks);
   } catch (err) {
     console.warn('[Error loading trending tracks]:', err);
-    // Use fallback sample charts
-    const fallbacks = [
-      { id: "4NRXx6U8ABQ", title: "Blinding Lights", artist: "The Weeknd", duration_formatted: "3:20", thumbnail: "https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg" },
-      { id: "kTJczUoc26U", title: "STAY", artist: "The Kid LAROI, Justin Bieber", duration_formatted: "2:21", thumbnail: "https://i.ytimg.com/vi/kTJczUoc26U/hqdefault.jpg" },
-      { id: "0-7IHOXkiV8", title: "Way Down We Go", artist: "KALEO", duration_formatted: "3:39", thumbnail: "https://i.ytimg.com/vi/0-7IHOXkiV8/hqdefault.jpg" },
-      { id: "TUVcZfQe-Kw", title: "Levitating", artist: "Dua Lipa", duration_formatted: "3:23", thumbnail: "https://i.ytimg.com/vi/TUVcZfQe-Kw/hqdefault.jpg" },
-      { id: "34Na4j8AVgA", title: "Starboy", artist: "The Weeknd ft. Daft Punk", duration_formatted: "3:50", thumbnail: "https://i.ytimg.com/vi/34Na4j8AVgA/hqdefault.jpg" }
-    ];
-    renderTopCharts(fallbacks);
+    // Backend unreachable: real verified tracks from the built-in catalog, not
+    // four placeholder slides that loop forever.
+    applyTrendingFallback();
   }
 }
 
@@ -1719,7 +1974,7 @@ function renderTopCharts(tracks) {
   if (!container) return;
   container.innerHTML = '';
 
-  tracks.slice(0, 6).forEach((track, index) => {
+  (Array.isArray(tracks) ? tracks : []).slice(0, 6).forEach((track, index) => {
     const row = createTrackRow(track, index + 1);
     container.appendChild(row);
   });
@@ -1890,7 +2145,7 @@ function restoreSavedPlaybackState() {
     }
   } else {
     state.resumeAt = 0;
-    setTrackPreview(HERO_SLIDES[3]); // Butterfly Effect by default
+    setTrackPreview(HERO_SLIDES[3]); // Way Down We Go by default
   }
 
   if (state.radioQueue.length > 0) {
@@ -2057,10 +2312,14 @@ function openMobileSearch(initialQuery = '') {
     if (initialQuery) {
       input.value = initialQuery;
       searchMobileMusic(initialQuery);
-    } else if (!input.value.trim()) {
-      renderMobileSearchResults(HERO_SLIDES, 'Trending Hits (Tap to play)');
+    } else {
+      // Empty query renders "Popular right now" (trending merged with the
+      // offline catalog); a leftover query is re-run fresh.
+      searchMobileMusic(input.value.trim());
     }
     setTimeout(() => input.focus({ preventScroll: true }), 150);
+  } else {
+    searchMobileMusic('');
   }
 }
 
@@ -2078,34 +2337,197 @@ function closeMobileSearch() {
 
 let mobileSearchAbort = null;
 
+// Merge server-provided tracks with the verified offline catalog, de-duplicated
+// by YouTube id and cleaned title, so Popular/list fallbacks always have real,
+// playable tracks (24 by default) instead of a 4-slide loop.
+function mergeWithFallbackCatalog(primaryTracks, limit = 24) {
+  const out = [];
+  const seenIds = new Set();
+  const seenTitles = new Set();
+  const push = (track) => {
+    if (!track || typeof track !== 'object' || Array.isArray(track) || !track.id) return;
+    const id = String(track.id);
+    if (seenIds.has(id)) return;
+    const clean = getCleanTrackTitle(track.title);
+    if (clean && clean.length >= 3 && seenTitles.has(clean)) return;
+    seenIds.add(id);
+    if (clean && clean.length >= 3) seenTitles.add(clean);
+    out.push(track);
+  };
+  (Array.isArray(primaryTracks) ? primaryTracks : []).forEach(push);
+  getFallbackCatalog().forEach(push);
+  return out.slice(0, limit);
+}
+
+function setMobileQueueBtnQueued(btn, queued) {
+  if (!btn) return;
+  btn.classList.toggle('queued', !!queued);
+  btn.setAttribute('aria-pressed', queued ? 'true' : 'false');
+  btn.title = queued ? 'In queue' : 'Add to Queue';
+  const label = btn.dataset.trackTitle || 'track';
+  btn.setAttribute('aria-label', queued ? `${label} is in the queue` : `Add ${label} to queue`);
+  btn.innerHTML = queued
+    ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><polyline points="20 6 9 17 4 12"></polyline></svg>`
+    : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" width="16" height="16"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
+}
+
+function renderMobileSearchRows(tracks, container) {
+  if (!container) return;
+  (Array.isArray(tracks) ? tracks : []).forEach(track => {
+    if (!track || typeof track !== 'object' || Array.isArray(track)) return;
+    const safeTitle = (track.title !== undefined && track.title !== null && String(track.title) !== '') ? String(track.title) : 'Unknown Title';
+    const safeArtist = (track.artist !== undefined && track.artist !== null && String(track.artist) !== '') ? String(track.artist) : 'Artist';
+    const safeId = track.id !== undefined && track.id !== null ? String(track.id) : '';
+    const isQueued = !!safeId && state.queue.some(q => q && String(q.id) === safeId);
+    const row = document.createElement('div');
+    row.className = 'mobile-track-row';
+    const thumb = (typeof track.thumbnail === 'string' && track.thumbnail) ? track.thumbnail : generateFallbackCover(safeTitle, safeArtist);
+    const duration = (track.duration_formatted !== undefined && track.duration_formatted !== null && String(track.duration_formatted) !== '') ? String(track.duration_formatted) : '3:30';
+    row.innerHTML = `
+      <img src="${escapeHTML(thumb)}" alt="${escapeHTML(safeTitle)}" class="mobile-track-thumb">
+      <div class="mobile-track-info">
+        <div class="mobile-track-title">${escapeHTML(safeTitle)}</div>
+        <div class="mobile-track-artist">${escapeHTML(safeArtist)}</div>
+      </div>
+      <span class="mobile-track-duration">${escapeHTML(duration)}</span>
+      <button type="button" class="mobile-track-queue-btn${isQueued ? ' queued' : ''}" data-track-id="${escapeHTML(safeId)}" data-track-title="${escapeHTML(safeTitle)}" title="${isQueued ? 'In queue' : 'Add to Queue'}" aria-label="${isQueued ? `${escapeHTML(safeTitle)} is in the queue` : `Add ${escapeHTML(safeTitle)} to queue`}" aria-pressed="${isQueued ? 'true' : 'false'}">
+        ${isQueued
+          ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><polyline points="20 6 9 17 4 12"></polyline></svg>`
+          : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" width="16" height="16"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`}
+      </button>
+      <button type="button" class="mobile-track-play-btn" title="Play" aria-label="Play ${escapeHTML(safeTitle)}">
+        <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16">
+          <polygon points="8 5 19 12 8 19 8 5"></polygon>
+        </svg>
+      </button>
+    `;
+    setSafeCoverArt(row.querySelector('.mobile-track-thumb'), track);
+
+    row.querySelector('.mobile-track-queue-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const alreadyQueued = state.queue.some(q => q && String(q.id) === safeId);
+      if (!alreadyQueued) {
+        addToQueue(track);
+      } else {
+        showToastNotification(`"${safeTitle}" is already in the queue`);
+      }
+      const nowQueued = state.queue.some(q => q && String(q.id) === safeId);
+      const resultsEl = $('mobile-search-results');
+      resultsEl?.querySelectorAll('.mobile-track-queue-btn').forEach(btn => {
+        if (btn.dataset.trackId === safeId) setMobileQueueBtnQueued(btn, nowQueued);
+      });
+    });
+
+    row.addEventListener('click', () => {
+      playTrack(track, { startRadio: true, append: false, force: true });
+      closeMobileSearch();
+      showToastNotification(`Playing: ${safeTitle}`);
+    });
+    container.appendChild(row);
+  });
+}
+
+function renderMobileSearchResults(tracks, label) {
+  const statusEl = $('mobile-search-status');
+  const resultsEl = $('mobile-search-results');
+  if (statusEl && label) statusEl.textContent = label;
+  if (!resultsEl) return;
+  resultsEl.innerHTML = '';
+  renderMobileSearchRows(tracks, resultsEl);
+}
+
+function renderMobileSearchErrorCard(cleanQuery) {
+  const statusEl = $('mobile-search-status');
+  const resultsEl = $('mobile-search-results');
+  if (statusEl) statusEl.textContent = 'Search unavailable';
+  if (!resultsEl) return;
+  const serverLabel = (window.songBuddyApi && (window.songBuddyApi.baseUrl || window.songBuddyApi.hostedBase)) || 'the SongBuddy server';
+  resultsEl.innerHTML = '';
+  const card = document.createElement('div');
+  card.className = 'mobile-search-error-card';
+  card.innerHTML = `
+    <div class="mobile-search-error-head">
+      <span class="mobile-search-error-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+          <line x1="12" y1="9" x2="12" y2="13"></line>
+          <line x1="12" y1="17" x2="12.01" y2="17"></line>
+        </svg>
+      </span>
+      <span class="mobile-search-error-title">Couldn't search right now</span>
+    </div>
+    <p class="mobile-search-error-text">We couldn't reach the backend to search for "${escapeHTML(cleanQuery)}". Check your internet connection, or point the app at a reachable server.</p>
+    <p class="mobile-search-error-server">Server: <code>${escapeHTML(serverLabel)}</code></p>
+    <div class="mobile-search-error-actions">
+      <button type="button" class="mobile-search-error-btn primary" id="mobile-search-retry-btn">Retry search</button>
+      <button type="button" class="mobile-search-error-btn" id="mobile-search-server-btn">Server settings</button>
+    </div>
+  `;
+  resultsEl.appendChild(card);
+
+  card.querySelector('#mobile-search-retry-btn')?.addEventListener('click', () => {
+    searchMobileMusic(cleanQuery);
+  });
+  card.querySelector('#mobile-search-server-btn')?.addEventListener('click', () => {
+    if (typeof window.openServerSettings === 'function') {
+      window.openServerSettings();
+    } else {
+      showToastNotification('Server settings are unavailable right now.');
+    }
+  });
+
+  const offlineLabel = document.createElement('div');
+  offlineLabel.className = 'mobile-search-section-label';
+  offlineLabel.textContent = 'Popular picks while offline (not search results)';
+  resultsEl.appendChild(offlineLabel);
+  renderMobileSearchRows(getFallbackCatalog().slice(0, 16), resultsEl);
+}
+
 async function searchMobileMusic(query) {
   const statusEl = $('mobile-search-status');
   const resultsEl = $('mobile-search-results');
   const clearBtn = $('mobile-search-clear');
+  const rawQuery = typeof query === 'string' ? query : '';
+  const cleanQuery = rawQuery.trim();
 
   if (clearBtn) {
-    clearBtn.classList.toggle('hidden', !query || !query.trim());
+    clearBtn.classList.toggle('hidden', !cleanQuery);
   }
 
-  if (!query || !query.trim()) {
+  if (!cleanQuery) {
     if (mobileSearchAbort) {
       mobileSearchAbort.abort();
       mobileSearchAbort = null;
     }
-    fetch(apiUrl('/api/trending'))
-      .then(r => r.json())
+    const hasFeatured = Array.isArray(state.featuredTracks) && state.featuredTracks.length > 0;
+    const hasLiveFeatured = hasFeatured && !state.trendingOffline;
+    const initialList = mergeWithFallbackCatalog(hasFeatured ? state.featuredTracks : [], 24);
+    renderMobileSearchResults(initialList, hasLiveFeatured ? 'Popular right now' : 'Popular picks (offline catalog)');
+
+    // Refresh live trending in the background; the merged catalog list above
+    // stays visible if the request fails.
+    fetchWithTimeout(apiUrl('/api/trending'), {}, 6000)
+      .then(r => (r.ok ? r.json() : null))
       .then(trending => {
-        if (Array.isArray(trending) && trending.length) {
-          renderMobileSearchResults(trending, 'Popular Recommendations & Hits');
-        } else {
-          renderMobileSearchResults(HERO_SLIDES, 'Popular Recommendations & Hits');
+        const inputNow = $('mobile-search-input');
+        if (inputNow && inputNow.value.trim()) return; // user started typing
+        if (!Array.isArray(trending) || trending.length === 0) {
+          state.trendingOffline = true;
+          renderMobileSearchResults(mergeWithFallbackCatalog([], 24), 'Popular picks (offline catalog)');
+          return;
         }
+        state.trendingOffline = false;
+        renderMobileSearchResults(mergeWithFallbackCatalog(trending, 24), 'Popular right now');
       })
-      .catch(() => renderMobileSearchResults(HERO_SLIDES, 'Popular Recommendations & Hits'));
+      .catch(() => {
+        const inputNow = $('mobile-search-input');
+        if (inputNow && inputNow.value.trim()) return;
+        state.trendingOffline = true;
+        renderMobileSearchResults(mergeWithFallbackCatalog([], 24), 'Popular picks (offline catalog)');
+      });
     return;
   }
 
-  const cleanQuery = query.trim();
   if (statusEl) statusEl.textContent = `Searching for "${cleanQuery}"...`;
   if (resultsEl) {
     resultsEl.innerHTML = `
@@ -2119,13 +2541,18 @@ async function searchMobileMusic(query) {
     mobileSearchAbort.abort();
   }
   mobileSearchAbort = new AbortController();
+  const activeController = mobileSearchAbort;
 
   try {
-    const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(cleanQuery)}&limit=20`), {
-      signal: mobileSearchAbort.signal
-    });
+    const res = await fetchWithTimeout(
+      apiUrl(`/api/search?q=${encodeURIComponent(cleanQuery)}&limit=20`),
+      { signal: activeController.signal },
+      9000
+    );
+    if (activeController.signal.aborted) return;
     if (!res.ok) throw new Error('Search failed with status ' + res.status);
     const tracks = await res.json();
+    if (activeController.signal.aborted) return;
     if (Array.isArray(tracks) && tracks.length > 0) {
       renderMobileSearchResults(tracks, `Results for "${cleanQuery}" (${tracks.length}):`);
     } else {
@@ -2139,59 +2566,11 @@ async function searchMobileMusic(query) {
       }
     }
   } catch (e) {
-    if (e.name === 'AbortError') return;
+    if (e && e.name === 'AbortError') return;
+    if (activeController.signal.aborted) return;
     console.warn('Mobile search error:', e);
-    if (statusEl) statusEl.textContent = `Search error — displaying popular tracks:`;
-    fetch(apiUrl('/api/trending'))
-      .then(r => r.json())
-      .then(trending => {
-        if (Array.isArray(trending) && trending.length) {
-          renderMobileSearchResults(trending, 'Trending Hits:');
-        } else {
-          renderMobileSearchResults(HERO_SLIDES, 'Trending Hits:');
-        }
-      })
-      .catch(() => renderMobileSearchResults(HERO_SLIDES, 'Trending Hits:'));
+    renderMobileSearchErrorCard(cleanQuery);
   }
-}
-
-function renderMobileSearchResults(tracks, label) {
-  const statusEl = $('mobile-search-status');
-  const resultsEl = $('mobile-search-results');
-  if (statusEl && label) statusEl.textContent = label;
-  if (!resultsEl) return;
-  resultsEl.innerHTML = '';
-
-  const list = (tracks && tracks.length) ? tracks : HERO_SLIDES;
-  list.forEach(track => {
-    if (!track || typeof track !== 'object' || Array.isArray(track)) return;
-    const safeTitle = (track.title !== undefined && track.title !== null && String(track.title) !== '') ? String(track.title) : 'Unknown Title';
-    const safeArtist = (track.artist !== undefined && track.artist !== null && String(track.artist) !== '') ? String(track.artist) : 'Artist';
-    const row = document.createElement('div');
-    row.className = 'mobile-track-row';
-    const thumb = (typeof track.thumbnail === 'string' && track.thumbnail) ? track.thumbnail : generateFallbackCover(safeTitle, safeArtist);
-    const duration = (track.duration_formatted !== undefined && track.duration_formatted !== null && String(track.duration_formatted) !== '') ? String(track.duration_formatted) : '3:30';
-    row.innerHTML = `
-      <img src="${escapeHTML(thumb)}" alt="${escapeHTML(safeTitle)}" class="mobile-track-thumb">
-      <div class="mobile-track-info">
-        <div class="mobile-track-title">${escapeHTML(safeTitle)}</div>
-        <div class="mobile-track-artist">${escapeHTML(safeArtist)}</div>
-      </div>
-      <span style="font-size:0.75rem;color:var(--text-muted);margin-right:6px;font-variant-numeric:tabular-nums;">${escapeHTML(duration)}</span>
-      <button class="mobile-track-play-btn" title="Play" aria-label="Play ${escapeHTML(safeTitle)}">
-        <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16">
-          <polygon points="8 5 19 12 8 19 8 5"></polygon>
-        </svg>
-      </button>
-    `;
-    setSafeCoverArt(row.querySelector('.mobile-track-thumb'), track);
-    row.addEventListener('click', () => {
-      playTrack(track, { startRadio: true, append: false, force: true });
-      closeMobileSearch();
-      showToastNotification(`Playing: ${track.title}`);
-    });
-    resultsEl.appendChild(row);
-  });
 }
 
 function playRadioTrack(index) {
@@ -2353,9 +2732,13 @@ function renderQueueDrawer() {
     } else if (state.radioQueue && state.radioQueue.length > 0) {
       if (autoHeader) autoHeader.style.display = 'flex';
       if (autoDesc) {
-        autoDesc.textContent = state.currentTrack
-          ? `Continuous radio matching "${state.currentTrack.title}" vibe`
-          : 'Continuous radio recommendations';
+        if (state.radioOffline) {
+          autoDesc.textContent = 'Offline picks from the built-in catalog (server unavailable)';
+        } else {
+          autoDesc.textContent = state.currentTrack
+            ? `Continuous radio matching "${state.currentTrack.title}" vibe`
+            : 'Continuous radio recommendations';
+        }
       }
 
       state.radioQueue.forEach((track, index) => {
@@ -2415,7 +2798,12 @@ function renderQueueDrawer() {
     } else {
       if (autoHeader) autoHeader.style.display = 'none';
       if (state.currentTrack && !state.radioLoading) {
-        loadRadioQueue(state.currentTrack.id);
+        // Throttle auto-refill so an exhausted offline catalog can never spin
+        // renderQueueDrawer -> loadRadioQueue -> renderQueueDrawer in a loop.
+        const now = Date.now();
+        if (!state.radioLastAttemptAt || now - state.radioLastAttemptAt >= 9000) {
+          loadRadioQueue(state.currentTrack.id);
+        }
       }
     }
   }
@@ -2441,6 +2829,8 @@ function renderQueueDrawer() {
 // ============================================================================
 async function playTrack(track, options = { startRadio: true }) {
   if (!track || !track.id) return;
+  // A manual or queued play decision supersedes any pending failure auto-skip.
+  cancelPendingAutoSkip();
   if (recommendedTracksById.has(String(track.id))) {
     trackRecsEvent('play', track, 'home');
   }
@@ -3000,6 +3390,41 @@ function playPrevTrack() {
 // ============================================================================
 let radioFetchSeq = 0;
 
+function collectNewRadioTracks(list, seedId, existingIds, existingTitles) {
+  const added = [];
+  if (!Array.isArray(list)) return added;
+  const seedKey = String(seedId);
+  for (const t of list) {
+    if (!t || !t.id) continue;
+    const tId = String(t.id);
+    if (tId === seedKey) continue;
+    if (existingIds.has(tId)) continue;
+    if (isTrackRecentlyPlayed(t)) continue;
+    const cleanT = getCleanTrackTitle(t.title);
+    if (cleanT && cleanT.length >= 3 && existingTitles.has(cleanT)) continue;
+    existingIds.add(tId);
+    if (cleanT && cleanT.length >= 3) existingTitles.add(cleanT);
+    added.push(t);
+  }
+  return added;
+}
+
+function buildRadioExistingSets(seedId) {
+  const seedKey = String(seedId);
+  const existingIds = new Set([
+    seedKey,
+    ...(state.currentTrack ? [String(state.currentTrack.id)] : []),
+    ...state.queue.map(t => String(t.id)),
+    ...state.radioQueue.map(t => String(t.id))
+  ]);
+  const existingTitles = new Set([
+    ...(state.currentTrack ? [getCleanTrackTitle(state.currentTrack.title)] : []),
+    ...state.queue.map(t => getCleanTrackTitle(t.title)),
+    ...state.radioQueue.map(t => getCleanTrackTitle(t.title))
+  ]);
+  return { existingIds, existingTitles };
+}
+
 async function loadRadioQueue(seedId, options = {}) {
   if (!seedId) return;
   const append = options.append !== false;
@@ -3015,6 +3440,7 @@ async function loadRadioQueue(seedId, options = {}) {
 
   const seq = ++radioFetchSeq;
   state.radioLoading = true;
+  state.radioLastAttemptAt = Date.now();
   renderQueueDrawer();
 
   try {
@@ -3022,76 +3448,67 @@ async function loadRadioQueue(seedId, options = {}) {
     const seedArtist = state.currentTrack?.artist || '';
     const seedTitle = state.currentTrack?.title || '';
 
-    const url = apiUrl(`/api/radio?id=${encodeURIComponent(seedId)}&exclude=${encodeURIComponent(excludeIds)}&artist=${encodeURIComponent(seedArtist)}&title=${encodeURIComponent(seedTitle)}`);
-    const res = await fetch(url);
-    if (seq !== radioFetchSeq) return;
-    if (!res.ok) {
-      state.radioLoading = false;
-      saveRadioQueueToStorage();
-      renderQueueDrawer();
-      return;
-    }
-    const rawTracks = await res.json();
-    if (seq !== radioFetchSeq) return;
-
-    const existingIds = new Set([
-      seedId,
-      ...(state.currentTrack ? [String(state.currentTrack.id)] : []),
-      ...state.queue.map(t => String(t.id)),
-      ...state.radioQueue.map(t => String(t.id))
-    ]);
-
-    const existingTitles = new Set([
-      ...(state.currentTrack ? [getCleanTrackTitle(state.currentTrack.title)] : []),
-      ...state.queue.map(t => getCleanTrackTitle(t.title)),
-      ...state.radioQueue.map(t => getCleanTrackTitle(t.title))
-    ]);
+    const { existingIds, existingTitles } = buildRadioExistingSets(seedId);
 
     let incoming = [];
-    if (Array.isArray(rawTracks)) {
-      for (const t of rawTracks) {
-        if (!t || !t.id || t.id === seedId) continue;
-        if (isTrackRecentlyPlayed(t)) continue;
-        if (existingIds.has(String(t.id))) continue;
-        const cleanT = getCleanTrackTitle(t.title);
-        if (cleanT && cleanT.length >= 3 && existingTitles.has(cleanT)) continue;
+    let backendFailed = false;
 
-        existingIds.add(String(t.id));
-        if (cleanT && cleanT.length >= 3) existingTitles.add(cleanT);
-        incoming.push(t);
+    // 1. Primary radio endpoint. Failures never early-return: fall through to
+    //    search and then the built-in catalog so Auto Playlist stays populated.
+    try {
+      const url = apiUrl(`/api/radio?id=${encodeURIComponent(seedId)}&exclude=${encodeURIComponent(excludeIds)}&artist=${encodeURIComponent(seedArtist)}&title=${encodeURIComponent(seedTitle)}`);
+      const res = await fetchWithTimeout(url, {}, 7500);
+      if (seq !== radioFetchSeq) return;
+      if (res.ok) {
+        const rawTracks = await res.json();
+        if (seq !== radioFetchSeq) return;
+        incoming = collectNewRadioTracks(rawTracks, seedId, existingIds, existingTitles);
+      } else {
+        backendFailed = true;
       }
+    } catch (radioErr) {
+      if (seq !== radioFetchSeq) return;
+      backendFailed = true;
+      console.warn('[Automix radio fetch failed]:', radioErr);
     }
 
-    // Dynamic discovery fallback if fewer than 6 valid incoming tracks
+    // 2. Dynamic discovery fallback if fewer than 6 valid incoming tracks
     if (incoming.length < 6) {
       try {
         const queryTerm = seedArtist
           ? `${seedArtist} songs`
           : 'Trending Music Hits';
-        const searchRes = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(queryTerm)}&limit=15`));
+        const searchRes = await fetchWithTimeout(apiUrl(`/api/search?q=${encodeURIComponent(queryTerm)}&limit=15`), {}, 6000);
+        if (seq !== radioFetchSeq) return;
         if (searchRes.ok) {
           const searchData = await searchRes.json();
-          if (Array.isArray(searchData)) {
-            for (const st of searchData) {
-              if (!st || !st.id || st.id === seedId) continue;
-              if (isTrackRecentlyPlayed(st)) continue;
-              if (existingIds.has(String(st.id))) continue;
-              const cleanT = getCleanTrackTitle(st.title);
-              if (cleanT && cleanT.length >= 3 && existingTitles.has(cleanT)) continue;
-
-              existingIds.add(String(st.id));
-              if (cleanT && cleanT.length >= 3) existingTitles.add(cleanT);
-              incoming.push(st);
-            }
-          }
+          if (seq !== radioFetchSeq) return;
+          incoming = incoming.concat(collectNewRadioTracks(searchData, seedId, existingIds, existingTitles));
+        } else {
+          backendFailed = true;
         }
       } catch (fbErr) {
+        if (seq !== radioFetchSeq) return;
+        backendFailed = true;
         console.warn('[Discovery fallback error]:', fbErr);
       }
     }
 
-    // A newer refill/seed request superseded this one while the fallback ran.
+    // 3. Offline catalog top-up: when the backend is unreachable or thin, fill
+    //    Auto Playlist from the verified built-in catalog.
+    let usedCatalog = false;
+    if (incoming.length < 12) {
+      const catalogPicks = collectNewRadioTracks(getFallbackCatalog(), seedId, existingIds, existingTitles);
+      if (catalogPicks.length > 0) {
+        incoming = incoming.concat(catalogPicks.slice(0, Math.max(12 - incoming.length, 8)));
+        usedCatalog = true;
+      }
+    }
+
+    // A newer refill/seed request superseded this one while the fallbacks ran.
     if (seq !== radioFetchSeq) return;
+
+    state.radioOffline = usedCatalog && backendFailed;
 
     if (append) {
       const validExisting = state.radioQueue.filter(t => !isTrackRecentlyPlayed(t));
@@ -3127,8 +3544,23 @@ async function loadRadioQueue(seedId, options = {}) {
   } catch (err) {
     console.warn('[Automix error]:', err);
     if (seq !== radioFetchSeq) return;
+    // Last-resort safety net: never leave Auto Playlist empty after a failure.
+    try {
+      const { existingIds, existingTitles } = buildRadioExistingSets(seedId);
+      const picks = collectNewRadioTracks(getFallbackCatalog(), seedId, existingIds, existingTitles);
+      if (picks.length > 0) {
+        state.radioQueue = (append
+          ? [...state.radioQueue.filter(t => !isTrackRecentlyPlayed(t)), ...picks]
+          : picks
+        ).slice(0, 25);
+        state.radioOffline = true;
+      }
+    } catch (fallbackErr) {
+      console.warn('[Automix catalog fallback error]:', fallbackErr);
+    }
     state.radioLoading = false;
     saveRadioQueueToStorage();
+    updateQueueBadge();
     renderQueueDrawer();
   }
 }
@@ -3349,19 +3781,46 @@ function handleSearch(query, immediate = false) {
     }
     desktopSearchAbort = new AbortController();
 
+    const activeController = desktopSearchAbort;
+
     try {
-      const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(cleanQuery)}&limit=20`), {
-        signal: desktopSearchAbort.signal
-      });
+      const res = await fetchWithTimeout(
+        apiUrl(`/api/search?q=${encodeURIComponent(cleanQuery)}&limit=20`),
+        { signal: activeController.signal },
+        9000
+      );
+      if (activeController.signal.aborted) return;
       if (loading) loading.classList.add('hidden');
       if (!res.ok) throw new Error('Search failed with status ' + res.status);
       const tracks = await res.json();
+      if (activeController.signal.aborted) return;
       state.lastSearchResults = Array.isArray(tracks) ? tracks : [];
       renderSearchResults(state.lastSearchResults);
     } catch (err) {
-      if (err.name === 'AbortError') return;
+      if (err && err.name === 'AbortError') return;
+      if (activeController.signal.aborted) return;
       if (loading) loading.classList.add('hidden');
-      if (resultsList) resultsList.innerHTML = `<p style="color:var(--text-muted); padding:20px;">No tracks found for "${escapeHTML(cleanQuery)}".</p>`;
+      state.lastSearchResults = [];
+      if (resultsList) {
+        const serverLabel = (window.songBuddyApi && (window.songBuddyApi.baseUrl || window.songBuddyApi.hostedBase)) || 'the SongBuddy server';
+        resultsList.innerHTML = `
+          <div class="search-error-state">
+            <p class="search-error-title">Couldn't search right now</p>
+            <p class="search-error-text">We couldn't reach <code>${escapeHTML(serverLabel)}</code> to search for "${escapeHTML(cleanQuery)}". Check your connection, or point the app at a reachable server.</p>
+            <div class="search-error-actions">
+              <button type="button" class="btn btn-accent" id="search-error-retry-btn">Retry search</button>
+              <button type="button" class="btn btn-secondary" id="search-error-server-btn">Server settings</button>
+            </div>
+          </div>`;
+        resultsList.querySelector('#search-error-retry-btn')?.addEventListener('click', () => handleSearch(cleanQuery, true));
+        resultsList.querySelector('#search-error-server-btn')?.addEventListener('click', () => {
+          if (typeof window.openServerSettings === 'function') {
+            window.openServerSettings();
+          } else {
+            showToastNotification('Server settings are unavailable right now.');
+          }
+        });
+      }
     }
   };
 
@@ -5196,6 +5655,12 @@ function setupAudioListeners() {
   audio.addEventListener('play', () => {
     if (!isYTActive) updatePlayPauseIcons(true);
   });
+  audio.addEventListener('playing', () => {
+    if (isYTActive) return;
+    state.isPlaying = true;
+    resetPlaybackFailures();
+    updatePlayPauseIcons(true);
+  });
   audio.addEventListener('pause', () => {
     if (!isYTActive) updatePlayPauseIcons(false);
     saveNowPlayingToStorage();
@@ -5211,10 +5676,11 @@ function setupAudioListeners() {
     if (streamFallbackActive) {
       // The backend stream was a deliberate choice; booting back to the frame
       // that already failed would just loop between two dead transports.
-      console.warn('[Stream] Backend stream failed for this track.');
-      showToastNotification('Could not load this stream. Try another track.');
+      // Skip to the next track (capped) so one dead video never stalls playback.
+      console.warn('[Stream] Backend stream failed for this track.', audio.error && audio.error.code);
       updatePlayPauseIcons(false);
       state.isPlaying = false;
+      scheduleAutoSkipAfterFailure();
       return;
     }
     if (state.currentTrack && state.currentTrack.id && ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
@@ -5228,6 +5694,7 @@ function setupAudioListeners() {
     }
     updatePlayPauseIcons(false);
     state.isPlaying = false;
+    scheduleAutoSkipAfterFailure();
   });
 }
 
@@ -6039,31 +6506,46 @@ function setupEventListeners() {
   $('btn-close-mobile-search')?.addEventListener('click', closeMobileSearch);
   $('mobile-search-backdrop')?.addEventListener('click', closeMobileSearch);
   $('mobile-search-clear')?.addEventListener('click', () => {
+    clearTimeout(mobileSearchDebounce);
     const input = $('mobile-search-input');
     if (input) {
       input.value = '';
       input.focus();
     }
     $('mobile-search-clear')?.classList.add('hidden');
-    renderMobileSearchResults(HERO_SLIDES, 'Trending Hits (Tap to play)');
+    document.querySelectorAll('.mobile-tag').forEach(t => t.classList.toggle('active', t.dataset.query === 'Trending'));
+    searchMobileMusic('');
   });
 
   $('mobile-search-input')?.addEventListener('input', (e) => {
     clearTimeout(mobileSearchDebounce);
     const q = e.target.value;
+    document.querySelectorAll('.mobile-tag').forEach(t => t.classList.remove('active'));
     mobileSearchDebounce = setTimeout(() => {
       searchMobileMusic(q);
     }, 280);
   });
 
+  // Mobile virtual keyboard 'Enter' / 'Search' key runs the query immediately.
+  $('mobile-search-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.keyCode === 13) {
+      e.preventDefault();
+      clearTimeout(mobileSearchDebounce);
+      searchMobileMusic(e.target.value);
+      e.target.blur();
+    }
+  });
+
   document.querySelectorAll('.mobile-tag').forEach(tag => {
     tag.addEventListener('click', () => {
+      clearTimeout(mobileSearchDebounce);
       document.querySelectorAll('.mobile-tag').forEach(t => t.classList.remove('active'));
       tag.classList.add('active');
       const q = tag.dataset.query || tag.textContent.replace(/[^\w\s-]/g, '').trim();
       const input = $('mobile-search-input');
       if (input) input.value = (q === 'Trending') ? '' : q;
       searchMobileMusic((q === 'Trending') ? '' : q);
+      input?.blur();
     });
   });
 
@@ -6506,7 +6988,8 @@ window.songBuddyControls = {
       state.lyrics.isOpen = true;
     }
   },
-  closeQueueDrawer: () => closeQueueDrawer()
+  closeQueueDrawer: () => closeQueueDrawer(),
+  closeMobileSearch: () => closeMobileSearch()
 };
 
 // Start application when DOM is ready

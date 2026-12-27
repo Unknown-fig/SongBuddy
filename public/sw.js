@@ -1,22 +1,22 @@
 /**
  * SongBuddy PWA Service Worker
- * Version: 1.0.0
+ * Version: 1.1.0
  * Provides offline application shell, asset caching, and network resilience.
  */
 
-const CACHE_NAME = 'songbuddy-app-v27';
+const CACHE_NAME = 'songbuddy-app-v28';
 
 // Core static assets to precache on install
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
   '/styles.css',
-  '/styles.css?v=77',
+  '/styles.css?v=78',
   '/api-config.js',
   '/firebase-config.js',
   '/firebase-cloud.js',
   '/app.js',
-  '/app.js?v=77',
+  '/app.js?v=78',
   '/manifest.json',
   '/assets/icons/icon-192.png',
   '/assets/icons/icon-512.png',
