@@ -246,7 +246,7 @@ def _read_android_outputs(root: Path) -> tuple[Path, Path]:
 
 def cmd_build_unsigned(args: argparse.Namespace) -> int:
     root = _resolve_root(args.root)
-    out_dir = _resolve_path(args.out, Path.cwd())
+    out_dir = _resolve_path(args.out, Path.cwd()) if args.out else root / "release" / "out"
     contract_paths = [Path(p).resolve() for p in args.contract] if args.contract else C.default_contract_paths(root)
     report = evaluate_repo_contracts(root, contract_paths, include_runtime=True)
     if not report["ok"]:

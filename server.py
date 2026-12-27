@@ -6,6 +6,7 @@ import json
 import time
 import io
 import shutil
+import ipaddress
 import psutil
 import urllib.parse
 import threading
@@ -104,6 +105,125 @@ logger = setup_logging()
 # Project paths
 BASE_DIR = Path(__file__).parent.resolve()
 PUBLIC_DIR = BASE_DIR / "public"
+
+# Request body ceiling for POST/DELETE/OpenSubsonic payloads (bytes).
+def _int_env(name: str, default: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+        return value if value > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+MAX_JSON_BODY_BYTES = _int_env("MAX_JSON_BODY_BYTES", 1024 * 1024)
+MAX_QR_URL_LENGTH = 2048
+
+# Single source of truth for browser hardening headers (mirrored in vercel.json).
+# style-src needs 'unsafe-inline' because the app markup uses inline style="..."
+# attributes; scripts are all external and get no 'unsafe-inline'/'unsafe-eval'.
+# connect/img/media stay scheme-wide because the Android app can target arbitrary
+# LAN HTTP servers (e.g. http://192.168.x.x:8000) as well as SongBuddy Cloud.
+CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' https://www.youtube.com https://s.ytimg.com "
+    "https://www.gstatic.com https://apis.google.com https://accounts.google.com "
+    "https://songbuddy-0.firebaseapp.com; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com data:; "
+    "img-src 'self' data: blob: https: http:; "
+    "media-src 'self' blob: data: https: http:; "
+    "connect-src 'self' https: http: wss: ws:; "
+    "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com "
+    "https://songbuddy-0.firebaseapp.com https://*.firebaseapp.com "
+    "https://accounts.google.com https://apis.google.com; "
+    "worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; "
+    "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+)
+CSP_META_POLICY = CSP_POLICY.replace("; frame-ancestors 'none'", "")
+HSTS_HEADER_VALUE = "max-age=31536000; includeSubDomains"
+COOP_HEADER_VALUE = "same-origin-allow-popups"
+
+CORS_DEFAULT_ORIGINS = {
+    "http://localhost",
+    "https://localhost",
+    "capacitor://localhost",
+}
+CORS_ALLOWED_METHODS = ("GET", "POST", "DELETE", "OPTIONS", "HEAD")
+CORS_ALLOWED_HEADERS = (
+    "Authorization",
+    "Content-Type",
+    "Range",
+    "Accept",
+    "X-Guest-ID",
+    "X-Host-Token",
+)
+
+
+def _normalize_origin(value: str) -> str:
+    """Returns a normalized http/https/capacitor origin or '' when invalid."""
+    raw = (value or "").strip()
+    if not raw or raw == "*":
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+    except ValueError:
+        return ""
+    if parsed.scheme.lower() not in ("http", "https", "capacitor"):
+        return ""
+    if not parsed.hostname or parsed.username or parsed.password:
+        return ""
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        return ""
+    port = ""
+    try:
+        port_num = parsed.port
+    except ValueError:
+        return ""
+    if port_num:
+        port = f":{port_num}"
+    host = parsed.hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{parsed.scheme.lower()}://{host}{port}"
+
+
+def get_allowed_cors_origins() -> set:
+    """Allow-list: Capacitor local origins plus any CORS_ORIGIN entries."""
+    allowed = set(CORS_DEFAULT_ORIGINS)
+    configured = os.getenv("CORS_ORIGIN", "")
+    for entry in configured.split(","):
+        origin = _normalize_origin(entry)
+        if origin:
+            allowed.add(origin)
+    return allowed
+
+
+def _is_allowed_http_url(value: str, max_length: int = 2048) -> bool:
+    """True only for absolute http(s) URLs without embedded credentials."""
+    if not isinstance(value, str):
+        return False
+    candidate = value.strip()
+    if not candidate or len(candidate) > max_length:
+        return False
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in candidate):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(candidate)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
+    if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        return False
+    return True
+
+
+class RequestBodyError(Exception):
+    """Raised when a request body cannot be read within policy."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
 
 # Global Constants
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
@@ -1513,9 +1633,15 @@ def get_system_metrics() -> Dict[str, Any]:
 
 # Application Request Handler with Security & Authentication Middleware
 class SongBuddyHandler(SimpleHTTPRequestHandler):
+    server_version = "SongBuddy"
+    sys_version = ""
+
     def __init__(self, *args, **kwargs):
         self.request_start_time = time.time()
         super().__init__(*args, directory=str(PUBLIC_DIR), **kwargs)
+
+    def version_string(self):
+        return self.server_version
 
     def log_request(self, code='-', size='-'):
         """Enhanced structured request logging with latency tracking."""
@@ -1537,29 +1663,51 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         """Structured error logging."""
         logger.error(f"HTTP error: {format % args}", extra={"client_ip": self.get_client_ip()})
 
+    def _trusts_proxy_headers(self) -> bool:
+        return bool(os.getenv("VERCEL")) or os.getenv("TRUST_PROXY", "false").lower() == "true"
+
     def get_client_ip(self) -> str:
-        """Resolves client IP address, honoring X-Forwarded-For if behind reverse proxy."""
-        xff = self.headers.get("X-Forwarded-For")
-        if xff:
-            return xff.split(",")[0].strip()
-        return self.client_address[0]
+        """Resolves the client IP, trusting proxy headers only behind a known proxy."""
+        fallback = self.client_address[0] if getattr(self, "client_address", None) else "unknown"
+        if not self._trusts_proxy_headers():
+            return fallback
+        for header_name in ("X-Forwarded-For", "X-Real-IP"):
+            raw = self.headers.get(header_name)
+            if not raw:
+                continue
+            candidate = raw.split(",")[0].strip()
+            try:
+                return str(ipaddress.ip_address(candidate))
+            except ValueError:
+                logger.warning("Ignoring malformed %s header from %s", header_name, fallback)
+        return fallback
+
+    def _allowed_cors_origin(self) -> Optional[str]:
+        origin = self.headers.get("Origin")
+        if not origin:
+            return None
+        normalized = _normalize_origin(origin)
+        if normalized and normalized in get_allowed_cors_origins():
+            return normalized
+        return None
 
     def end_headers(self):
-        """Injects defense-in-depth security response headers (Phase 1, Step 1.3)."""
+        """Injects defense-in-depth security response headers."""
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("X-XSS-Protection", "1; mode=block")
+        self.send_header("X-XSS-Protection", "0")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        self.send_header("Content-Security-Policy", CSP_POLICY)
+        self.send_header("Strict-Transport-Security", HSTS_HEADER_VALUE)
+        self.send_header("Cross-Origin-Opener-Policy", COOP_HEADER_VALUE)
+        self.send_header("Vary", "Origin")
 
-        cors_origin = os.getenv("CORS_ORIGIN", "*")
-        if cors_origin:
-            self.send_header("Access-Control-Allow-Origin", cors_origin)
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS, HEAD")
-            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, Range")
-
-        if os.getenv("USE_SSL", "false").lower() == "true":
-            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        allowed_origin = self._allowed_cors_origin()
+        if allowed_origin:
+            self.send_header("Access-Control-Allow-Origin", allowed_origin)
+            self.send_header("Access-Control-Allow-Methods", ", ".join(CORS_ALLOWED_METHODS))
+            self.send_header("Access-Control-Allow-Headers", ", ".join(CORS_ALLOWED_HEADERS))
 
         has_cache_control = any(
             isinstance(b, (bytes, bytearray)) and b.lower().startswith(b"cache-control:")
@@ -1570,6 +1718,44 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             self.send_header("Pragma", "no-cache")
 
         super().end_headers()
+
+    def _read_request_body(self) -> bytes:
+        """Validates Content-Length and reads a capped request body.
+
+        Rejects unsupported transfer encodings (400), missing length (411),
+        malformed/non-numeric/negative lengths (400), and oversized payloads
+        (413) before any bytes are read into memory.
+        """
+        if self.headers.get("Transfer-Encoding"):
+            raise RequestBodyError(400, "Transfer-Encoding is not supported.")
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None or str(raw_length).strip() == "":
+            raise RequestBodyError(411, "Content-Length header is required.")
+        length_text = str(raw_length).strip()
+        if not re.fullmatch(r"\d+", length_text):
+            raise RequestBodyError(400, "Invalid Content-Length header.")
+        length = int(length_text)
+        if length > MAX_JSON_BODY_BYTES:
+            raise RequestBodyError(413, "Request body too large.")
+        if length == 0:
+            return b""
+        data = self.rfile.read(length)
+        if data is None:
+            return b""
+        if len(data) != length:
+            raise RequestBodyError(400, "Incomplete request body.")
+        return data
+
+    def _path_is_test_mode(self) -> bool:
+        return os.getenv("ENVIRONMENT") == "test" and os.getenv("REQUIRE_AUTH", "true").lower() != "true"
+
+    def require_authenticated_user(self, message: str = "Authentication required.") -> Optional[Dict[str, Any]]:
+        """Returns the authenticated user, or sends 401 and returns None."""
+        user = self.authenticate_request()
+        if not user:
+            self.send_auth_error(message)
+            return None
+        return user
 
     def _serve_local_audio_file(self, file_path: Path, content_type: str):
         """Serves a local audio file with sub-millisecond latency and full HTTP 206 Partial Content (Range) support."""
@@ -1626,8 +1812,30 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             logger.error(f"Error serving local audio file {file_path}: {e}")
 
     def do_OPTIONS(self):
-        """CORS preflight request handling."""
+        """Validates CORS preflight requests against the configured allow-list."""
+        origin = self.headers.get("Origin")
+        if origin:
+            allowed_origin = self._allowed_cors_origin()
+            if not allowed_origin:
+                self.send_json_error(403, "Origin not allowed.")
+                return
+            requested_method = (self.headers.get("Access-Control-Request-Method") or "").strip().upper()
+            if requested_method and requested_method not in CORS_ALLOWED_METHODS:
+                self.send_json_error(403, "Method not allowed.")
+                return
+            requested_headers_raw = self.headers.get("Access-Control-Request-Headers") or ""
+            allowed_headers_lower = {h.lower() for h in CORS_ALLOWED_HEADERS}
+            requested_headers = [h.strip().lower() for h in requested_headers_raw.split(",") if h.strip()]
+            if any(h not in allowed_headers_lower for h in requested_headers):
+                self.send_json_error(403, "Request header not allowed.")
+                return
+            self.send_response(200)
+            self.send_header("Access-Control-Max-Age", "600")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.send_response(200)
+        self.send_header("Content-Length", "0")
         self.end_headers()
 
     def authenticate_request(self, required_scopes: Optional[list] = None) -> Optional[Dict[str, Any]]:
@@ -1635,7 +1843,16 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         auth_header = self.headers.get("Authorization")
         token = extract_bearer_token(auth_header)
 
-        require_auth = os.getenv("REQUIRE_AUTH", "true").lower() == "true"
+        env = os.getenv("ENVIRONMENT", "development").lower()
+        require_auth_env = os.getenv("REQUIRE_AUTH", "true").lower() == "true"
+        # Test mode keeps the suite's explicit REQUIRE_AUTH=false bypass. Every
+        # other deployment (including Vercel, where ENVIRONMENT may be unset)
+        # enforces authentication and never falls back to a shared demo user.
+        is_production = env == "production" or bool(os.getenv("VERCEL"))
+        if env == "test":
+            require_auth = require_auth_env
+        else:
+            require_auth = require_auth_env or is_production
 
         if token:
             payload = auth_manager.verify_token(token)
@@ -1647,23 +1864,23 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 return payload
             return None
 
-        # Allow guest session only when REQUIRE_AUTH is explicitly disabled
+        # Allow guest session only when auth is explicitly disabled outside production
         if not require_auth:
             return {"sub": "guest", "scopes": ["read", "stream"]}
 
-        # In unit test mode when no auth header provided, allow test runner fallback
-        if os.getenv("ENVIRONMENT") == "test":
+        if env == "test":
             return {"sub": "test_user", "scopes": ["read", "stream"]}
 
         return None
 
     def send_auth_error(self, message: str = "Authentication required"):
         """Sends a structured 401 Unauthorized response."""
+        body = json.dumps({"error": "unauthorized", "message": message}).encode("utf-8")
         self.send_response(401)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
         self.send_header("WWW-Authenticate", 'Bearer realm="SongBuddy Studio"')
         self.end_headers()
-        body = json.dumps({"error": "unauthorized", "message": message}).encode("utf-8")
         try:
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
@@ -1671,10 +1888,11 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
     def send_json_error(self, status_code: int, message: str):
         """Sends a structured JSON error response."""
+        body = json.dumps({"error": message}).encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        body = json.dumps({"error": message}).encode("utf-8")
         try:
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
@@ -1725,13 +1943,26 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 except Exception:
                     pass
                 return
+            try:
+                VideoIDValidator(id=vid)
+            except ValidationError:
+                body, ctype, status = build_subsonic_response(error=(10, "Invalid media id"), is_json=is_json)
+                self.send_response(status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except Exception:
+                    pass
+                return
 
             try:
                 stream_info = resolve_stream_url(vid, quality="high")
                 stream_url = stream_info["stream_url"]
             except Exception as e:
                 logger.error(f"OpenSubsonic stream resolution failure for {vid}: {e}")
-                body, ctype, status = build_subsonic_response(error=(70, f"Audio stream unavailable: {str(e)}"), is_json=is_json)
+                body, ctype, status = build_subsonic_response(error=(70, "Audio stream unavailable."), is_json=is_json)
                 self.send_response(status)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(body)))
@@ -1744,9 +1975,20 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
             # Always redirect on Vercel or when redirect requested
             if os.getenv("VERCEL") or params.get("redirect", ["false"])[0].lower() == "true":
+                safe_stream_url = stream_url if _is_allowed_http_url(stream_url, 4096) else ""
+                if not safe_stream_url:
+                    body, ctype, status = build_subsonic_response(error=(70, "Audio stream unavailable."), is_json=is_json)
+                    self.send_response(status)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    try:
+                        self.wfile.write(body)
+                    except Exception:
+                        pass
+                    return
                 self.send_response(307)
-                self.send_header("Location", stream_url)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Location", safe_stream_url)
                 self.send_header("Cache-Control", "public, max-age=3600")
                 self.end_headers()
                 return
@@ -1777,11 +2019,25 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 2. Cover art retrieval
         if method_name in ("getCoverArt", "getCoverArt.view"):
+            from opensubsonic import build_subsonic_response
             vid = params.get("id", [""])[0]
+            if vid:
+                try:
+                    VideoIDValidator(id=vid)
+                except ValidationError:
+                    body, ctype, status = build_subsonic_response(error=(10, "Invalid media id"), is_json=is_json)
+                    self.send_response(status)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    try:
+                        self.wfile.write(body)
+                    except Exception:
+                        pass
+                    return
             thumb_url = f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg" if vid else "https://songbuddy-swart.vercel.app/logo.png"
             self.send_response(307)
             self.send_header("Location", thumb_url)
-            self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Cache-Control", "public, max-age=86400")
             self.end_headers()
             return
@@ -1793,7 +2049,6 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -1802,7 +2057,9 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
     def handle_subsonic_post(self, path: str, params: Dict[str, List[str]], body_bytes: bytes):
         """Handles OpenSubsonic POST requests (form-encoded and JSON payloads)."""
+        from opensubsonic import OpenSubsonicController, build_subsonic_response
         method_name = path[len("/rest/"):].strip("/")
+        is_json = params.get("f", ["xml"])[0].lower() == "json"
         post_data = {}
         content_type = self.headers.get("Content-Type", "")
         if "application/x-www-form-urlencoded" in content_type:
@@ -1811,12 +2068,33 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 for k, v in body_params.items():
                     params[k] = v
             except Exception:
-                pass
+                body, ctype, status = build_subsonic_response(error=(10, "Invalid form body"), is_json=is_json)
+                self.send_response(status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
         elif "application/json" in content_type:
             try:
-                post_data = json.loads(body_bytes.decode("utf-8"))
+                parsed_json = json.loads(body_bytes.decode("utf-8")) if body_bytes.strip() else {}
             except Exception:
-                pass
+                parsed_json = None
+            if not isinstance(parsed_json, dict):
+                body, ctype, status = build_subsonic_response(error=(10, "Invalid JSON body"), is_json=is_json)
+                self.send_response(status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
+            post_data = parsed_json
 
         from opensubsonic import OpenSubsonicController
         controller = OpenSubsonicController(sys.modules[__name__])
@@ -1824,7 +2102,6 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -1837,8 +2114,11 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         path = parsed.path
         client_ip = self.get_client_ip()
 
-        content_len = int(self.headers.get("Content-Length", 0))
-        body_bytes = self.rfile.read(content_len) if content_len > 0 else b"{}"
+        try:
+            body_bytes = self._read_request_body()
+        except RequestBodyError as body_err:
+            self.send_json_error(body_err.status, body_err.message)
+            return
 
         # 0. OpenSubsonic POST Gateway
         if path.startswith("/rest/"):
@@ -1871,10 +2151,15 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 self.wfile.write(json.dumps(rate_info).encode("utf-8"))
                 return
 
+        if not body_bytes.strip():
+            body_bytes = b"{}"
         try:
             post_data = json.loads(body_bytes.decode("utf-8"))
         except Exception:
             self.send_json_error(400, "Invalid JSON body.")
+            return
+        if not isinstance(post_data, dict):
+            self.send_json_error(400, "JSON body must be an object.")
             return
 
         # Profile-scoped feed builder: returns a bare array with score/why/signals
@@ -1944,8 +2229,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
             USERS_DB[username] = {
                 "password_hash": auth_manager.hash_password(validator.password),
-                "name": post_data.get("name") or validator.username,
-                "email": post_data.get("email") or f"{validator.username}@songbuddy.studio",
+                "name": validator.name or validator.username,
+                "email": validator.email or f"{validator.username}@songbuddy.studio",
                 "created_at": datetime.now(timezone.utc).isoformat()
             }
             save_users()
@@ -1954,8 +2239,15 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/auth/login":
-            username = post_data.get("username", "").strip().lower()
+            username_raw = post_data.get("username", "")
             password = post_data.get("password", "")
+            if not isinstance(username_raw, str) or not isinstance(password, str) or len(password) > 1024:
+                self.send_json_error(401, "Invalid username or password.")
+                return
+            username = username_raw.strip().lower()
+            if not username:
+                self.send_json_error(401, "Invalid username or password.")
+                return
 
             user = USERS_DB.get(username)
             if not user or not auth_manager.verify_password(password, user["password_hash"]):
@@ -1986,14 +2278,18 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 1. Custom User Playlists (Create / Update)
         elif path == "/api/user/playlists":
-            user = self.authenticate_request() or {"sub": "guest"}
+            user = self.require_authenticated_user()
+            if not user:
+                return
             pl = library_store.save_user_playlist(user.get("sub", "guest"), post_data)
             self.send_json_response(pl, status=200)
             return
 
         # 2. Custom User Playlists (Delete)
         elif path == "/api/user/playlists/delete":
-            user = self.authenticate_request() or {"sub": "guest"}
+            user = self.require_authenticated_user()
+            if not user:
+                return
             pl_id = post_data.get("id", "")
             success = library_store.delete_user_playlist(user.get("sub", "guest"), pl_id)
             self.send_json_response({"success": success, "deleted_id": pl_id}, status=200)
@@ -2001,7 +2297,9 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 2b. Custom User Playlists (Spotify-grade "Exclude from Taste Profile" Toggle)
         elif path == "/api/user/playlists/toggle-taste-exclusion":
-            user = self.authenticate_request() or {"sub": "guest"}
+            user = self.require_authenticated_user()
+            if not user:
+                return
             pl_id = post_data.get("id", "")
             if not pl_id:
                 self.send_json_error(400, "Missing playlist id parameter")
@@ -2013,7 +2311,9 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 3. User Favorites (Toggle / Add / Remove)
         elif path == "/api/user/favorites":
-            user = self.authenticate_request() or {"sub": "guest"}
+            user = self.require_authenticated_user()
+            if not user:
+                return
             track = post_data.get("track", post_data)
             remove = bool(post_data.get("remove", False))
             res = library_store.toggle_user_favorite(user.get("sub", "guest"), track, remove=remove)
@@ -2022,7 +2322,9 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 4. User Listening History (Record Play)
         elif path == "/api/user/history":
-            user = self.authenticate_request() or {"sub": "guest"}
+            user = self.require_authenticated_user()
+            if not user:
+                return
             track = post_data.get("track", post_data)
             exclude_from_taste = bool(post_data.get("exclude_from_taste", False))
             res = library_store.record_user_play(user.get("sub", "guest"), track, exclude_from_taste=exclude_from_taste)
@@ -2031,23 +2333,28 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 5. Bulk Playlist Importer (Spotify, YouTube, Apple Music)
         elif path == "/api/import/playlist":
-            url = post_data.get("url", "").strip()
-            if not url:
+            user = self.require_authenticated_user("Authentication required for playlist import.")
+            if not user:
+                return
+            url = post_data.get("url", "")
+            if not isinstance(url, str) or not url.strip():
                 self.send_json_error(400, "Missing playlist URL parameter.")
                 return
+            if not _is_allowed_http_url(url, max_length=2048):
+                self.send_json_error(400, "Invalid playlist URL.")
+                return
             try:
-                imported = import_playlist_by_url(url)
+                imported = import_playlist_by_url(url.strip())
                 self.send_json_response(imported, status=200)
             except Exception as ie:
                 logger.error(f"Failed to import playlist from {url}: {ie}")
-                self.send_json_error(400, f"Playlist import failure: {str(ie)}")
+                self.send_json_error(400, "Playlist import failure.")
             return
 
         # 6. Anti-Bot: Dynamic Cookie Session Rotation
         elif path == "/api/cookies/rotate":
-            user = self.authenticate_request()
-            if not user and os.getenv("ENVIRONMENT") != "test":
-                self.send_auth_error("Authentication required for cookie rotation.")
+            user = self.require_authenticated_user("Authentication required for cookie rotation.")
+            if not user:
                 return
             rotated = cookie_pool_manager.rotate_to_next(reason="api_manual_trigger")
             self.send_json_response({"success": rotated, "metrics": cookie_pool_manager.get_health_metrics()})
@@ -2056,7 +2363,10 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         # 7. Smart Stream CDN Token Refresh
         elif path == "/api/stream/refresh":
             vid = post_data.get("id", "")
-            offset = int(post_data.get("offset", 0))
+            try:
+                offset = int(post_data.get("offset", 0))
+            except (TypeError, ValueError):
+                offset = 0
             try:
                 VideoIDValidator(id=vid)
             except ValidationError:
@@ -2067,21 +2377,22 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 self.send_json_response(refreshed)
             except Exception as e:
                 logger.error(f"Failed to refresh stream token for {vid}: {e}")
-                self.send_json_error(500, f"Stream token refresh failed: {str(e)}")
+                self.send_json_error(500, "Stream token refresh failed.")
             return
 
         # 8. Jukebox: Create or Configure Room
         elif path == "/api/jukebox/room":
-            name = post_data.get("name", "SongBuddy VIP Lounge")
-            max_songs = int(post_data.get("max_guest_songs", 5))
-            custom_code = post_data.get("custom_code")
-            user = self.authenticate_request()
-            if not user and os.getenv("ENVIRONMENT") != "test" and os.getenv("REQUIRE_AUTH", "true").lower() == "true":
-                self.send_auth_error("Authentication required to create a jukebox room.")
+            user = self.require_authenticated_user("Authentication required to create a jukebox room.")
+            if not user:
                 return
-            user = user or {"sub": "usr_dave_cooper"}
+            name = post_data.get("name", "SongBuddy VIP Lounge")
+            try:
+                max_songs = int(post_data.get("max_guest_songs", 5))
+            except (TypeError, ValueError):
+                max_songs = 5
+            custom_code = post_data.get("custom_code")
             room, host_token = jukebox_manager.create_room(
-                host_user_id=user.get("sub", "usr_dave_cooper"),
+                host_user_id=user.get("sub", "guest"),
                 name=name,
                 max_guest_songs=max_songs,
                 custom_code=custom_code
@@ -2108,8 +2419,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                     "item": item,
                     "queue": room.to_dict(guest_id=guest_id)["queue"]
                 }, status=201)
-            except ValueError as ve:
-                self.send_json_error(400, str(ve))
+            except ValueError:
+                self.send_json_error(400, "Could not enqueue track.")
             return
 
         # 10. Jukebox: Vote on Track
@@ -2126,8 +2437,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                     "item": item,
                     "queue": room.to_dict(guest_id=guest_id)["queue"]
                 })
-            except Exception as ve:
-                self.send_json_error(400, str(ve))
+            except Exception:
+                self.send_json_error(400, "Invalid vote.")
             return
 
         # 11. Jukebox: Advance to Next Highest-Voted Track
@@ -2142,8 +2453,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                     "next_track": next_track,
                     "queue": room.to_dict()["queue"]
                 })
-            except PermissionError as pe:
-                self.send_json_error(403, str(pe))
+            except PermissionError:
+                self.send_json_error(403, "Invalid host token.")
             return
 
         # 12. Jukebox: Clear Queue
@@ -2154,23 +2465,24 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             try:
                 cleared_count = room.clear_queue(host_token=host_token)
                 self.send_json_response({"success": True, "cleared_count": cleared_count})
-            except PermissionError as pe:
-                self.send_json_error(403, str(pe))
+            except PermissionError:
+                self.send_json_error(403, "Invalid host token.")
             return
 
         # 13. Expirable Public Share Link Minting
         elif path == "/api/share/mint":
+            user = self.require_authenticated_user("Authentication required to mint share links.")
+            if not user:
+                return
             item_type = post_data.get("type", "track")
             item_id = post_data.get("id") or post_data.get("track_id", "")
             title = post_data.get("title", "")
             artist = post_data.get("artist", "")
-            hours = int(post_data.get("duration_hours", 24))
+            try:
+                hours = int(post_data.get("duration_hours", 24))
+            except (TypeError, ValueError):
+                hours = 24
             allow_dl = bool(post_data.get("allow_download", True))
-            user = self.authenticate_request()
-            if not user and os.getenv("ENVIRONMENT") != "test" and os.getenv("REQUIRE_AUTH", "true").lower() == "true":
-                self.send_auth_error("Authentication required to mint share links.")
-                return
-            user = user or {"sub": "host"}
             minted = share_link_manager.mint_token(
                 item_type=item_type,
                 item_id=item_id,
@@ -2178,25 +2490,29 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 artist=artist,
                 duration_hours=hours,
                 allow_download=allow_dl,
-                created_by=user.get("sub", "host")
+                created_by=user.get("sub", "guest")
             )
             self.send_json_response(minted, status=201)
             return
 
         # 14. Buddy Feed: Broadcast Real-Time Listening Activity (Spotify Dealer Model)
         elif path == "/api/social/activity":
-            user = self.authenticate_request()
-            if not user and os.getenv("ENVIRONMENT") != "test" and os.getenv("REQUIRE_AUTH", "true").lower() == "true":
-                self.send_auth_error("Authentication required for social buddy feed.")
+            user = self.require_authenticated_user("Authentication required for social buddy feed.")
+            if not user:
                 return
-            user = user or {"sub": "dave"}
-            uid = user.get("sub", "dave")
+            uid = user.get("sub", "guest")
             user_rec = USERS_DB.get(uid, {})
-            name = user_rec.get("name") or post_data.get("display_name") or uid.capitalize()
+            display_name = post_data.get("display_name")
+            if not isinstance(display_name, str) or not display_name.strip():
+                display_name = ""
+            name = user_rec.get("name") or display_name.strip()[:80] or uid.capitalize()
             avatar = post_data.get("avatar") or "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80"
             track = post_data.get("track", {})
             is_playing = bool(post_data.get("is_playing", True))
-            progress = int(post_data.get("progress", 0))
+            try:
+                progress = int(post_data.get("progress", 0))
+            except (TypeError, ValueError):
+                progress = 0
             activity = buddy_feed_manager.update_user_activity(
                 user_id=uid,
                 display_name=name,
@@ -2210,14 +2526,12 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 15. Buddy Feed: Follow / Unfollow Friend
         elif path == "/api/social/friends/follow":
-            user = self.authenticate_request()
-            if not user and os.getenv("ENVIRONMENT") != "test" and os.getenv("REQUIRE_AUTH", "true").lower() == "true":
-                self.send_auth_error("Authentication required to follow friends.")
+            user = self.require_authenticated_user("Authentication required to follow friends.")
+            if not user:
                 return
-            user = user or {"sub": "dave"}
-            uid = user.get("sub", "dave")
-            friend_id = post_data.get("friend_id", "").strip()
-            friend_name = post_data.get("friend_name", "").strip()
+            uid = user.get("sub", "guest")
+            friend_id = str(post_data.get("friend_id", "") or "").strip()
+            friend_name = str(post_data.get("friend_name", "") or "").strip()[:80]
             if not friend_id:
                 self.send_json_error(400, "Missing friend_id.")
                 return
@@ -2226,13 +2540,11 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/social/friends/unfollow":
-            user = self.authenticate_request()
-            if not user and os.getenv("ENVIRONMENT") != "test" and os.getenv("REQUIRE_AUTH", "true").lower() == "true":
-                self.send_auth_error("Authentication required to unfollow friends.")
+            user = self.require_authenticated_user("Authentication required to unfollow friends.")
+            if not user:
                 return
-            user = user or {"sub": "dave"}
-            uid = user.get("sub", "dave")
-            friend_id = post_data.get("friend_id", "").strip()
+            uid = user.get("sub", "guest")
+            friend_id = str(post_data.get("friend_id", "") or "").strip()
             if not friend_id:
                 self.send_json_error(400, "Missing friend_id.")
                 return
@@ -2242,12 +2554,10 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 16. Buddy Feed: Toggle Private Session
         elif path == "/api/social/privacy":
-            user = self.authenticate_request()
-            if not user and os.getenv("ENVIRONMENT") != "test" and os.getenv("REQUIRE_AUTH", "true").lower() == "true":
-                self.send_auth_error("Authentication required to update privacy settings.")
+            user = self.require_authenticated_user("Authentication required to update privacy settings.")
+            if not user:
                 return
-            user = user or {"sub": "dave"}
-            uid = user.get("sub", "dave")
+            uid = user.get("sub", "guest")
             private_session = bool(post_data.get("private_session", False))
             is_private = buddy_feed_manager.set_private_session(uid, private_session)
             self.send_json_response({"status": "success", "private_session": is_private})
@@ -2255,11 +2565,16 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 17. Recommendation Engine: Record Implicit Feedback (BaRT Multi-Armed Bandit update)
         elif path == "/api/recommendations/feedback":
-            user = self.authenticate_request() or {"sub": "dave"}
-            uid = post_data.get("user_id") or user.get("sub", "dave")
-            track_id = post_data.get("track_id", "").strip()
-            action = post_data.get("action", "stream").strip()
-            listen_seconds = int(post_data.get("listen_seconds", 0))
+            user = self.require_authenticated_user("Authentication required to record recommendation feedback.")
+            if not user:
+                return
+            uid = user.get("sub", "guest")
+            track_id = str(post_data.get("track_id", "") or "").strip()
+            action = str(post_data.get("action", "stream") or "stream").strip()
+            try:
+                listen_seconds = int(post_data.get("listen_seconds", 0))
+            except (TypeError, ValueError):
+                listen_seconds = 0
             if not track_id:
                 self.send_json_error(400, "Missing track_id.")
                 return
@@ -2280,17 +2595,30 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         path = parsed.path
         params = urllib.parse.parse_qs(parsed.query)
 
+        try:
+            body_bytes = self._read_request_body()
+        except RequestBodyError as body_err:
+            self.send_json_error(body_err.status, body_err.message)
+            return
+        body_data: Dict[str, Any] = {}
+        if body_bytes.strip():
+            try:
+                parsed_body = json.loads(body_bytes.decode("utf-8"))
+            except Exception:
+                self.send_json_error(400, "Invalid JSON body.")
+                return
+            if not isinstance(parsed_body, dict):
+                self.send_json_error(400, "JSON body must be an object.")
+                return
+            body_data = parsed_body
+
         if path == "/api/user/playlists":
-            user = self.authenticate_request() or {"sub": "guest"}
-            pl_id = params.get("id", [""])[0]
-            if not pl_id:
-                content_len = int(self.headers.get("Content-Length", 0))
-                if content_len > 0:
-                    try:
-                        b = json.loads(self.rfile.read(content_len).decode("utf-8"))
-                        pl_id = b.get("id", "")
-                    except Exception:
-                        pass
+            user = self.require_authenticated_user()
+            if not user:
+                return
+            pl_id = params.get("id", [""])[0] or body_data.get("id", "")
+            if not isinstance(pl_id, str):
+                pl_id = ""
             success = library_store.delete_user_playlist(user.get("sub", "guest"), pl_id)
             self.send_json_response({"success": success, "deleted_id": pl_id})
             return
@@ -2304,8 +2632,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             try:
                 removed = room.remove_track(queue_id, requester_id=requester_id, host_token=host_token)
                 self.send_json_response({"success": removed, "queue": room.to_dict(guest_id=requester_id)["queue"]})
-            except Exception as e:
-                self.send_json_error(403, str(e))
+            except Exception:
+                self.send_json_error(403, "Not allowed to remove this track.")
             return
 
         self.send_error(404, "Endpoint not found.")
@@ -2330,19 +2658,16 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             self.handle_subsonic_request(path, params, http_method="GET")
             return
 
+        # Anonymous surface: catalog/search/playback, telemetry, and guest-facing
+        # party/share links. Everything else (user library, social graph, profile
+        # recommendations, minting) requires a Bearer token in production.
         PUBLIC_ENDPOINTS = {
             "/", "/api/trending", "/api/health", "/api/health/cookies", "/api/search", "/api/radio",
             "/api/lyrics", "/api/lyrics/sse", "/api/karaoke", "/api/stream", "/api/stream/refresh", "/api/stream/prewarm",
             "/api/sponsorblock",
-            "/api/jukebox/room", "/api/jukebox/queue", "/api/jukebox/vote", "/api/jukebox/next", "/api/jukebox/qr",
-            "/api/share/mint", "/api/share/resolve", "/api/recommendations",
-            "/api/recommendations/daily-mixes", "/api/recommendations/discover-weekly",
-            "/api/recommendations/daylist",
-            "/api/recommendations/feedback", "/api/recommendations/context", "/api/feedback",
-            "/api/user/playlists", "/api/user/favorites", "/api/user/history",
-            "/api/user/smart-playlists", "/api/import/playlist",
-            "/api/social/buddy-feed", "/api/social/buddy-feed/stream", "/api/social/sync", "/api/social/privacy",
-            "/api/social/activity", "/api/social/friends/follow", "/api/social/friends/unfollow"
+            "/api/jukebox/room", "/api/jukebox/queue", "/api/jukebox/qr",
+            "/api/share/resolve",
+            "/api/recommendations", "/api/feedback",
         }
 
         if path.startswith("/api/"):
@@ -2371,9 +2696,9 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 metrics = get_system_metrics()
                 self.send_json_response(metrics)
                 logger.debug("Health check succeeded")
-            except Exception as e:
+            except Exception:
                 logger.error("Health check failed", exc_info=True)
-                self.send_error(503, f"Health check failed: {str(e)}")
+                self.send_json_error(503, "Health check unavailable.")
             return
 
         # 0a. API: Cookie Pool Health Heartbeat
@@ -2411,7 +2736,7 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 self.send_json_response(refreshed)
             except Exception as e:
                 logger.error(f"Failed to refresh stream token for {vid}: {e}")
-                self.send_json_error(500, f"Stream token refresh failed: {str(e)}")
+                self.send_json_error(500, "Stream token refresh failed.")
             return
 
         # 0d. API: Ultra-Low Latency Background Stream Pre-Warming
@@ -2461,8 +2786,15 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         # 0e. API: Party Jukebox Native SVG QR Code
         elif path == "/api/jukebox/qr":
             code = params.get("code", ["PARTY1"])[0]
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", code):
+                self.send_json_error(400, "Invalid room code.")
+                return
             target_url = params.get("url", [""])[0]
-            if not target_url:
+            if target_url:
+                if not _is_allowed_http_url(target_url, max_length=MAX_QR_URL_LENGTH):
+                    self.send_json_error(400, "Invalid QR target URL.")
+                    return
+            else:
                 target_url = f"https://songbuddy-swart.vercel.app/#party={code}"
             svg_content = generate_qr_svg(target_url)
             self.send_response(200)
@@ -2482,12 +2814,16 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 0g. API: Buddy Feed / Friend Activity (Spotify buddy-feed.spa)
         elif path == "/api/social/buddy-feed":
-            user = self.authenticate_request() or {"sub": "dave"}
-            uid = user.get("sub", "dave")
+            user = getattr(self, "current_user", None) or {}
+            uid = user.get("sub")
+            if not uid:
+                self.send_auth_error("Authentication required for social buddy feed.")
+                return
             try:
                 limit = int(params.get("limit", ["20"])[0])
             except (ValueError, TypeError):
                 limit = 20
+            limit = max(1, min(100, limit))
             feed = buddy_feed_manager.get_feed(user_id=uid, limit=limit)
             stats = buddy_feed_manager.get_summary_stats(user_id=uid)
             self.send_json_response({
@@ -2505,7 +2841,7 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 return
             sync_data = buddy_feed_manager.get_listen_along(friend_id)
             if not sync_data:
-                self.send_json_error(404, f"Friend '{friend_id}' activity not found.")
+                self.send_json_error(404, "Friend activity not found.")
                 return
             self.send_json_response({
                 "status": "success",
@@ -2515,8 +2851,11 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 0i. API: Buddy Feed - Privacy Setting Status
         elif path == "/api/social/privacy":
-            user = self.authenticate_request() or {"sub": "dave"}
-            uid = user.get("sub", "dave")
+            user = getattr(self, "current_user", None) or {}
+            uid = user.get("sub")
+            if not uid:
+                self.send_auth_error("Authentication required to read privacy settings.")
+                return
             self.send_json_response({
                 "status": "success",
                 "private_session": buddy_feed_manager.is_private_session(uid)
@@ -2525,8 +2864,11 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 0j. API: Buddy Feed Real-Time SSE Stream (Spotify Dealer Push Protocol)
         elif path == "/api/social/buddy-feed/stream":
-            user = self.authenticate_request() or {"sub": "dave"}
-            uid = user.get("sub", "dave")
+            user = getattr(self, "current_user", None) or {}
+            uid = user.get("sub")
+            if not uid:
+                self.send_auth_error("Authentication required for social buddy feed.")
+                return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache, no-transform")
@@ -2629,7 +2971,11 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 3c. API: Flagship Spotify-Modeled Daily Mixes (Sub-Taste Clustering)
         elif path == "/api/recommendations/daily-mixes":
-            user_id = params.get("user_id", [None])[0] or (getattr(self, 'current_user', {}) or {}).get("sub", "dave")
+            user = getattr(self, "current_user", None) or {}
+            user_id = user.get("sub")
+            if not user_id:
+                self.send_auth_error("Authentication required for personalized mixes.")
+                return
             try:
                 mixes = recommendation_engine.get_daily_mixes(user_id=user_id)
                 self.send_json_response({
@@ -2645,7 +2991,11 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 3d. API: Discover Weekly (High-Novelty Candidates via BaRT Contextual Bandit)
         elif path == "/api/recommendations/discover-weekly":
-            user_id = params.get("user_id", [None])[0] or (getattr(self, 'current_user', {}) or {}).get("sub", "dave")
+            user = getattr(self, "current_user", None) or {}
+            user_id = user.get("sub")
+            if not user_id:
+                self.send_auth_error("Authentication required for personalized mixes.")
+                return
             try:
                 discover_data = recommendation_engine.get_discover_weekly(user_id=user_id)
                 self.send_json_response({
@@ -2660,11 +3010,17 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 3e. API: Flagship Spotify-Modeled Dynamic Daylist (Dayparting Station)
         elif path == "/api/recommendations/daylist":
-            user_id = params.get("user_id", [None])[0] or (getattr(self, 'current_user', {}) or {}).get("sub", "guest")
+            user = getattr(self, "current_user", None) or {}
+            user_id = user.get("sub")
+            if not user_id:
+                self.send_auth_error("Authentication required for personalized mixes.")
+                return
             hour_param = params.get("hour", [None])[0]
             day_param = params.get("day", [None])[0]
             try:
                 hour_val = int(hour_param) if hour_param is not None and hour_param.isdigit() else None
+                if hour_val is not None and not 0 <= hour_val <= 23:
+                    hour_val = None
                 daylist_data = recommendation_engine.get_daylist(user_id=user_id, hour=hour_val, day_name=day_param)
                 self.send_json_response({
                     "status": "success",
@@ -2678,7 +3034,11 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 3f. API: Context & BaRT Bandit State
         elif path == "/api/recommendations/context":
-            user_id = params.get("user_id", [None])[0] or (getattr(self, 'current_user', {}) or {}).get("sub", "dave")
+            user = getattr(self, "current_user", None) or {}
+            user_id = user.get("sub")
+            if not user_id:
+                self.send_auth_error("Authentication required for recommendation context.")
+                return
             try:
                 ctx_state = recommendation_engine.get_context_state(user_id=user_id)
                 self.send_json_response({
@@ -2763,7 +3123,6 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache, no-transform")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
 
                 # Event 1: Manifest with metadata and millisecond cues
@@ -2850,17 +3209,18 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 stream_url = stream_info["stream_url"]
             except Exception as e:
                 logger.error(f"Failed to resolve stream for {vid}: {e}")
-                self.send_json_error(502, f"Audio stream extraction failed for track {vid}: {str(e)}")
+                self.send_json_error(502, "Audio stream extraction failed.")
                 return
 
             # Direct 307 redirect to Google Edge CDN for millisecond playback start and zero buffering delay
             # Triggered automatically on Vercel or when redirect requested, or when proxy not forced:
             redirect_param = params.get("redirect", ["false" if not os.getenv("VERCEL") else "true"])[0].lower()
             if (os.getenv("VERCEL") and redirect_param != "false") or redirect_param == "true":
+                if not _is_allowed_http_url(stream_url, max_length=4096):
+                    self.send_json_error(502, "Audio stream extraction failed.")
+                    return
                 self.send_response(307)
                 self.send_header("Location", stream_url)
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Headers", "*")
                 self.send_header("Cache-Control", "public, max-age=7200")
                 self.end_headers()
                 return
@@ -2889,7 +3249,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                             stream_url = stream_info["stream_url"]
                             continue
                         except Exception as ref_err:
-                            self.send_json_error(502, f"Failed to refresh CDN stream: {ref_err}")
+                            logger.error(f"Failed to refresh CDN stream for {vid}: {ref_err}")
+                            self.send_json_error(502, "Failed to refresh CDN stream.")
                             return
                     break
 
@@ -2938,7 +3299,7 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 logger.error(f"Stream playback error for {vid}: {e}")
                 if not headers_sent:
                     try:
-                        self.send_json_error(500, f"Streaming proxy error: {str(e)}")
+                        self.send_json_error(500, "Streaming proxy error.")
                     except Exception:
                         pass
                 return

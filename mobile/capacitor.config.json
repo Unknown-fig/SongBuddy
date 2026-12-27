@@ -7,7 +7,7 @@
     "cleartext": true
   },
   "android": {
-    "allowMixedContent": true,
+    "allowMixedContent": false,
     "backgroundColor": "#F6F1E6"
   },
   "plugins": {

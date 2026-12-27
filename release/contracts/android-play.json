@@ -8,8 +8,8 @@
   "artifactType": "aab",
   "application": {
     "packageId": "com.songbuddy.app",
-    "versionName": "1.4",
-    "versionCode": 5,
+    "versionName": "1.4.1",
+    "versionCode": 6,
     "minSdk": 26,
     "targetSdk": 37,
     "compileSdk": 37
@@ -88,8 +88,8 @@
     "signingLineage": "appSigningKey",
     "testChannel": "internal-test",
     "previous": {
-      "versionName": "1.3",
-      "versionCode": 4
+      "versionName": "1.4",
+      "versionCode": 5
     },
     "notes": "Play upgrades are compatible while applicationId stays com.songbuddy.app, versionCode strictly increases, and the Google-held app signing key is unchanged. The upload key may be reset through Play Console without breaking installed-app upgrades. Play internal testing delivers Play-signed APKs under the same app signing lineage."
   },

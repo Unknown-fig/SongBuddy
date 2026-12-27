@@ -80,6 +80,7 @@ public class PlaybackService extends Service {
     private static final int MAX_URL_LENGTH = 2048;
     private static final int MAX_ARTWORK_BYTES = 6 * 1024 * 1024;
     private static final int MAX_ARTWORK_EDGE_PX = 384;
+    private static final int MAX_ARTWORK_REDIRECTS = 3;
     private static final long NOISY_THROTTLE_MS = 1200L;
 
     private static final Map<String, Bitmap> ART_CACHE = new LinkedHashMap<String, Bitmap>(8, 0.75f, true) {
@@ -231,9 +232,21 @@ public class PlaybackService extends Service {
     private static String normalizeArtworkUrl(String raw) {
         String value = raw == null ? "" : raw.trim();
         if (value.isEmpty() || value.length() > MAX_URL_LENGTH) return "";
-        String lower = value.toLowerCase(Locale.ROOT);
-        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return "";
-        return value;
+        try {
+            URL url = new URL(value);
+            return isAllowedArtworkUrl(url) ? value : "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static boolean isAllowedArtworkUrl(URL url) {
+        if (url == null) return false;
+        if (!"https".equalsIgnoreCase(url.getProtocol())) return false;
+        String host = url.getHost();
+        if (host == null || host.isEmpty()) return false;
+        // Embedded credentials are never valid for remote artwork and can confuse parsers.
+        return url.getUserInfo() == null || url.getUserInfo().isEmpty();
     }
 
     private static long clamp(long value, long min, long max) {
@@ -830,51 +843,74 @@ public class PlaybackService extends Service {
     private Bitmap fetchArtwork(String urlString) {
         HttpURLConnection connection = null;
         try {
-            URL url = new URL(urlString);
-            String protocol = url.getProtocol();
-            if (!"https".equalsIgnoreCase(protocol) && !"http".equalsIgnoreCase(protocol)) {
-                return null;
-            }
-            connection = (HttpURLConnection) url.openConnection();
-            connection.setConnectTimeout(4000);
-            connection.setReadTimeout(5000);
-            connection.setInstanceFollowRedirects(true);
-            connection.setRequestProperty("User-Agent", "SongBuddy-Android/1.4");
-            connection.setRequestProperty("Accept", "image/*");
-            int code = connection.getResponseCode();
-            if (code < 200 || code >= 300) return null;
-            long contentLength = connection.getContentLengthLong();
-            if (contentLength > MAX_ARTWORK_BYTES) return null;
-            byte[] data;
-            try (InputStream stream = connection.getInputStream()) {
-                data = readLimited(stream, MAX_ARTWORK_BYTES);
-            }
-            if (data == null || data.length == 0) return null;
+            if (urlString == null || urlString.length() > MAX_URL_LENGTH) return null;
+            String currentUrl = urlString;
+            for (int hop = 0; hop <= MAX_ARTWORK_REDIRECTS; hop++) {
+                URL url = new URL(currentUrl);
+                // HTTPS only, including every redirect hop: never downgrade to cleartext.
+                if (!isAllowedArtworkUrl(url)) return null;
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setConnectTimeout(4000);
+                connection.setReadTimeout(5000);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestProperty("User-Agent", "SongBuddy-Android/1.4.1");
+                connection.setRequestProperty("Accept", "image/*");
+                int code = connection.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM
+                        || code == HttpURLConnection.HTTP_MOVED_TEMP
+                        || code == HttpURLConnection.HTTP_SEE_OTHER
+                        || code == 307
+                        || code == 308) {
+                    String location = connection.getHeaderField("Location");
+                    disconnectQuietly(connection);
+                    connection = null;
+                    if (location == null || location.trim().isEmpty() || hop == MAX_ARTWORK_REDIRECTS) {
+                        return null;
+                    }
+                    currentUrl = new URL(url, location.trim()).toString();
+                    if (currentUrl.length() > MAX_URL_LENGTH) return null;
+                    continue;
+                }
+                if (code < 200 || code >= 300) return null;
+                long contentLength = connection.getContentLengthLong();
+                if (contentLength > MAX_ARTWORK_BYTES) return null;
+                byte[] data;
+                try (InputStream stream = connection.getInputStream()) {
+                    data = readLimited(stream, MAX_ARTWORK_BYTES);
+                }
+                disconnectQuietly(connection);
+                connection = null;
+                if (data == null || data.length == 0) return null;
 
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
-            int width = bounds.outWidth;
-            int height = bounds.outHeight;
-            if (width <= 0 || height <= 0) return null;
-            int sampleSize = 1;
-            while ((Math.max(width, height) / sampleSize) > MAX_ARTWORK_EDGE_PX) {
-                sampleSize *= 2;
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+                int width = bounds.outWidth;
+                int height = bounds.outHeight;
+                if (width <= 0 || height <= 0) return null;
+                int sampleSize = 1;
+                while ((Math.max(width, height) / sampleSize) > MAX_ARTWORK_EDGE_PX) {
+                    sampleSize *= 2;
+                }
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inSampleSize = sampleSize;
+                options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                return BitmapFactory.decodeByteArray(data, 0, data.length, options);
             }
-            BitmapFactory.Options options = new BitmapFactory.Options();
-            options.inSampleSize = sampleSize;
-            options.inPreferredConfig = Bitmap.Config.ARGB_8888;
-            return BitmapFactory.decodeByteArray(data, 0, data.length, options);
+            return null;
         } catch (Exception e) {
             Log.d(TAG, "Artwork fetch failed: " + e.getMessage());
             return null;
         } finally {
-            if (connection != null) {
-                try {
-                    connection.disconnect();
-                } catch (Exception ignored) {
-                }
-            }
+            disconnectQuietly(connection);
+        }
+    }
+
+    private static void disconnectQuietly(HttpURLConnection connection) {
+        if (connection == null) return;
+        try {
+            connection.disconnect();
+        } catch (Exception ignored) {
         }
     }
 

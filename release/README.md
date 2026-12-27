@@ -1,7 +1,7 @@
 # SongBuddy Mobile Release Signing Pipeline
 
 This directory is the release contract, signing, verification, and handoff system for the
-SongBuddy Android app (`com.songbuddy.app`, currently `1.3` / `versionCode 4`). It is
+SongBuddy Android app (`com.songbuddy.app`, currently `1.4.1` / `versionCode 6`). It is
 stdlib-only Python plus shell calls to the JDK and Android build-tools. It never uploads,
 distributes, publishes, generates keys, or rotates keys.
 

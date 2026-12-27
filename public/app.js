@@ -3,10 +3,33 @@
  * Client-side State Manager, Audio Driver & Interactive Player
  */
 
-const APP_BUILD = '1.4.0';
+const APP_BUILD = '1.4.1';
 window.SONGBUDDY_BUILD = APP_BUILD;
 
 const GUEST_AVATAR_SRC = '/assets/avatar-guest.svg';
+
+// CSP-safe replacement for inline onerror attributes on static <img> tags.
+(function setupStaticImageFallbacks() {
+  const applyFallback = (img) => {
+    if (!img || img.tagName !== 'IMG') return;
+    const fallback = img.getAttribute('data-fallback-src');
+    if (!fallback || img.dataset.fallbackApplied === '1') return;
+    if (img.getAttribute('src') === fallback) return;
+    img.dataset.fallbackApplied = '1';
+    img.src = fallback;
+  };
+  document.addEventListener('error', (event) => applyFallback(event.target), true);
+  const scan = () => {
+    document.querySelectorAll('img[data-fallback-src]').forEach((img) => {
+      if (img.complete && img.naturalWidth === 0) applyFallback(img);
+    });
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', scan, { once: true });
+  } else {
+    scan();
+  }
+})();
 
 function setAvatarImage(imgEl, src) {
   if (!imgEl) return;
@@ -1802,14 +1825,15 @@ function toggleUserDropdown() {
 function showAuthAlert(msg, type = 'error') {
   const alertBox = $('auth-alert');
   if (!alertBox) return;
-  alertBox.className = `auth-alert ${type}`;
+  const safeType = type === 'success' ? 'success' : 'error';
+  alertBox.className = `auth-alert ${safeType}`;
   alertBox.innerHTML = `
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-      ${type === 'error' 
+      ${safeType === 'error'
         ? '<circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line>' 
         : '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline>'}
     </svg>
-    <span>${msg}</span>
+    <span>${escapeHTML(msg)}</span>
   `;
   alertBox.classList.remove('hidden');
 }
@@ -3068,13 +3092,17 @@ function updateMobileSearchClearButton(hasText) {
   $('mobile-search-clear')?.classList.toggle('hidden', !hasText);
 }
 
-function openMobileSearch(initialQuery = '') {
+function openMobileSearch(initialQuery = '', options = {}) {
   const overlay = $('mobile-search-drawer');
   if (!overlay) return;
+  const focusInput = options.focusInput !== false;
   $('pwa-install-toast')?.classList.add('hidden');
   document.body.classList.remove('dock-popover-open');
   const input = $('mobile-search-input');
-  openAccessibleModal(overlay, input || $('btn-close-mobile-search'));
+  const closeBtn = $('btn-close-mobile-search');
+  // When opened from a genre card, focus the close button instead of the input
+  // so the soft keyboard does not cover the results we just loaded.
+  openAccessibleModal(overlay, focusInput ? (input || closeBtn) : (closeBtn || input));
   updateDockActive('dock-btn-home');
 
   if (input) {
@@ -3085,7 +3113,11 @@ function openMobileSearch(initialQuery = '') {
     // Empty query renders "Popular right now" (trending merged with the offline
     // catalog); a leftover query is re-run fresh.
     searchMobileMusic(input.value.trim());
-    setTimeout(() => input.focus({ preventScroll: true }), 150);
+    if (focusInput) {
+      setTimeout(() => input.focus({ preventScroll: true }), 150);
+    } else {
+      input.blur();
+    }
   } else {
     searchMobileMusic('');
   }
@@ -7002,6 +7034,12 @@ function setupEventListeners() {
     if (!query) return;
     const input = $('search-input');
     if (input) input.value = query;
+    if (isMobileTabLayout()) {
+      // Phones use the dedicated search drawer; skip auto-focus so the soft
+      // keyboard stays closed and the freshly loaded genre results are visible.
+      openMobileSearch(query, { focusInput: false });
+      return;
+    }
     handleSearch(query);
   });
 

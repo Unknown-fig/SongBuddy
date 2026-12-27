@@ -10790,6 +10790,14 @@ body.yt-fullscreen-active {
     padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 178px) !important;
   }
 
+  /* The scroll container is a flex column, so panels must not shrink to the
+     viewport height: otherwise overflowing content (e.g. the Genres & Moods
+     grid) paints outside the panel's box and is not included in scrollHeight,
+     leaving the lower cards unreachable behind the mini-player and dock. */
+  body.mobile-tab-explore .main-content > .view-panel {
+    flex-shrink: 0 !important;
+  }
+
   .neu-player-panel {
     padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 96px) !important;
   }

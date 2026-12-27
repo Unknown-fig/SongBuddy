@@ -16,7 +16,7 @@
   // URL still takes priority and the runtime falls back here if it is unreachable.
   const HOSTED_BACKEND_URL = 'https://songbuddy-swart.vercel.app';
   const STARTUP_TEST_TIMEOUT_MS = 4500;
-  const APP_BUILD = '1.4.0';
+  const APP_BUILD = '1.4.1';
 
   // Resolves once native bridge startup checks (including any hosted fallback)
   // have settled. app.js awaits this before its first API call so the runtime
@@ -31,7 +31,7 @@
   // ---------------------------------------------------------------------------
   function normalizeServerUrl(raw) {
     let val = (raw || '').trim();
-    if (val && !/^https?:\/\//i.test(val)) {
+    if (val && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(val)) {
       val = `http://${val}`;
     }
     return val.replace(/\/+$/, '');
@@ -47,25 +47,42 @@
     }
   }
 
+  function parseIPv4(host) {
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
+    const parts = host.split('.').map((part) => Number(part));
+    if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    return parts;
+  }
+
   function isLoopbackHost(host) {
-    if (!host) return false;
-    return host === 'localhost' || host === '::1' || /^127\./.test(host);
+    const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+    if (!h) return false;
+    if (h === 'localhost' || h === '::1') return true;
+    const ip = parseIPv4(h);
+    return !!ip && ip[0] === 127;
   }
 
   // True for RFC1918, CGNAT, link-local, IPv6 ULA/link-local, mDNS, and single-label LAN hosts.
   function isLocalNetworkHost(rawUrl) {
     const host = extractHostname(rawUrl);
     if (!host || isLoopbackHost(host)) return false;
-    if (/^(10|127)\./.test(host)) return true;
-    if (/^192\.168\./.test(host)) return true;
-    if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
-    if (/^169\.254\./.test(host)) return true;
-    if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)) return true;
-    if (host === '0.0.0.0') return true;
-    if (/^(f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/.test(host)) return true;
+    const ip = parseIPv4(host);
+    if (ip) {
+      const [a, b] = ip;
+      if (a === 10) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 169 && b === 254) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true;
+      if (a === 0 && ip[1] === 0 && ip[2] === 0 && ip[3] === 0) return true;
+      return false;
+    }
+    if (host.includes(':')) {
+      return /^(f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/.test(host);
+    }
     if (host.endsWith('.local') || host.endsWith('.lan') || host.endsWith('.home.arpa')) return true;
     // Single-label hostnames (e.g. "my-pc") only resolve through local DNS / mDNS.
-    return !host.includes('.') && !host.includes(':');
+    return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(host);
   }
 
   function getLocalNetworkPlugin() {
@@ -136,7 +153,13 @@
   // Persistent server configuration for mobile & desktop
   let savedApiUrl = '';
   try {
-    savedApiUrl = normalizeServerUrl(localStorage.getItem('songbuddy_api_url') || '');
+    const storedRaw = normalizeServerUrl(localStorage.getItem('songbuddy_api_url') || '');
+    if (storedRaw && isValidHttpUrl(storedRaw)) {
+      savedApiUrl = storedRaw;
+    } else if (storedRaw) {
+      // Drop tampered/legacy values (e.g. non-http schemes or embedded credentials).
+      localStorage.removeItem('songbuddy_api_url');
+    }
   } catch (e) {
     savedApiUrl = '';
   }
@@ -189,11 +212,19 @@
     ensureLocalNetworkAccess,
 
     setBaseUrl(url) {
-      this.baseUrl = normalizeServerUrl(url);
-      if (this.baseUrl) {
-        localStorage.setItem('songbuddy_api_url', this.baseUrl);
-      } else {
-        localStorage.removeItem('songbuddy_api_url');
+      const normalized = normalizeServerUrl(url);
+      if (normalized && !isValidHttpUrl(normalized)) {
+        throw new Error('Invalid server URL. Use https:// or a local http:// address.');
+      }
+      this.baseUrl = normalized;
+      try {
+        if (this.baseUrl) {
+          localStorage.setItem('songbuddy_api_url', this.baseUrl);
+        } else {
+          localStorage.removeItem('songbuddy_api_url');
+        }
+      } catch (e) {
+        // Storage unavailable; the in-memory baseUrl is still updated.
       }
     },
 
@@ -577,13 +608,38 @@
     }
   }
 
-  function isValidHttpUrl(val) {
+  function escapeHtmlAttr(value) {
+    return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, (ch) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+  }
+
+  // Base URL policy: https for public hosts; http only for loopback/LAN targets
+  // (localhost, 127.x, 10.x, 172.16-31.x, 192.168.x, emulator aliases, mDNS).
+  // Credentials, query strings, and non-http(s) schemes are rejected.
+  function parseServerUrl(raw) {
+    const normalized = normalizeServerUrl(raw);
+    if (!normalized) return null;
+    let parsed;
     try {
-      const parsed = new URL(val);
-      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      parsed = new URL(normalized);
     } catch (e) {
-      return false;
+      return null;
     }
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol !== 'http:' && protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.search || parsed.hash) return null;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host) return null;
+    if (protocol === 'http:' && !isLoopbackHost(host) && !isLocalNetworkHost(normalized)) {
+      return null;
+    }
+    return normalized;
+  }
+
+  function isValidHttpUrl(val) {
+    return !!parseServerUrl(val);
   }
 
   function setupServerSettingsUI() {
@@ -612,7 +668,7 @@
             <p class="sb-build-tag">App build ${APP_BUILD} · Cloud: ${HOSTED_BACKEND_URL.replace(/^https?:\/\//, '')}</p>
             <div class="sb-input-group">
               <label for="server-url-input">Server API URL</label>
-              <input type="text" id="server-url-input" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="e.g. http://192.168.1.100:8000 or https://songbuddy-swart.vercel.app" value="${apiConfig.baseUrl}" />
+              <input type="text" id="server-url-input" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="e.g. http://192.168.1.100:8000 or https://songbuddy-swart.vercel.app" value="${escapeHtmlAttr(apiConfig.baseUrl)}" />
             </div>
             <div class="sb-quick-presets">
               <span>Quick Presets:</span>
@@ -740,5 +796,13 @@
       modal.classList.add('active');
       modal.setAttribute('aria-hidden', 'false');
     };
+
+    // Bind dropdown entry here (no inline onclick attribute; CSP blocks those).
+    const serverConnBtn = document.getElementById('btn-server-connection');
+    if (serverConnBtn) {
+      serverConnBtn.addEventListener('click', () => {
+        if (typeof window.openServerSettings === 'function') window.openServerSettings();
+      });
+    }
   }
 })();

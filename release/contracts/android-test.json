@@ -8,8 +8,8 @@
   "artifactType": "apk",
   "application": {
     "packageId": "com.songbuddy.app",
-    "versionName": "1.4",
-    "versionCode": 5,
+    "versionName": "1.4.1",
+    "versionCode": 6,
     "minSdk": 26,
     "targetSdk": 37,
     "compileSdk": 37
@@ -80,8 +80,8 @@
     "signingLineage": "testKey",
     "testChannel": "internal-test",
     "previous": {
-      "versionName": "1.3",
-      "versionCode": 4
+      "versionName": "1.4",
+      "versionCode": 5
     },
     "notes": "Internal-test channel: upgrades within this channel require the same com.songbuddy.app applicationId, the same test signing certificate, and a strictly higher versionCode so app data survives. Debug-signed builds are not valid test-channel artifacts and are rejected by the pipeline. This channel's test key lineage is separate from releaseKey and appSigningKey."
   },

@@ -1,6 +1,9 @@
 package com.songbuddy.app;
 
+import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
 
@@ -11,7 +14,28 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(LocalNetworkPlugin.class);
         registerPlugin(PlaybackPlugin.class);
         super.onCreate(savedInstanceState);
+        hardenWebView();
         EdgeToEdge.enable(this);
+    }
+
+    /**
+     * The app is served from Capacitor's http://localhost server, so the WebView
+     * never needs file:// access. Content access stays enabled because the
+     * system file chooser hands content:// URIs to <input type="file"> uploads.
+     */
+    private void hardenWebView() {
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView != null) {
+            WebSettings settings = webView.getSettings();
+            settings.setAllowFileAccess(false);
+            settings.setAllowFileAccessFromFileURLs(false);
+            settings.setAllowUniversalAccessFromFileURLs(false);
+            settings.setGeolocationEnabled(false);
+            settings.setSaveFormData(false);
+        }
+        boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        // Debug builds keep DevTools for local QA; release builds expose no remote inspector.
+        WebView.setWebContentsDebuggingEnabled(debuggable);
     }
 
     @Override

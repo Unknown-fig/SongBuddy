@@ -696,6 +696,12 @@ def validate_toolchain(root: Path) -> tuple[dict, list]:
     return lock, errors
 
 
+def expected_package_version(version_name: str) -> str:
+    """package.json carries a 3-part version; legacy 2-part Android names get a trailing .0."""
+    text = str(version_name or "")
+    return f"{text}.0" if text.count(".") == 1 else text
+
+
 def validate_contract_against_facts(contract: dict, facts: dict, lock: dict) -> tuple[list, list]:
     errors: list = []
     warnings: list = []
@@ -708,7 +714,7 @@ def validate_contract_against_facts(contract: dict, facts: dict, lock: dict) -> 
     if platform == "ios":
         if contract["application"]["bundleId"] != facts["capacitorAppId"]:
             errors.append(f"{cid}: bundleId {contract['application']['bundleId']} != capacitor appId {facts['capacitorAppId']}")
-        expected = f"{bg['versionName']}.0"
+        expected = expected_package_version(bg["versionName"])
         if facts["packageJsonVersion"] != expected:
             errors.append(f"{cid}: package.json version {facts['packageJsonVersion']} != {expected}")
         if contract["status"] == "not-configured":
@@ -735,8 +741,9 @@ def validate_contract_against_facts(contract: dict, facts: dict, lock: dict) -> 
         ckey = {"minSdkVersion": "minSdk", "targetSdkVersion": "targetSdk", "compileSdkVersion": "compileSdk"}[key]
         if bg[key] != app[ckey]:
             errors.append(f"{cid}: {ckey} {app[ckey]} != variables.gradle {bg[key]}")
-    if facts["packageJsonVersion"] != f"{app['versionName']}.0":
-        errors.append(f"{cid}: package.json version {facts['packageJsonVersion']} != {app['versionName']}.0")
+    expected_pkg_version = expected_package_version(app["versionName"])
+    if facts["packageJsonVersion"] != expected_pkg_version:
+        errors.append(f"{cid}: package.json version {facts['packageJsonVersion']} != {expected_pkg_version}")
     if bg.get("releaseHasSigningConfig"):
         errors.append(f"{cid}: release buildType configures signingConfig; builds must stay unsigned and signing must be a separate job")
     if not bg.get("releaseBlockFound"):

@@ -2,10 +2,11 @@
 <html lang="en" data-theme="neumorphic">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com https://www.gstatic.com https://apis.google.com https://accounts.google.com https://songbuddy-0.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: http:; media-src 'self' blob: data: https: http:; connect-src 'self' https: http: wss: ws:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://songbuddy-0.firebaseapp.com https://*.firebaseapp.com https://accounts.google.com https://apis.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>SongBuddy — Premium Music Streaming & Automix Studio</title>
   <meta name="description" content="Stream high-fidelity music ad-free with direct in-memory audio buffering, YouTube Music Automix continuous queue, and synchronized lyrics.">
-  <link rel="stylesheet" href="styles.css?v=81">
+  <link rel="stylesheet" href="styles.css?v=82">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fa2d48'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
 
   <!-- Progressive Web App (PWA) Manifest & Meta Tags -->
@@ -279,7 +280,7 @@
           </button>
           <div class="user-profile-container" id="user-profile-container">
             <button class="user-profile-pill" id="user-profile-pill" title="Account &amp; Cloud Sync" aria-haspopup="true" aria-expanded="false">
-              <img src="/assets/avatar-guest.svg" onerror="this.onerror=null;this.src='/assets/avatar-guest.svg'" alt="User Avatar" class="user-avatar" id="user-avatar">
+              <img src="/assets/avatar-guest.svg" data-fallback-src="/assets/avatar-guest.svg" alt="User Avatar" class="user-avatar" id="user-avatar">
               <span class="user-pill-text">
                 <span class="user-name" id="user-name">Guest</span>
                 <span class="user-local-sub" id="user-local-sub">Sign in to sync</span>
@@ -292,7 +293,7 @@
             <!-- Profile Dropdown Menu -->
             <div class="user-dropdown-menu hidden" id="user-dropdown-menu">
               <div class="dropdown-user-header">
-                <img src="/assets/avatar-guest.svg" onerror="this.onerror=null;this.src='/assets/avatar-guest.svg'" alt="User Avatar" class="dropdown-avatar" id="dropdown-avatar">
+                <img src="/assets/avatar-guest.svg" data-fallback-src="/assets/avatar-guest.svg" alt="User Avatar" class="dropdown-avatar" id="dropdown-avatar">
                 <div class="dropdown-user-info">
                   <span class="dropdown-name" id="dropdown-user-name">Guest Listener</span>
                   <span class="dropdown-email" id="dropdown-user-email">Sign in for cloud backup</span>
@@ -332,7 +333,7 @@
                   </svg>
                   <span>Export Library</span>
                 </button>
-                <button class="dropdown-item" id="btn-server-connection" onclick="window.openServerSettings && window.openServerSettings()">
+                <button class="dropdown-item" id="btn-server-connection">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
                     <rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect>
                     <rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect>
@@ -1187,7 +1188,7 @@
         <!-- Dock User Profile / Settings Popover -->
         <div class="neu-dock-popover hidden" id="dock-user-popover">
           <div class="dock-popover-header">
-            <img src="/assets/avatar-guest.svg" onerror="this.onerror=null;this.src='/assets/avatar-guest.svg'" alt="Avatar" class="dock-popover-avatar" id="dock-popover-avatar">
+            <img src="/assets/avatar-guest.svg" data-fallback-src="/assets/avatar-guest.svg" alt="Avatar" class="dock-popover-avatar" id="dock-popover-avatar">
             <div class="dock-popover-meta">
               <span class="dock-popover-name" id="dock-popover-name">Guest Listener</span>
               <span class="dock-popover-badge" id="dock-popover-badge">Local Only</span>
@@ -1519,7 +1520,7 @@
           <span class="queue-section-label">NOW PLAYING</span>
         </div>
         <div class="queue-now-playing-card" id="queue-now-playing-card">
-          <img id="queue-np-thumb" src="/assets/artists/travis_scott.jpg" alt="Now Playing" class="queue-np-thumb" onerror="this.onerror=null;this.src='/assets/artists/travis_scott.jpg';">
+          <img id="queue-np-thumb" src="/assets/artists/travis_scott.jpg" alt="Now Playing" class="queue-np-thumb" data-fallback-src="/assets/artists/travis_scott.jpg">
           <div class="queue-np-info">
             <span class="queue-np-title" id="queue-np-title">Way Down We Go</span>
             <span class="queue-np-artist" id="queue-np-artist">KALEO</span>
@@ -1728,7 +1729,7 @@
   </div>
   <!-- Mobile Mini-Player Bar (visible only on phone screens via CSS) -->
   <div class="mobile-mini-player hidden" id="mobile-mini-player">
-    <img class="mobile-mini-thumb" id="mobile-mini-thumb" src="/assets/artists/travis_scott.jpg" alt="Now Playing" onerror="this.onerror=null;this.src='/assets/artists/travis_scott.jpg';">
+    <img class="mobile-mini-thumb" id="mobile-mini-thumb" src="/assets/artists/travis_scott.jpg" alt="Now Playing" data-fallback-src="/assets/artists/travis_scott.jpg">
     <div class="mobile-mini-info" id="mobile-mini-info-tap">
       <span class="mobile-mini-title" id="mobile-mini-title">Select a song</span>
       <span class="mobile-mini-artist" id="mobile-mini-artist">SongBuddy Studio</span>
@@ -2016,13 +2017,13 @@
   <!-- YouTube IFrame API loads on demand from app.js (ensureYouTubeDriver) so it never blocks startup -->
 
   <!-- Cross-Platform Native API Bridge -->
-  <script src="api-config.js"></script>
+  <script src="api-config.js?v=82"></script>
 
   <!-- Firebase Auth & Cloud Firestore Sync -->
   <script src="firebase-config.js"></script>
   <script type="module" src="firebase-cloud.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=81"></script>
+  <script src="app.js?v=82"></script>
 </body>
 </html>

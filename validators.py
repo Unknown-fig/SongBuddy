@@ -27,9 +27,18 @@ class LyricsQueryValidator(BaseModel):
     def sanitize_text(cls, v: str) -> str:
         return re.sub(r'[<>"\'\x00-\x1f]', "", v.strip())
 
+EMAIL_PATTERN = re.compile(
+    r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}"
+    r"@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
+)
+
+
 class UserCredentialsValidator(BaseModel):
     username: str = Field(..., min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9_-]+$")
     password: str = Field(..., min_length=8, max_length=128)
+    name: Optional[str] = Field(default=None, max_length=100)
+    email: Optional[str] = Field(default=None, max_length=254)
 
     @field_validator("password")
     @classmethod
@@ -43,6 +52,27 @@ class UserCredentialsValidator(BaseModel):
         if not any(c.isdigit() for c in v):
             raise ValueError("Password must contain at least one number.")
         return v
+
+    @field_validator("name")
+    @classmethod
+    def sanitize_display_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = re.sub(r'[\x00-\x1f\x7f<>"\']', "", v)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        return cleaned or None
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        candidate = v.strip().lower()
+        if not candidate:
+            return None
+        if not EMAIL_PATTERN.match(candidate):
+            raise ValueError("Invalid email address.")
+        return candidate
 
 
 FEEDBACK_ACTIONS = {
