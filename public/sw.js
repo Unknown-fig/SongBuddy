@@ -1,25 +1,26 @@
 /**
  * SongBuddy PWA Service Worker
- * Version: 1.3.0
+ * Version: 1.4.0
  * Provides the offline app shell and asset caching for the web/PWA build.
  * Native shells (Android APK, Electron) do not register this worker; they load
  * bundled assets directly and unregister any older worker on startup.
  */
 
-const CACHE_NAME = 'songbuddy-app-v31';
+const CACHE_NAME = 'songbuddy-app-v32';
 
 // Core static assets to precache on install (query strings match index.html)
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
   '/styles.css',
-  '/styles.css?v=80',
+  '/styles.css?v=81',
   '/api-config.js',
   '/firebase-config.js',
   '/firebase-cloud.js',
   '/app.js',
-  '/app.js?v=80',
+  '/app.js?v=81',
   '/manifest.json',
+  '/assets/avatar-guest.svg',
   '/assets/icons/icon-192.png',
   '/assets/icons/icon-512.png',
   '/assets/icons/icon-maskable-192.png',

@@ -5,10 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>SongBuddy — Premium Music Streaming & Automix Studio</title>
   <meta name="description" content="Stream high-fidelity music ad-free with direct in-memory audio buffering, YouTube Music Automix continuous queue, and synchronized lyrics.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Space+Grotesk:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=80">
+  <link rel="stylesheet" href="styles.css?v=81">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fa2d48'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
 
   <!-- Progressive Web App (PWA) Manifest & Meta Tags -->
@@ -282,7 +279,7 @@
           </button>
           <div class="user-profile-container" id="user-profile-container">
             <button class="user-profile-pill" id="user-profile-pill" title="Account &amp; Cloud Sync" aria-haspopup="true" aria-expanded="false">
-              <img src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80" alt="User Avatar" class="user-avatar" id="user-avatar">
+              <img src="/assets/avatar-guest.svg" onerror="this.onerror=null;this.src='/assets/avatar-guest.svg'" alt="User Avatar" class="user-avatar" id="user-avatar">
               <span class="user-pill-text">
                 <span class="user-name" id="user-name">Guest</span>
                 <span class="user-local-sub" id="user-local-sub">Sign in to sync</span>
@@ -295,7 +292,7 @@
             <!-- Profile Dropdown Menu -->
             <div class="user-dropdown-menu hidden" id="user-dropdown-menu">
               <div class="dropdown-user-header">
-                <img src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80" alt="User Avatar" class="dropdown-avatar" id="dropdown-avatar">
+                <img src="/assets/avatar-guest.svg" onerror="this.onerror=null;this.src='/assets/avatar-guest.svg'" alt="User Avatar" class="dropdown-avatar" id="dropdown-avatar">
                 <div class="dropdown-user-info">
                   <span class="dropdown-name" id="dropdown-user-name">Guest Listener</span>
                   <span class="dropdown-email" id="dropdown-user-email">Sign in for cloud backup</span>
@@ -1190,7 +1187,7 @@
         <!-- Dock User Profile / Settings Popover -->
         <div class="neu-dock-popover hidden" id="dock-user-popover">
           <div class="dock-popover-header">
-            <img src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80" alt="Avatar" class="dock-popover-avatar" id="dock-popover-avatar">
+            <img src="/assets/avatar-guest.svg" onerror="this.onerror=null;this.src='/assets/avatar-guest.svg'" alt="Avatar" class="dock-popover-avatar" id="dock-popover-avatar">
             <div class="dock-popover-meta">
               <span class="dock-popover-name" id="dock-popover-name">Guest Listener</span>
               <span class="dock-popover-badge" id="dock-popover-badge">Local Only</span>
@@ -2016,19 +2013,7 @@
   <input type="file" id="drop-file-input" accept="audio/*,.m3u,.m3u8,.pls,.txt,.json,.csv" multiple style="display:none;">
   <input type="file" id="drop-folder-input" webkitdirectory directory multiple style="display:none;">
 
-  <!-- YouTube IFrame API Ready Bootstrap Hook -->
-  <script>
-    window.__ytApiReadyFired = false;
-    window.onYouTubeIframeAPIReady = function() {
-      window.__ytApiReadyFired = true;
-      if (typeof window.initYouTubeAudioDriver === 'function') {
-        window.initYouTubeAudioDriver();
-      }
-    };
-  </script>
-
-  <!-- YouTube IFrame API -->
-  <script src="https://www.youtube.com/iframe_api"></script>
+  <!-- YouTube IFrame API loads on demand from app.js (ensureYouTubeDriver) so it never blocks startup -->
 
   <!-- Cross-Platform Native API Bridge -->
   <script src="api-config.js"></script>
@@ -2038,6 +2023,6 @@
   <script type="module" src="firebase-cloud.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=80"></script>
+  <script src="app.js?v=81"></script>
 </body>
 </html>

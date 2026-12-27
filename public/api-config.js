@@ -16,7 +16,7 @@
   // URL still takes priority and the runtime falls back here if it is unreachable.
   const HOSTED_BACKEND_URL = 'https://songbuddy-swart.vercel.app';
   const STARTUP_TEST_TIMEOUT_MS = 4500;
-  const APP_BUILD = '1.3.0';
+  const APP_BUILD = '1.4.0';
 
   // Resolves once native bridge startup checks (including any hosted fallback)
   // have settled. app.js awaits this before its first API call so the runtime

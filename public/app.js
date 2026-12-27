@@ -3,8 +3,21 @@
  * Client-side State Manager, Audio Driver & Interactive Player
  */
 
-const APP_BUILD = '1.3.0';
+const APP_BUILD = '1.4.0';
 window.SONGBUDDY_BUILD = APP_BUILD;
+
+const GUEST_AVATAR_SRC = '/assets/avatar-guest.svg';
+
+function setAvatarImage(imgEl, src) {
+  if (!imgEl) return;
+  const fallback = GUEST_AVATAR_SRC;
+  const safe = (typeof src === 'string' && src.trim()) ? src.trim() : fallback;
+  imgEl.onerror = () => {
+    imgEl.onerror = null;
+    imgEl.src = fallback;
+  };
+  imgEl.src = safe;
+}
 
 // ============================================================================
 // State Definition
@@ -234,6 +247,312 @@ function notifyNativePlaybackState(isPlaying, track) {
       body: track.artist,
       icon: track.thumbnail || track.image || ''
     });
+  }
+
+  // Mirror playback state to the Android foreground service / MediaSession.
+  if (!suppressNativeSync) {
+    syncNativePlayback({ playing: !!isPlaying, track: track || state.currentTrack });
+  }
+}
+
+// ============================================================================
+// Native Android Playback Bridge (foreground service, MediaSession, lock screen)
+// ============================================================================
+let nativePlaybackActionListener = null;
+let nativePlaybackStarted = false;
+let nativePlaybackLastSignature = '';
+let nativePlaybackPermissionRequested = false;
+let lastExplicitPauseAt = 0;
+let lastPauseReason = null;
+let suppressNativeSync = false;
+let transportSwitching = false;
+let playTrackSeq = 0;
+
+function getNativePlaybackPlugin() {
+  const cap = window.Capacitor;
+  if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return null;
+  const plugin = cap.Plugins && cap.Plugins.Playback;
+  if (!plugin || typeof plugin.start !== 'function' || typeof plugin.update !== 'function') return null;
+  return plugin;
+}
+
+// Only absolute http(s) artwork URLs can be fetched by the native service. Local
+// assets live inside the WebView's virtual host and resolve to the launcher icon
+// fallback in PlaybackService instead.
+function resolveNativeArtworkUrl(track) {
+  if (!track) return '';
+  const raw = track.thumbnail || track.image || '';
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : '';
+}
+
+function ytPlayerMatchesTrack(track) {
+  if (!ytPlayer || !track) return false;
+  try {
+    if (typeof ytPlayer.getVideoData === 'function') {
+      const info = ytPlayer.getVideoData();
+      if (info && info.video_id) return String(info.video_id) === String(track.id || '');
+    }
+  } catch (e) { /* fall back to transport flag */ }
+  return true;
+}
+
+function audioMatchesTrack(track) {
+  if (!audio || !track || !audio.dataset || !audio.dataset.trackId) return false;
+  return audio.dataset.trackId === String(track.id || '');
+}
+
+function getPlaybackDurationSeconds(track) {
+  if (!track) return 0;
+  let dur = Number(track.duration);
+  if (!Number.isFinite(dur) || dur <= 0) {
+    if (isYTActive && ytDriverReady() && ytPlayerMatchesTrack(track) && typeof ytPlayer.getDuration === 'function') {
+      try { dur = Number(ytPlayer.getDuration()); } catch (e) { dur = 0; }
+    }
+  }
+  if ((!Number.isFinite(dur) || dur <= 0) && audioMatchesTrack(track) && Number.isFinite(audio.duration) && audio.duration > 0) {
+    dur = audio.duration;
+  }
+  return Number.isFinite(dur) && dur > 0 ? dur : 0;
+}
+
+function getPlaybackPositionSeconds(track = state.currentTrack) {
+  if (isYTActive && ytDriverReady() && ytPlayerMatchesTrack(track) && typeof ytPlayer.getCurrentTime === 'function') {
+    try {
+      const cur = Number(ytPlayer.getCurrentTime());
+      if (Number.isFinite(cur) && cur >= 0) return cur;
+    } catch (e) { /* fall through to the audio element */ }
+  }
+  if (audioMatchesTrack(track) && Number.isFinite(audio.currentTime) && audio.currentTime >= 0) return audio.currentTime;
+  return 0;
+}
+
+function buildNativePlaybackPayload(playing, track) {
+  const t = track || {};
+  const durationSec = getPlaybackDurationSeconds(t);
+  const positionSec = getPlaybackPositionSeconds(t);
+  return {
+    title: String(t.title || 'Unknown Title').slice(0, 220),
+    artist: String(t.artist || 'Unknown Artist').slice(0, 220),
+    album: String(t.album || 'SongBuddy Studio').slice(0, 220),
+    artworkUrl: resolveNativeArtworkUrl(t),
+    durationMs: Math.max(0, Math.round(durationSec * 1000)),
+    positionMs: Math.max(0, Math.round(positionSec * 1000)),
+    isPlaying: !!playing
+  };
+}
+
+function refreshNativeNotificationIfGranted() {
+  const plugin = getNativePlaybackPlugin();
+  if (!plugin || typeof plugin.getStatus !== 'function') return;
+  Promise.resolve(plugin.getStatus()).then((status) => {
+    if (status && status.notificationPermission === true && nativePlaybackStarted) {
+      nativePlaybackLastSignature = '';
+      syncNativePlayback({ force: true, playing: state.isPlaying });
+    }
+  }).catch(() => {});
+}
+
+function ensureNativeNotificationPermission() {
+  const plugin = getNativePlaybackPlugin();
+  if (!plugin || typeof plugin.requestNotificationPermission !== 'function') return;
+  if (nativePlaybackPermissionRequested) {
+    // Already prompted once; if the user later enabled notifications in system
+    // settings, refresh the service so the playback notification appears.
+    refreshNativeNotificationIfGranted();
+    return;
+  }
+  nativePlaybackPermissionRequested = true;
+  const ask = () => Promise.resolve(plugin.requestNotificationPermission()).then((res) => {
+    if (res && res.granted) {
+      nativePlaybackLastSignature = '';
+      syncNativePlayback({ force: true, playing: state.isPlaying });
+    }
+  });
+  if (typeof plugin.getStatus === 'function') {
+    Promise.resolve(plugin.getStatus()).then((status) => {
+      if (status && status.notificationPermission === false) return ask();
+      return null;
+    }).catch(ask).catch((err) => console.warn('[Playback] Notification permission request failed:', err));
+  } else {
+    ask().catch((err) => console.warn('[Playback] Notification permission request failed:', err));
+  }
+}
+
+// De-duplicates routine play/pause UI updates by track + playing signature so
+// the native service is only touched when something actually changed.
+function syncNativePlayback({ force = false, positionSec = null, playing = state.isPlaying, track = state.currentTrack } = {}) {
+  const plugin = getNativePlaybackPlugin();
+  if (!plugin) return;
+  if (!track) {
+    stopNativePlayback();
+    return;
+  }
+  const payload = buildNativePlaybackPayload(!!playing, track);
+  if (typeof positionSec === 'number' && Number.isFinite(positionSec)) {
+    payload.positionMs = Math.max(0, Math.round(positionSec * 1000));
+  }
+  const signature = [payload.title, payload.artist, payload.album, payload.artworkUrl, payload.durationMs, payload.isPlaying ? '1' : '0'].join('|');
+  if (!force && signature === nativePlaybackLastSignature) return;
+  if (!nativePlaybackStarted) {
+    if (!payload.isPlaying) return;
+    nativePlaybackStarted = true;
+    nativePlaybackLastSignature = signature;
+    Promise.resolve(plugin.start(payload)).then((status) => {
+      if (status && status.notificationPermission === false) {
+        ensureNativeNotificationPermission();
+      }
+    }).catch((err) => {
+      nativePlaybackStarted = false;
+      nativePlaybackLastSignature = '';
+      console.warn('[Playback] Native start failed:', err);
+    });
+    return;
+  }
+  nativePlaybackLastSignature = signature;
+  Promise.resolve(plugin.update(payload)).catch((err) => {
+    nativePlaybackLastSignature = '';
+    console.warn('[Playback] Native update failed:', err);
+  });
+}
+
+function stopNativePlayback() {
+  const plugin = getNativePlaybackPlugin();
+  nativePlaybackStarted = false;
+  nativePlaybackLastSignature = '';
+  if (!plugin || typeof plugin.stop !== 'function') return;
+  Promise.resolve(plugin.stop({})).catch((err) => console.warn('[Playback] Native stop failed:', err));
+}
+
+async function resumePlayback(source = 'user') {
+  lastPauseReason = null;
+  if (!state.currentTrack) {
+    if (state.featuredTracks.length > 0) {
+      await playTrack(state.featuredTracks[0]);
+    } else if (HERO_SLIDES[0]) {
+      await playTrack(HERO_SLIDES[0]);
+    }
+    return;
+  }
+  const track = state.currentTrack;
+  if (isYTActive && ytDriverReady()) {
+    let pState = -1;
+    try { pState = ytPlayer.getPlayerState(); } catch (e) { pState = -1; }
+    if (pState === 1 || pState === 2 || pState === 3) {
+      try { ytPlayer.playVideo(); } catch (e) { console.debug('YT resume warning:', e); }
+      state.isPlaying = true;
+      updatePlayPauseIcons(true);
+      startYTProgressTracker();
+      return;
+    }
+    const cur = getPlaybackPositionSeconds();
+    await playTrack(track, { startRadio: false, resumeAt: cur > 0.5 ? cur : 0 });
+    return;
+  }
+  const hasLoadedAudio = !!(audio && audio.src && audio.src !== window.location.href
+    && audio.dataset && audio.dataset.trackId === String(track.id || ''));
+  if (hasLoadedAudio) {
+    try {
+      await audio.play();
+      state.isPlaying = true;
+      updatePlayPauseIcons(true);
+      return;
+    } catch (err) {
+      console.warn('[Playback] Resume failed; re-routing through playTrack:', err);
+    }
+  }
+  await playTrack(track, { startRadio: false });
+}
+
+function pausePlayback(reason = 'user') {
+  lastPauseReason = reason || 'user';
+  lastExplicitPauseAt = Date.now();
+  // Invalidate any in-flight playTrack/stream load so it cannot resume on its own
+  // after the user paused (including pause from the notification / lock screen).
+  playTrackSeq++;
+  cancelPendingAutoSkip();
+  clearYTFallback();
+  transportSwitching = false;
+  if (isYTActive && ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
+    try { ytPlayer.pauseVideo(); } catch (e) { console.debug('YT pause warning:', e); }
+  }
+  if (audio && !audio.paused) {
+    try { audio.pause(); } catch (e) { console.debug('Audio pause warning:', e); }
+  }
+  state.isPlaying = false;
+  stopYTProgressTracker();
+  if ('mediaSession' in navigator) {
+    try { navigator.mediaSession.playbackState = 'paused'; } catch (e) { /* ignore */ }
+  }
+  updatePlayPauseIcons(false);
+}
+
+function handleNativePlaybackAction(event) {
+  const payload = event && typeof event === 'object' ? event : {};
+  const action = payload.action;
+  const rawPos = Number(payload.positionMs);
+  const positionMs = Number.isFinite(rawPos) && rawPos >= 0 ? rawPos : null;
+  if (!action) return;
+  switch (action) {
+    case 'play':
+      resumePlayback('native').catch((err) => console.warn('[Playback] Native play failed:', err));
+      break;
+    case 'pause':
+      pausePlayback('native');
+      break;
+    case 'next':
+      lastPauseReason = null;
+      playNextTrack(true);
+      break;
+    case 'prev':
+      lastPauseReason = null;
+      playPrevTrack();
+      break;
+    case 'stop':
+      stopCurrentPlayback({ clearTrack: false });
+      break;
+    case 'seek':
+      if (positionMs !== null) seekPlayerTo(positionMs / 1000);
+      break;
+    case 'screen_off':
+      if (state.screenOffPlayback) {
+        if (state.isPlaying) enableBackgroundAudioSession();
+      } else if (state.isPlaying) {
+        pausePlayback('screen_off_off');
+      }
+      break;
+    case 'screen_on':
+      updateScreenOffUI();
+      break;
+    case 'noisy':
+      if (state.isPlaying) {
+        pausePlayback('noisy');
+      } else {
+        lastPauseReason = 'noisy';
+        lastExplicitPauseAt = Date.now();
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+function setupNativePlayback() {
+  if (nativePlaybackActionListener) return;
+  const plugin = getNativePlaybackPlugin();
+  if (!plugin || typeof plugin.addListener !== 'function') return;
+  try {
+    const handle = plugin.addListener('action', handleNativePlaybackAction);
+    nativePlaybackActionListener = handle || true;
+    if (handle && typeof handle.catch === 'function') {
+      handle.catch((err) => {
+        nativePlaybackActionListener = null;
+        console.warn('[Playback] Native listener failed:', err);
+      });
+    }
+  } catch (err) {
+    console.warn('[Playback] Native listener setup failed:', err);
   }
 }
 
@@ -653,6 +972,139 @@ function scheduleAutoSkipAfterFailure() {
 }
 
 // YouTube Official Player Audio Driver (100% Genuine Songs, No IP Blocks, Zero Buffer Lag)
+let ytApiScriptRequested = false;
+let ytDriverWaiters = [];
+let ytDriverNeedsReset = false;
+
+function resolveYtDriverWaiters(ready) {
+  const waiters = ytDriverWaiters;
+  ytDriverWaiters = [];
+  for (const done of waiters) {
+    try { done(!!ready); } catch (err) { console.debug('YT waiter warning:', err); }
+  }
+}
+
+// A YT.Player constructed while the embed network was blocked stays a stub
+// (no loadVideoById). Reset that stub so the next attempt gets a fresh iframe.
+function resetYouTubeDriverStub() {
+  if (!ytPlayer || ytDriverReady()) return;
+  try {
+    if (typeof ytPlayer.destroy === 'function') ytPlayer.destroy();
+  } catch (err) { console.debug('YT stub destroy warning:', err); }
+  ytPlayer = null;
+  ytReady = false;
+  isYTActive = false;
+  const playerEl = $('yt-audio-player');
+  if (playerEl) {
+    const fresh = document.createElement('div');
+    fresh.id = 'yt-audio-player';
+    try {
+      playerEl.replaceWith(fresh);
+    } catch (err) {
+      playerEl.innerHTML = '';
+    }
+  }
+}
+
+function ensureYouTubeApiScript() {
+  if (window.YT && window.YT.Player) return;
+  if (ytApiScriptRequested) return;
+  ytApiScriptRequested = true;
+  try {
+    const script = document.createElement('script');
+    script.src = 'https://www.youtube.com/iframe_api';
+    script.async = true;
+    script.dataset.songbuddyYtApi = '1';
+    script.onerror = () => {
+      ytApiScriptRequested = false;
+      try { script.remove(); } catch (err) { console.debug('YT script remove warning:', err); }
+      console.warn('[Playback] YouTube IFrame API script failed to load.');
+      resolveYtDriverWaiters(false);
+    };
+    document.head.appendChild(script);
+  } catch (err) {
+    ytApiScriptRequested = false;
+    console.warn('[Playback] YouTube IFrame API injection failed:', err);
+    resolveYtDriverWaiters(false);
+  }
+}
+
+// Loads the YouTube IFrame API on demand and waits (bounded) for a usable
+// player driver. Startup never waits on third-party scripts; playTrack awaits
+// this only when a YouTube-backed track is actually requested. A warm-up call
+// may resolve false without failing a real playback attempt.
+function ensureYouTubeDriver(timeoutMs = 4500, { warmup = false } = {}) {
+  if (ytDriverReady()) return Promise.resolve(true);
+  if (ytPlayer && ytDriverNeedsReset) {
+    resetYouTubeDriverStub();
+    ytDriverNeedsReset = false;
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(!!ok && ytDriverReady());
+    };
+    const timer = setTimeout(() => {
+      if (!ytDriverReady()) ytDriverNeedsReset = true;
+      if (!warmup) console.info('[Playback] YouTube driver did not become ready in time.');
+      done(false);
+    }, Math.max(500, timeoutMs));
+    ytDriverWaiters.push(done);
+    ensureYouTubeApiScript();
+    if (window.YT && window.YT.Player) {
+      initYouTubeAudioDriver();
+    }
+  });
+}
+
+function scheduleYouTubeWarmup() {
+  const run = () => {
+    if (document.visibilityState === 'hidden') return;
+    if (navigator.onLine === false) return;
+    if (ytDriverReady()) return;
+    ensureYouTubeDriver(6000, { warmup: true }).catch(() => {});
+  };
+  if ('requestIdleCallback' in window) {
+    requestIdleCallback(() => setTimeout(run, 900), { timeout: 2500 });
+  } else {
+    setTimeout(run, 900);
+  }
+}
+
+function scheduleDeferredWebFonts() {
+  if (document.getElementById('songbuddy-webfonts')) return;
+  const inject = () => {
+    if (document.getElementById('songbuddy-webfonts')) return;
+    try {
+      const preconnect = document.createElement('link');
+      preconnect.rel = 'preconnect';
+      preconnect.href = 'https://fonts.googleapis.com';
+      const preconnectStatic = document.createElement('link');
+      preconnectStatic.rel = 'preconnect';
+      preconnectStatic.href = 'https://fonts.gstatic.com';
+      preconnectStatic.crossOrigin = 'anonymous';
+      const sheet = document.createElement('link');
+      sheet.id = 'songbuddy-webfonts';
+      sheet.rel = 'stylesheet';
+      sheet.href = 'https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Space+Grotesk:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap';
+      sheet.media = 'print';
+      sheet.onload = () => { sheet.media = 'all'; };
+      document.head.append(preconnect, preconnectStatic, sheet);
+      setTimeout(() => { sheet.media = 'all'; }, 3000);
+    } catch (err) {
+      console.debug('Deferred webfont injection warning:', err);
+    }
+  };
+  if ('requestIdleCallback' in window) {
+    requestIdleCallback(inject, { timeout: 3000 });
+  } else {
+    setTimeout(inject, 1200);
+  }
+}
+
 function initYouTubeAudioDriver() {
   // One player instance per page. If the embed never handshakes, the instance
   // stays a stub and playback routes through /api/stream instead.
@@ -684,6 +1136,7 @@ function initYouTubeAudioDriver() {
     });
   } catch (err) {
     console.warn('[YT.Player init warning]:', err);
+    resolveYtDriverWaiters(false);
   }
 }
 window.initYouTubeAudioDriver = initYouTubeAudioDriver;
@@ -697,6 +1150,8 @@ if (window.__ytApiReadyFired || (window.YT && window.YT.Player)) {
 
 function onYTPlayerReady() {
   ytReady = true;
+  ytDriverNeedsReset = false;
+  resolveYtDriverWaiters(true);
   if (ytPlayer && typeof ytPlayer.setVolume === 'function') {
     ytPlayer.setVolume(state.volume * 100);
   }
@@ -718,8 +1173,10 @@ function onYTPlayerStateChange(event) {
   // keeps it from advancing the queue or overwriting stream progress.
   if (streamFallbackActive) return;
   if (event.data === 1) {
+    lastPauseReason = null;
     state.isPlaying = true;
     updatePlayPauseIcons(true);
+    syncNativePlayback({ force: true, playing: true });
     startYTProgressTracker();
     clearYTFallback();
     resetPlaybackFailures();
@@ -727,12 +1184,16 @@ function onYTPlayerStateChange(event) {
     if (state.currentTrack) updateMediaSession(state.currentTrack);
   } else if (event.data === 2) {
     // If paused because screen was locked / turned off, and screen-off playback is enabled:
-    if (document.hidden && state.isPlaying && state.screenOffPlayback) {
+    // A pause requested by the user, the notification, a disconnected headset, or
+    // the screen-off toggle being OFF sets the pause-reason guard so this handler
+    // never auto-resumes it.
+    const explicitPauseRecently = !!lastPauseReason && (Date.now() - lastExplicitPauseAt < 2500);
+    if (document.hidden && state.isPlaying && state.screenOffPlayback && !explicitPauseRecently) {
       console.log('[SongBuddy] Screen turned off. Keeping audio active in background...');
       enableBackgroundAudioSession();
       if (ytPlayer && typeof ytPlayer.playVideo === 'function') {
         setTimeout(() => {
-          if (state.isPlaying) {
+          if (state.isPlaying && !(lastPauseReason && (Date.now() - lastExplicitPauseAt < 2500))) {
             try { ytPlayer.playVideo(); } catch (e) { console.debug('Playback trigger error:', e); }
           }
         }, 80);
@@ -751,6 +1212,9 @@ function onYTPlayerStateChange(event) {
     }
   } else if (event.data === 0) {
     stopYTProgressTracker();
+    // stopVideo() during an explicit stop/pause also reports state 0; only a
+    // natural end while still playing should advance the queue.
+    if (!state.isPlaying) return;
     if (state.isRepeat) {
       if (ytPlayer && typeof ytPlayer.seekTo === 'function') {
         ytPlayer.seekTo(0, true);
@@ -767,7 +1231,7 @@ async function onYTPlayerError(e) {
   // 2, 5, 100, 101 and 150 all mean the same thing for this app: the frame will
   // not deliver this track. The backend stream is not subject to embed policy,
   // so go there instead of hunting for another embeddable copy.
-  if (!state.currentTrack || streamFallbackActive) return;
+  if (!state.currentTrack || streamFallbackActive || !state.isPlaying) return;
   showToastNotification(`Streaming "${state.currentTrack.title}"...`, 2500);
   await playViaAudioStream(state.currentTrack, 0);
 }
@@ -840,7 +1304,7 @@ function armYTFallback(track, resumeAt) {
     : 0;
   ytFallbackTimer = setTimeout(() => {
     ytFallbackTimer = null;
-    if (!state.currentTrack || state.currentTrack.id !== track.id) return;
+    if (!state.currentTrack || state.currentTrack.id !== track.id || !state.isPlaying) return;
     const frameTime = (ytPlayer && typeof ytPlayer.getCurrentTime === 'function')
       ? (ytPlayer.getCurrentTime() || 0)
       : 0;
@@ -853,6 +1317,7 @@ function armYTFallback(track, resumeAt) {
 // Backend stream path: /api/stream serves ranged audio bytes, so it works even
 // when the YouTube embed is blocked, restricted or still warming up.
 async function playViaAudioStream(track, resumeAt = 0) {
+  const requestId = playTrackSeq;
   clearYTFallback();
   isYTActive = false;
   streamFallbackActive = true;
@@ -863,22 +1328,33 @@ async function playViaAudioStream(track, resumeAt = 0) {
   }
   if (!audio) return;
   const streamUrl = track.streamUrl || apiUrl(`/api/stream?id=${encodeURIComponent(track.id)}`);
-  try { audio.pause(); } catch (pauseErr) { console.debug('Audio pause warning:', pauseErr); }
-  audio.src = streamUrl;
-  audio.load();
-  if (resumeAt > 0) {
-    const applyResume = () => {
-      try { audio.currentTime = resumeAt; } catch (seekErr) { console.debug('Resume seek warning:', seekErr); }
-    };
-    if (audio.readyState >= 1) applyResume();
-    else audio.addEventListener('loadedmetadata', applyResume, { once: true });
-  }
+  transportSwitching = true;
   try {
+    try { audio.pause(); } catch (pauseErr) { console.debug('Audio pause warning:', pauseErr); }
+    audio.src = streamUrl;
+    audio.dataset.trackId = String(track.id || '');
+    audio.load();
+    if (resumeAt > 0) {
+      const applyResume = () => {
+        try { audio.currentTime = resumeAt; } catch (seekErr) { console.debug('Resume seek warning:', seekErr); }
+      };
+      if (audio.readyState >= 1) applyResume();
+      else audio.addEventListener('loadedmetadata', applyResume, { once: true });
+    }
     await audio.play();
+    // A newer track, pause, or stop superseded this load while it was pending.
+    if (requestId !== playTrackSeq || !state.isPlaying) return;
     state.isPlaying = true;
     updatePlayPauseIcons(true);
+    syncNativePlayback({ force: true, playing: true, track });
   } catch (err) {
+    // A pause/stop/newer request invalidated this load; never auto-skip for it.
+    if (requestId !== playTrackSeq) return;
     console.warn('[Audio play exception]:', err);
+    if (err && err.name === 'AbortError') {
+      // A newer play request or a user pause interrupted this load; not a failure.
+      return;
+    }
     updatePlayPauseIcons(false);
     state.isPlaying = false;
     if (err && err.name === 'NotAllowedError') {
@@ -887,21 +1363,29 @@ async function playViaAudioStream(track, resumeAt = 0) {
       showToastNotification('Tap play to start audio playback.', 2800);
       return;
     }
-    if (audio.error) {
-      // The media element's error event owns failure handling / auto-skip.
-      return;
-    }
+    // The media element's error event may already have counted this failure;
+    // scheduleAutoSkipAfterFailure de-duplicates by track + time window.
     scheduleAutoSkipAfterFailure();
+  } finally {
+    if (requestId === playTrackSeq) transportSwitching = false;
   }
 }
 
 function seekPlayerTo(seconds) {
+  const cur = Number(seconds);
+  if (!Number.isFinite(cur)) return;
+  const duration = getPlaybackDurationSeconds(state.currentTrack)
+    || (audio && Number.isFinite(audio.duration) ? audio.duration : 0);
+  const max = duration > 0 ? duration : 24 * 60 * 60;
+  const target = Math.min(Math.max(cur, 0), max);
   if (isYTActive && ytPlayer && typeof ytPlayer.seekTo === 'function') {
-    ytPlayer.seekTo(seconds, true);
+    ytPlayer.seekTo(target, true);
   }
-  if (audio && !isNaN(audio.duration) && audio.duration > 0) {
-    audio.currentTime = seconds;
+  if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+    try { audio.currentTime = Math.min(target, audio.duration); } catch (seekErr) { console.debug('Seek warning:', seekErr); }
   }
+  updateProgressUI(target, duration);
+  syncNativePlayback({ force: true, positionSec: target });
 }
 
 // ============================================================================
@@ -911,7 +1395,7 @@ const DEFAULT_USER = {
   id: 'usr_dave_cooper',
   name: 'Dave Cooper',
   email: 'dave@songbuddy.studio',
-  avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80',
+  avatar: GUEST_AVATAR_SRC,
   plan: 'Hi-Fi Studio VIP'
 };
 
@@ -919,7 +1403,7 @@ const SPOTIFY_USER = {
   id: 'usr_spotify_alex',
   name: 'Alex Rivera (Spotify)',
   email: 'alex.rivera@spotify.com',
-  avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&auto=format&fit=crop&q=80',
+  avatar: GUEST_AVATAR_SRC,
   plan: 'Spotify Premium Hi-Fi'
 };
 
@@ -927,7 +1411,7 @@ const GOOGLE_USER = {
   id: 'usr_google_dave',
   name: 'Dave Cooper (Google)',
   email: 'dave.cooper@gmail.com',
-  avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=100&auto=format&fit=crop&q=80',
+  avatar: GUEST_AVATAR_SRC,
   plan: 'Google Hi-Fi Member'
 };
 
@@ -940,14 +1424,14 @@ function checkAuthState() {
 
   if (user) {
     if ($('user-name')) $('user-name').textContent = user.name;
-    if ($('user-avatar')) $('user-avatar').src = user.avatar;
+    setAvatarImage($('user-avatar'), user.avatar);
     if ($('user-local-sub')) {
       $('user-local-sub').textContent = 'Cloud Synced';
       $('user-local-sub').classList.remove('hidden');
     }
     if ($('dropdown-user-name')) $('dropdown-user-name').textContent = user.name;
     if ($('dropdown-user-email')) $('dropdown-user-email').textContent = user.email;
-    if ($('dropdown-avatar')) $('dropdown-avatar').src = user.avatar;
+    setAvatarImage($('dropdown-avatar'), user.avatar);
     if ($('dropdown-badge')) $('dropdown-badge').textContent = 'Cloud Synced';
     if ($('guest-storage-note')) $('guest-storage-note').classList.add('hidden');
     if ($('btn-sync-cloud')) $('btn-sync-cloud').classList.remove('hidden');
@@ -956,7 +1440,8 @@ function checkAuthState() {
     if ($('made-for-user-heading')) $('made-for-user-heading').textContent = user.name ? `Made for ${user.name}` : 'Made for You';
   } else {
     if ($('user-name')) $('user-name').textContent = 'Guest';
-    if ($('user-avatar')) $('user-avatar').src = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80';
+    setAvatarImage($('user-avatar'), GUEST_AVATAR_SRC);
+    setAvatarImage($('dropdown-avatar'), GUEST_AVATAR_SRC);
     if ($('user-local-sub')) {
       $('user-local-sub').textContent = 'Sign in to sync';
       $('user-local-sub').classList.remove('hidden');
@@ -1098,6 +1583,10 @@ function openAuthModal(returnFocusEl = null) {
   const overlay = $('auth-overlay');
   if (overlay) {
     openAccessibleModal(overlay, $('auth-input-email') || $('btn-close-auth-overlay'), returnFocusEl);
+  }
+  // Firebase SDK chunks load lazily on first auth interaction instead of on startup.
+  if (window.SongBuddyCloud && typeof window.SongBuddyCloud.init === 'function') {
+    Promise.resolve(window.SongBuddyCloud.init()).catch(() => {});
   }
 }
 
@@ -1504,16 +1993,26 @@ async function initApp() {
   });
   setupAudioListeners();
   setupMediaSession();
+  setupNativePlayback();
   updateScreenOffUI();
   initPWA();
 
-  if (window.__ytApiReadyFired || (window.YT && window.YT.Player)) {
-    initYouTubeAudioDriver();
-  }
+  scheduleDeferredWebFonts();
+  scheduleYouTubeWarmup();
 
   // Seed session anti-repetition memory from recent history
   if (Array.isArray(state.history)) {
     state.history.forEach(t => markTrackAsPlayed(t));
+  }
+
+  // Mobile opens on Home (Explore) first — the Now Playing tab is always a
+  // deliberate tap away (dock Player button or the mini-player bar). Applied
+  // before any network wait so the phone never flashes the desktop grid on launch.
+  if (isMobileTabLayout()) {
+    document.body.classList.add('mobile-tab-explore');
+    document.body.classList.remove('dock-popover-open');
+    switchView('home');
+    updateDockActive('dock-btn-home');
   }
 
   // Let the native bridge finish its startup health check / hosted fallback
@@ -1535,15 +2034,6 @@ async function initApp() {
   renderLikedTracks();
 
   updateQueueBadge();
-
-  // Mobile opens on Home (Explore) first — the Now Playing tab is always a
-  // deliberate tap away (dock Player button or the mini-player bar).
-  if (isMobileTabLayout()) {
-    document.body.classList.add('mobile-tab-explore');
-    document.body.classList.remove('dock-popover-open');
-    switchView('home');
-    updateDockActive('dock-btn-home');
-  }
 
   // Rotate Hero slide every 10 seconds if not currently playing
   setInterval(() => {
@@ -3225,6 +3715,7 @@ function renderQueueDrawer() {
 // ============================================================================
 async function playTrack(track, options = { startRadio: true }) {
   if (!track || !track.id) return;
+  const requestId = ++playTrackSeq;
   // A manual or queued play decision supersedes any pending failure auto-skip.
   cancelPendingAutoSkip();
   if (recommendedTracksById.has(String(track.id))) {
@@ -3278,6 +3769,8 @@ async function playTrack(track, options = { startRadio: true }) {
       console.warn('[Online query resolution error]:', err);
     }
   }
+  // A newer play/pause decision landed while an online-query track was resolving.
+  if (requestId !== playTrackSeq) return;
 
   const resumeAt = (options && typeof options.resumeAt === 'number' && options.resumeAt > 0)
     ? options.resumeAt
@@ -3312,26 +3805,37 @@ async function playTrack(track, options = { startRadio: true }) {
 
   // Handle local user audio files directly with native engine
   if (track.isLocal || (track.id && String(track.id).startsWith('local-'))) {
+    clearYTFallback();
     isYTActive = false;
+    streamFallbackActive = true;
     stopYTProgressTracker();
     if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
     updatePlayerUI(track);
     updateMediaSession(track);
-    audio.src = track.streamUrl;
-    audio.load();
-    if (resumeAt > 0) {
-      const applyLocalResume = () => {
-        try { audio.currentTime = resumeAt; } catch (seekErr) { console.debug('Local resume seek warning:', seekErr); }
-      };
-      if (audio.readyState >= 1) applyLocalResume();
-      else audio.addEventListener('loadedmetadata', applyLocalResume, { once: true });
-    }
+    syncNativePlayback({ playing: true, track, positionSec: resumeAt });
+    transportSwitching = true;
     try {
+      audio.pause();
+      audio.src = track.streamUrl;
+      audio.dataset.trackId = String(track.id || '');
+      audio.load();
+      if (resumeAt > 0) {
+        const applyLocalResume = () => {
+          try { audio.currentTime = resumeAt; } catch (seekErr) { console.debug('Local resume seek warning:', seekErr); }
+        };
+        if (audio.readyState >= 1) applyLocalResume();
+        else audio.addEventListener('loadedmetadata', applyLocalResume, { once: true });
+      }
       await audio.play();
+      if (requestId !== playTrackSeq) return;
+      state.isPlaying = true;
       updatePlayPauseIcons(true);
     } catch (err) {
       console.warn('[Local audio playback error]:', err);
+      state.isPlaying = false;
       updatePlayPauseIcons(false);
+    } finally {
+      transportSwitching = false;
     }
     return;
   }
@@ -3347,8 +3851,15 @@ async function playTrack(track, options = { startRadio: true }) {
   // transport methods, and every guard below has to agree on that.
   const wantsYouTube = !!(track.id && (!track.streamUrl || track.id.length === 11));
 
+  // Mirror the play intent immediately so the foreground service / notification
+  // appears on tap even if the YouTube driver still has to load.
+  syncNativePlayback({ playing: true, track, positionSec: resumeAt });
+
   if (wantsYouTube && !ytDriverReady()) {
-    initYouTubeAudioDriver();
+    await ensureYouTubeDriver(4500);
+    // A newer play/pause decision landed while the driver was loading.
+    if (requestId !== playTrackSeq) return;
+    if (state.currentTrack !== track || !state.isPlaying) return;
   }
 
   if (wantsYouTube && ytDriverReady()) {
@@ -3372,6 +3883,7 @@ async function playTrack(track, options = { startRadio: true }) {
     ytPlayer.playVideo();
     state.isPlaying = true;
     updatePlayPauseIcons(true);
+    syncNativePlayback({ force: true, playing: true, track, positionSec: resumeAt });
     startYTProgressTracker();
     // If the frame never reaches PLAYING, the watchdog swaps to the stream.
     armYTFallback(track, resumeAt);
@@ -3582,44 +4094,25 @@ function togglePlayPause() {
     return;
   }
 
+  let ytPlaying = false;
   if (isYTActive && ytPlayer && typeof ytPlayer.getPlayerState === 'function') {
-    const pState = ytPlayer.getPlayerState();
-    if (pState === 1) { // 1 = PLAYING
-      ytPlayer.pauseVideo();
-      state.isPlaying = false;
-      updatePlayPauseIcons(false);
-      stopYTProgressTracker();
-    } else {
-      ytPlayer.playVideo();
-      state.isPlaying = true;
-      updatePlayPauseIcons(true);
-      startYTProgressTracker();
-    }
-    return;
+    try { ytPlaying = ytPlayer.getPlayerState() === 1; } catch (e) { ytPlaying = false; }
   }
+  const audioPlaying = !!(audio && !isYTActive && !audio.paused);
+  const effectivelyPlaying = !!state.isPlaying || ytPlaying || audioPlaying;
 
-  if (!audio.src || audio.src === '' || audio.src === window.location.href || !audio.src.includes(encodeURIComponent(state.currentTrack.id))) {
-    const keepRadio = !state.radioQueue || state.radioQueue.length < 12;
-    playTrack(state.currentTrack, { startRadio: keepRadio, append: true });
-    return;
-  }
-
-  if (audio.paused) {
-    audio.play().then(() => {
-      state.isPlaying = true;
-      updatePlayPauseIcons(true);
-    }).catch(err => {
-      console.warn('[Audio play retry via playTrack]:', err);
-      playTrack(state.currentTrack);
-    });
+  if (effectivelyPlaying) {
+    pausePlayback('toggle');
   } else {
-    audio.pause();
-    state.isPlaying = false;
-    updatePlayPauseIcons(false);
+    resumePlayback('toggle').catch((err) => console.warn('[Playback] Toggle resume failed:', err));
   }
 }
 
 function stopCurrentPlayback({ clearTrack = false } = {}) {
+  playTrackSeq++;
+  cancelPendingAutoSkip();
+  clearYTFallback();
+  transportSwitching = false;
   if (audio) {
     try {
       audio.pause();
@@ -3642,6 +4135,8 @@ function stopCurrentPlayback({ clearTrack = false } = {}) {
     stopBackgroundAudioSession();
   }
 
+  lastPauseReason = 'stop';
+  lastExplicitPauseAt = Date.now();
   state.isPlaying = false;
   state.resumeAt = 0;
 
@@ -3665,7 +4160,14 @@ function stopCurrentPlayback({ clearTrack = false } = {}) {
     if ($('mobile-mini-progress')) $('mobile-mini-progress').style.width = '0%';
   }
 
-  updatePlayPauseIcons(false);
+  const prevSuppress = suppressNativeSync;
+  suppressNativeSync = true;
+  try {
+    updatePlayPauseIcons(false);
+  } finally {
+    suppressNativeSync = prevSuppress;
+  }
+  stopNativePlayback();
 }
 
 function playNextTrack(isManual = false) {
@@ -4346,7 +4848,7 @@ function updateDockActive(activeId) {
   });
 }
 
-const GUEST_POPOVER_AVATAR = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80';
+const GUEST_POPOVER_AVATAR = GUEST_AVATAR_SRC;
 
 function updateDockPopoverUser() {
   const user = state.user;
@@ -4356,12 +4858,12 @@ function updateDockPopoverUser() {
   const accountLabel = $('dock-action-account-label');
   if (user) {
     if (nameEl) nameEl.textContent = user.name || 'Listener';
-    if (avatarEl && user.avatar) avatarEl.src = user.avatar;
+    setAvatarImage(avatarEl, user.avatar || GUEST_POPOVER_AVATAR);
     if (badgeEl) badgeEl.textContent = user.plan || 'Cloud Synced';
     if (accountLabel) accountLabel.textContent = 'Account / Switch';
   } else {
     if (nameEl) nameEl.textContent = 'Guest Listener';
-    if (avatarEl) avatarEl.src = GUEST_POPOVER_AVATAR;
+    setAvatarImage(avatarEl, GUEST_POPOVER_AVATAR);
     if (badgeEl) badgeEl.textContent = 'Local Only';
     if (accountLabel) accountLabel.textContent = 'Sign In / Cloud Sync';
   }
@@ -5969,6 +6471,10 @@ const SILENT_AUDIO_DATA = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAE
 
 function enableBackgroundAudioSession() {
   if (!state.screenOffPlayback) return;
+  // Native Android builds keep the process alive with a mediaPlayback foreground
+  // service and a partial wake lock, so the silent WebAudio loop is not needed
+  // there (and could fight the real player for audio focus).
+  if (getNativePlaybackPlugin()) return;
   let bgKeeper = $('bg-audio-keeper');
   if (!bgKeeper) {
     bgKeeper = document.createElement('audio');
@@ -6026,6 +6532,9 @@ function toggleScreenOffMode() {
     showToastNotification('Screen-Off Playback: ON (Audio continues when display is locked)');
   } else {
     stopBackgroundAudioSession();
+    if (document.visibilityState === 'hidden' && state.isPlaying) {
+      pausePlayback('screen_off_off');
+    }
     showToastNotification('Screen-Off Playback: OFF (Music pauses on lock)');
   }
 }
@@ -6044,8 +6553,10 @@ function updateScreenOffUI() {
 
 function setupMediaSession() {
   if ('mediaSession' in navigator) {
-    navigator.mediaSession.setActionHandler('play', () => togglePlayPause());
-    navigator.mediaSession.setActionHandler('pause', () => togglePlayPause());
+    navigator.mediaSession.setActionHandler('play', () => {
+      resumePlayback('media_session').catch((err) => console.debug('MediaSession play warning:', err));
+    });
+    navigator.mediaSession.setActionHandler('pause', () => pausePlayback('media_session'));
     navigator.mediaSession.setActionHandler('previoustrack', () => playPrevTrack());
     navigator.mediaSession.setActionHandler('nexttrack', () => playNextTrack(true));
     try {
@@ -6065,7 +6576,7 @@ function setupMediaSession() {
         seekPlayerTo(cur + skip);
       });
       navigator.mediaSession.setActionHandler('stop', () => {
-        togglePlayPause();
+        stopCurrentPlayback({ clearTrack: false });
       });
     } catch (e) {
       console.debug('MediaSession action handler setup warning:', e);
@@ -6143,16 +6654,24 @@ function setupAudioListeners() {
   });
 
   audio.addEventListener('play', () => {
-    if (!isYTActive) updatePlayPauseIcons(true);
+    if (isYTActive) return;
+    // Ignore stale events from a superseded source (track changed / stopped).
+    if (!audio.dataset.trackId || !state.currentTrack || audio.dataset.trackId !== String(state.currentTrack.id || '')) return;
+    state.isPlaying = true;
+    updatePlayPauseIcons(true);
   });
   audio.addEventListener('playing', () => {
     if (isYTActive) return;
+    if (!audio.dataset.trackId || !state.currentTrack || audio.dataset.trackId !== String(state.currentTrack.id || '')) return;
     state.isPlaying = true;
     resetPlaybackFailures();
     updatePlayPauseIcons(true);
   });
   audio.addEventListener('pause', () => {
-    if (!isYTActive) updatePlayPauseIcons(false);
+    if (!isYTActive && !transportSwitching && audio.paused) {
+      state.isPlaying = false;
+      updatePlayPauseIcons(false);
+    }
     saveNowPlayingToStorage();
   });
   window.addEventListener('pagehide', () => {
@@ -6163,6 +6682,9 @@ function setupAudioListeners() {
   });
   audio.addEventListener('error', () => {
     if (isYTActive) return;
+    // Paused or stopped by the user: a late load error must not auto-skip or
+    // restart playback behind their back.
+    if (!state.isPlaying) return;
     if (streamFallbackActive) {
       // The backend stream was a deliberate choice; booting back to the frame
       // that already failed would just loop between two dead transports.
@@ -7163,7 +7685,8 @@ function setupEventListeners() {
         enableBackgroundAudioSession();
         if (isYTActive && ytPlayer && typeof ytPlayer.playVideo === 'function') {
           setTimeout(() => {
-            if (state.isPlaying) {
+            const explicitPause = lastPauseReason && (Date.now() - lastExplicitPauseAt < 2500);
+            if (state.isPlaying && state.screenOffPlayback && !explicitPause) {
               try { ytPlayer.playVideo(); } catch (e) { console.debug('Playback trigger error:', e); }
             }
           }, 80);
@@ -7171,6 +7694,8 @@ function setupEventListeners() {
         if ('mediaSession' in navigator) {
           navigator.mediaSession.playbackState = 'playing';
         }
+      } else if (state.isPlaying && !state.screenOffPlayback) {
+        pausePlayback('screen_off_off');
       }
     } else {
       if (state.isPlaying) {
@@ -7180,6 +7705,8 @@ function setupEventListeners() {
           requestScreenWakeLock();
         }
       }
+      // User may have granted notification permission in system settings while away.
+      if (nativePlaybackStarted) refreshNativeNotificationIfGranted();
     }
   });
 

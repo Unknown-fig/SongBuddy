@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="SongBuddy listener avatar">
+  <rect width="128" height="128" rx="64" fill="#f6f1e6"/>
+  <circle cx="64" cy="46" r="22" fill="#0b0b12"/>
+  <path d="M20 122c3-27 20-43 44-43s41 16 44 43z" fill="#0b0b12"/>
+  <circle cx="98" cy="28" r="12" fill="#e11d48"/>
+  <circle cx="98" cy="28" r="4.5" fill="#c8f536"/>
+</svg>

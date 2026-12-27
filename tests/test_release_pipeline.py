@@ -167,7 +167,14 @@ def test_permission_lists_must_be_consistent(contracts):
 def test_expected_permissions_match_manifest_and_permitted_list(contracts):
     facts = C.repo_facts(ROOT)
     lock = K.read_json(ROOT / "release/toolchain.lock.json")
-    assert facts["manifestPermissions"] == ["android.permission.ACCESS_LOCAL_NETWORK", "android.permission.INTERNET"]
+    assert facts["manifestPermissions"] == [
+        "android.permission.ACCESS_LOCAL_NETWORK",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.INTERNET",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.WAKE_LOCK",
+    ]
     assert facts["manifestAutoVerifyAppLinks"] is False
     for name in ("android-play", "android-direct", "android-test"):
         errors, _ = C.validate_contract_against_facts(contracts[name], facts, lock)
@@ -325,34 +332,36 @@ def test_upgrade_non_play_requires_same_application_and_certificate_with_higher_
     prev_contract = _clone(contracts["android-direct"])
     prev_contract["signing"]["identity"].update({"sha256": VALID_CERT_A, "provisioningStatus": "provisioned"})
     cand_contract = _clone(prev_contract)
-    cand_contract["application"]["versionCode"] = prev_contract["application"]["versionCode"] + 1
-    prev_rcpt = _receipt(prev_contract, 4, VALID_CERT_A)
-    cand_rcpt = _receipt(cand_contract, 5, VALID_CERT_A)
+    prev_code = prev_contract["application"]["versionCode"]
+    cand_code = prev_code + 1
+    cand_contract["application"]["versionCode"] = cand_code
+    prev_rcpt = _receipt(prev_contract, prev_code, VALID_CERT_A)
+    cand_rcpt = _receipt(cand_contract, cand_code, VALID_CERT_A)
 
     ok = C.evaluate_upgrade(prev_rcpt, cand_rcpt, prev_contract, cand_contract)
     assert ok["compatible"] is True and ok["errors"] == []
     assert ok["lineage"] == "releaseKey"
 
-    bad_cert = C.evaluate_upgrade(prev_rcpt, _receipt(cand_contract, 5, VALID_CERT_B), prev_contract, cand_contract)
+    bad_cert = C.evaluate_upgrade(prev_rcpt, _receipt(cand_contract, cand_code, VALID_CERT_B), prev_contract, cand_contract)
     assert bad_cert["compatible"] is False
     assert any("signing certificate changed" in e for e in bad_cert["errors"])
 
-    bad_version = C.evaluate_upgrade(prev_rcpt, _receipt(cand_contract, 4, VALID_CERT_A), prev_contract, cand_contract)
+    bad_version = C.evaluate_upgrade(prev_rcpt, _receipt(cand_contract, prev_code, VALID_CERT_A), prev_contract, cand_contract)
     assert bad_version["compatible"] is False
     assert any("must be greater" in e for e in bad_version["errors"])
 
-    bad_pkg = C.evaluate_upgrade(prev_rcpt, _receipt(cand_contract, 5, VALID_CERT_A, package="com.songbuddy.other"), prev_contract, cand_contract)
+    bad_pkg = C.evaluate_upgrade(prev_rcpt, _receipt(cand_contract, cand_code, VALID_CERT_A, package="com.songbuddy.other"), prev_contract, cand_contract)
     assert bad_pkg["compatible"] is False
     assert any("applicationId changed" in e for e in bad_pkg["errors"])
 
     test_contract = _clone(cand_contract)
     test_contract["channel"] = "internal-test"
     test_contract["signing"]["identity"]["role"] = "testKey"
-    mixed = C.evaluate_upgrade(prev_rcpt, _receipt(test_contract, 5, VALID_CERT_A), prev_contract, test_contract)
+    mixed = C.evaluate_upgrade(prev_rcpt, _receipt(test_contract, cand_code, VALID_CERT_A), prev_contract, test_contract)
     assert mixed["compatible"] is False
     assert any("one channel/lineage" in e for e in mixed["errors"])
 
-    debug = C.evaluate_upgrade(prev_rcpt, _receipt(cand_contract, 5, VALID_CERT_A, debug=True), prev_contract, cand_contract)
+    debug = C.evaluate_upgrade(prev_rcpt, _receipt(cand_contract, cand_code, VALID_CERT_A, debug=True), prev_contract, cand_contract)
     assert debug["compatible"] is False
     assert any("not explicitly non-debug" in e for e in debug["errors"])
 
@@ -362,11 +371,13 @@ def test_upgrade_play_uses_app_signing_key_not_upload_key(contracts):
     prev_contract["signing"]["identity"].update({"sha256": VALID_CERT_A, "provisioningStatus": "provisioned"})
     prev_contract["signing"]["relatedIdentities"]["appSigningKey"].update({"sha256": "a" * 64, "provisioningStatus": "provisioned"})
     cand_contract = _clone(prev_contract)
-    cand_contract["application"]["versionCode"] = 5
+    prev_code = prev_contract["application"]["versionCode"]
+    cand_code = prev_code + 1
+    cand_contract["application"]["versionCode"] = cand_code
     cand_contract["signing"]["identity"]["sha256"] = VALID_CERT_B  # upload key reset in Play Console
 
-    prev_rcpt = _receipt(prev_contract, 4, VALID_CERT_A)
-    cand_rcpt = _receipt(cand_contract, 5, VALID_CERT_B)
+    prev_rcpt = _receipt(prev_contract, prev_code, VALID_CERT_A)
+    cand_rcpt = _receipt(cand_contract, cand_code, VALID_CERT_B)
     ok = C.evaluate_upgrade(prev_rcpt, cand_rcpt, prev_contract, cand_contract)
     assert ok["compatible"] is True, ok["errors"]
     assert any("upload-key signatures differ" in w for w in ok["warnings"])

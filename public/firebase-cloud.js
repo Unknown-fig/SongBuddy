@@ -15,6 +15,13 @@ let _db = null;
 let _sdk = null;
 let _currentUser = null;
 const _authListeners = new Set();
+const LOCAL_AVATAR_FALLBACK = '/assets/avatar-guest.svg';
+
+function markCloudReady() {
+  try {
+    window.dispatchEvent(new CustomEvent('songbuddy:cloud-ready'));
+  } catch (_) {}
+}
 
 function getConfig() {
   const cfg = window.SONGBUDDY_FIREBASE_CONFIG;
@@ -36,7 +43,7 @@ function mapUser(fbUser) {
     uid: fbUser.uid,
     name: fbUser.displayName || fallbackName,
     email,
-    avatar: fbUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80',
+    avatar: fbUser.photoURL || LOCAL_AVATAR_FALLBACK,
     plan: 'Cloud Synced',
     provider: fbUser.providerData?.[0]?.providerId || 'password'
   };
@@ -61,6 +68,7 @@ async function ensureInitialized() {
         if (typeof adapter.onAuthStateChanged === 'function') {
           adapter.onAuthStateChanged((u) => notifyAuthListeners(mapUser(u)));
         }
+        markCloudReady();
         return { adapter };
       });
     }
@@ -94,6 +102,7 @@ async function ensureInitialized() {
         notifyAuthListeners(mapUser(fbUser));
       });
 
+      markCloudReady();
       return { app, auth, db, sdk: _sdk };
     })().catch((err) => {
       _initPromise = null;
@@ -181,6 +190,10 @@ async function sendMagicLink(email) {
 
 async function completeMagicLinkIfPresent() {
   if (!isConfigured()) return null;
+  // Only load the Firebase SDK at startup when this page load is a magic-link
+  // callback; normal launches stay free of third-party auth scripts.
+  const params = new URLSearchParams(window.location.search || '');
+  if (params.get('mode') !== 'signIn' || !params.get('oobCode')) return null;
   const ctx = await ensureInitialized();
   if (ctx.adapter || !_sdk?.authMod?.isSignInWithEmailLink) return null;
   if (!_sdk.authMod.isSignInWithEmailLink(_auth, window.location.href)) return null;
@@ -266,6 +279,3 @@ window.SongBuddyCloud = {
   formatAuthError,
   getCurrentUser: () => _currentUser
 };
-
-window.SongBuddyCloud.init();
-window.dispatchEvent(new CustomEvent('songbuddy:cloud-ready'));

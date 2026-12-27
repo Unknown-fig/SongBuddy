@@ -8,8 +8,8 @@
   "artifactType": "apk",
   "application": {
     "packageId": "com.songbuddy.app",
-    "versionName": "1.3",
-    "versionCode": 4,
+    "versionName": "1.4",
+    "versionCode": 5,
     "minSdk": 26,
     "targetSdk": 37,
     "compileSdk": 37
@@ -57,14 +57,22 @@
   "permissions": {
     "expectedDeclared": [
       "android.permission.INTERNET",
-      "android.permission.ACCESS_LOCAL_NETWORK"
+      "android.permission.ACCESS_LOCAL_NETWORK",
+      "android.permission.FOREGROUND_SERVICE",
+      "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+      "android.permission.POST_NOTIFICATIONS",
+      "android.permission.WAKE_LOCK"
     ],
     "permitted": [
       "android.permission.INTERNET",
       "android.permission.ACCESS_LOCAL_NETWORK",
+      "android.permission.FOREGROUND_SERVICE",
+      "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+      "android.permission.POST_NOTIFICATIONS",
+      "android.permission.WAKE_LOCK",
       "com.songbuddy.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
     ],
-    "rationale": "INTERNET for streaming/search; ACCESS_LOCAL_NETWORK for Android 17+ LAN server access. DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION is the signature-level permission auto-added by androidx.core for non-exported dynamic receivers."
+    "rationale": "INTERNET for streaming/search; ACCESS_LOCAL_NETWORK for Android 17+ LAN server access; FOREGROUND_SERVICE and FOREGROUND_SERVICE_MEDIA_PLAYBACK for the screen-off mediaPlayback foreground service; POST_NOTIFICATIONS for the MediaStyle playback notification (Android 13+); WAKE_LOCK to keep the CPU alive while audio plays with the screen off. DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION is the signature-level permission auto-added by androidx.core for non-exported dynamic receivers."
   },
   "upgradeContract": {
     "applicationIdStable": true,
@@ -72,8 +80,8 @@
     "signingLineage": "testKey",
     "testChannel": "internal-test",
     "previous": {
-      "versionName": "1.2",
-      "versionCode": 3
+      "versionName": "1.3",
+      "versionCode": 4
     },
     "notes": "Internal-test channel: upgrades within this channel require the same com.songbuddy.app applicationId, the same test signing certificate, and a strictly higher versionCode so app data survives. Debug-signed builds are not valid test-channel artifacts and are rejected by the pipeline. This channel's test key lineage is separate from releaseKey and appSigningKey."
   },

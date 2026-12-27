@@ -273,8 +273,12 @@ def main(argv=None) -> int:
         # Positive path: test APK + Play AAB, verify, gate, handoff
         # ------------------------------------------------------------------
         work, contracts, _prov = make_workspace(base, "main", templates, cert_shas, unsigned_sources, template_provenance)
-        receipt_rel = "out/receipts/android-test-1.3-4.receipt.json"
-        signed_rel = "out/signed/android-test-1.3-4.apk"
+        test_app = templates["android-test"]["application"]
+        test_base = f"android-test-{test_app['versionName']}-{test_app['versionCode']}"
+        play_app = templates["android-play"]["application"]
+        play_base = f"android-play-{play_app['versionName']}-{play_app['versionCode']}"
+        receipt_rel = f"out/receipts/{test_base}.receipt.json"
+        signed_rel = f"out/signed/{test_base}.apk"
 
         p = cli("sign", "--root", work, "--contract", "release/contracts/android-test.json", "--out", "out", cwd=work, env=env, expect=0)
         record("positive: test APK signed and verified", "signed and verified" in p.stdout)
@@ -298,27 +302,27 @@ def main(argv=None) -> int:
         record("verify re-checks exact APK", "verify: OK" in p.stdout and test_sha in p.stdout)
 
         p = cli("sign", "--root", work, "--contract", "release/contracts/android-play.json", "--out", "out", cwd=work, env=env, expect=0)
-        aab_receipt_path = work / "out/receipts/android-play-1.3-4.receipt.json"
-        aab_signed = work / "out/signed/android-play-1.3-4.aab"
+        aab_receipt_path = work / f"out/receipts/{play_base}.receipt.json"
+        aab_signed = work / f"out/signed/{play_base}.aab"
         aab_rcpt = K.read_json(aab_receipt_path)
         record("Play AAB signed with upload key and JAR-verified", aab_signed.is_file() and aab_rcpt["signing"]["jarVerified"] is True and aab_rcpt["signing"]["role"] == "uploadKey" and aab_rcpt["signing"]["certificateSha256"] == upload_sha)
         record("Play app signing key recorded separately from upload key", aab_rcpt["relatedIdentities"]["appSigningKey"]["sha256"] == "a" * 64 and aab_rcpt["relatedIdentities"]["appSigningKey"]["sha256"] != upload_sha and aab_rcpt["relatedIdentities"]["appSigningKey"]["owner"] == "Google Play App Signing")
         aab_unsigned_sha = _prov["artifacts"]["aab"]["sha256"]
         record("signed AAB bytes differ from unsigned (independent signing op)", aab_rcpt["artifact"]["sha256"] != aab_unsigned_sha)
         record("ephemeral workspace removed after AAB signing", ephemeral_clean())
-        p = cli("verify", "--root", work, "--receipt", "out/receipts/android-play-1.3-4.receipt.json", cwd=work, env=env, expect=0)
+        p = cli("verify", "--root", work, "--receipt", f"out/receipts/{play_base}.receipt.json", cwd=work, env=env, expect=0)
         record("verify re-checks exact AAB", "jarVerified=True" in p.stdout and upload_sha in p.stdout)
 
         # Unauthorized distribution actions must stop before any handoff.
         g_upload = cli("gate", "--root", work, "--contract", "release/contracts/android-test.json", "--out", "out", "--action", "upload", cwd=work, env=env, expect=2)
-        record("gate denies unauthorized upload", "not authorized" in g_upload.stderr and not (work / "out/gates/android-test-1.3-4.gate.json").exists())
+        record("gate denies unauthorized upload", "not authorized" in g_upload.stderr and not (work / f"out/gates/{test_base}.gate.json").exists())
         g_test = cli("gate", "--root", work, "--contract", "release/contracts/android-test.json", "--out", "out", "--action", "test-distribution", cwd=work, env=env, expect=2)
         record("gate denies unauthorized testing distribution", "not authorized" in g_test.stderr)
         g_pub = cli("gate", "--root", work, "--contract", "release/contracts/android-test.json", "--out", "out", "--action", "public-release", cwd=work, env=env, expect=2)
         record("gate denies unauthorized public release", "not authorized" in g_pub.stderr)
 
         p = cli("gate", "--root", work, "--contract", "release/contracts/android-test.json", "--out", "out", "--action", "prepare", cwd=work, env=env, expect=0)
-        gate_path = work / "out/gates/android-test-1.3-4.gate.json"
+        gate_path = work / f"out/gates/{test_base}.gate.json"
         gate_rcpt = K.read_json(gate_path)
         record("gate allows prepare and records exact artifact", "ALLOWED action=prepare" in p.stdout and gate_rcpt["decision"] == "allowed" and gate_rcpt["artifact"]["sha256"] == artifact_sha_before)
         gate_sha1 = K.sha256_file(gate_path)
@@ -326,7 +330,7 @@ def main(argv=None) -> int:
         record("re-running gate reuses identical decision", K.sha256_file(gate_path) == gate_sha1)
 
         p = cli("handoff", "--root", work, "--contract", "release/contracts/android-test.json", "--out", "out", cwd=work, env=env, expect=0)
-        handoff_path = work / "out/handoff/android-test-1.3-4.handoff.json"
+        handoff_path = work / f"out/handoff/{test_base}.handoff.json"
         handoff = K.read_json(handoff_path)
         record("handoff records exact artifact + receipt and pending submission", handoff["status"] == "pending-submission" and handoff["artifact"]["sha256"] == artifact_sha_before and handoff["receipt"]["sha256"] == receipt_sha_before and handoff["submission"]["status"] == "pending" and handoff["submission"]["performed"] == [])
         record("handoff did not rebuild or modify artifact", K.sha256_file(signed_apk) == artifact_sha_before and K.sha256_file(receipt_path) == receipt_sha_before)
@@ -365,7 +369,7 @@ def main(argv=None) -> int:
         bad_aab = bytearray(original_aab)
         bad_aab[len(bad_aab) // 2] ^= 0xFF
         aab_signed.write_bytes(bytes(bad_aab))
-        p = cli("verify", "--root", work, "--receipt", "out/receipts/android-play-1.3-4.receipt.json", cwd=work, env=env, expect=2)
+        p = cli("verify", "--root", work, "--receipt", f"out/receipts/{play_base}.receipt.json", cwd=work, env=env, expect=2)
         record("tampered AAB rejected by verify", p.returncode == 2)
         aab_signed.write_bytes(original_aab)
 
