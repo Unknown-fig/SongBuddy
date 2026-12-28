@@ -61,3 +61,4 @@ brag-output-*/
 
 # Mobile release pipeline outputs (unsigned, signed artifacts, receipts, handoff)
 release/out/
+.env*

@@ -39,3 +39,9 @@ node_modules
 /dist-desktop
 /firebase.json
 /firestore.rules
+
+# Android app, release pipeline, and agent planning (never part of the web deployment)
+/mobile
+/release
+/loop-stack
+/.agents
