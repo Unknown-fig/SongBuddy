@@ -3,7 +3,7 @@
  * Client-side State Manager, Audio Driver & Interactive Player
  */
 
-const APP_BUILD = '1.4.1';
+const APP_BUILD = '1.4.2';
 window.SONGBUDDY_BUILD = APP_BUILD;
 
 const GUEST_AVATAR_SRC = '/assets/avatar-guest.svg';
@@ -114,6 +114,7 @@ const state = {
   featuredTracks: [],
   trendingOffline: false,
   likedTracks: sanitizeTrackArray(safeParseStorageJSON('songbuddy_liked_tracks', [])),
+  listeningStats: null,
   volume: (() => {
     const v = parseFloat(localStorage.getItem('songbuddy_volume') || '0.8');
     return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.8;
@@ -465,6 +466,7 @@ async function resumePlayback(source = 'user') {
     if (pState === 1 || pState === 2 || pState === 3) {
       try { ytPlayer.playVideo(); } catch (e) { console.debug('YT resume warning:', e); }
       state.isPlaying = true;
+      markListeningPlaybackStart();
       updatePlayPauseIcons(true);
       startYTProgressTracker();
       return;
@@ -479,6 +481,7 @@ async function resumePlayback(source = 'user') {
     try {
       await audio.play();
       state.isPlaying = true;
+      markListeningPlaybackStart();
       updatePlayPauseIcons(true);
       return;
     } catch (err) {
@@ -489,6 +492,7 @@ async function resumePlayback(source = 'user') {
 }
 
 function pausePlayback(reason = 'user') {
+  flushListeningStats();
   lastPauseReason = reason || 'user';
   lastExplicitPauseAt = Date.now();
   // Invalidate any in-flight playTrack/stream load so it cannot resume on its own
@@ -1203,6 +1207,7 @@ function onYTPlayerStateChange(event) {
   if (event.data === 1) {
     lastPauseReason = null;
     state.isPlaying = true;
+    markListeningPlaybackStart();
     updatePlayPauseIcons(true);
     syncNativePlayback({ force: true, playing: true });
     startYTProgressTracker();
@@ -1231,6 +1236,7 @@ function onYTPlayerStateChange(event) {
       }
       return;
     }
+    flushListeningStats();
     state.isPlaying = false;
     updatePlayPauseIcons(false);
     stopYTProgressTracker();
@@ -1239,11 +1245,13 @@ function onYTPlayerStateChange(event) {
       navigator.mediaSession.playbackState = 'paused';
     }
   } else if (event.data === 0) {
+    flushListeningStats();
     stopYTProgressTracker();
     // stopVideo() during an explicit stop/pause also reports state 0; only a
     // natural end while still playing should advance the queue.
     if (!state.isPlaying) return;
     if (state.isRepeat) {
+      resetListeningPlaySession();
       if (ytPlayer && typeof ytPlayer.seekTo === 'function') {
         ytPlayer.seekTo(0, true);
         ytPlayer.playVideo();
@@ -1547,6 +1555,15 @@ function resolveFallbackReturnFocus(overlay, prev) {
     case 'server-settings-modal':
       candidates.push($('user-profile-pill'), $('dock-btn-user'), $('search-input'));
       break;
+    case 'stats-modal':
+      candidates.push($('btn-menu-stats'), $('dock-action-stats'), $('user-profile-pill'), $('dock-btn-user'), $('search-input'));
+      break;
+    case 'bluetooth-modal':
+      candidates.push($('btn-menu-bluetooth'), $('dock-action-bluetooth'), $('user-profile-pill'), $('dock-btn-user'), $('search-input'));
+      break;
+    case 'app-update-modal':
+      candidates.push($('btn-menu-updates'), $('dock-action-updates'), $('user-profile-pill'), $('dock-btn-user'), $('search-input'));
+      break;
     default:
       break;
   }
@@ -1584,7 +1601,16 @@ function openAccessibleModal(overlay, initialFocusEl, fallbackReturnEl = null) {
   overlay.classList.remove('hidden');
   overlay.setAttribute('aria-hidden', 'false');
   if (initialFocusEl && typeof initialFocusEl.focus === 'function') {
-    requestAnimationFrame(() => initialFocusEl.focus({ preventScroll: true }));
+    // Focus synchronously so assistive tech and keyboard users land inside the
+    // dialog immediately; rAF is only a fallback if the element cannot focus yet.
+    initialFocusEl.focus({ preventScroll: true });
+    if (document.activeElement !== initialFocusEl) {
+      requestAnimationFrame(() => {
+        if (!overlay.classList.contains('hidden') && overlay.contains(initialFocusEl)) {
+          initialFocusEl.focus({ preventScroll: true });
+        }
+      });
+    }
   }
 }
 
@@ -1741,7 +1767,6 @@ async function hydrateFromCloud(user) {
       if (state.activeView === 'library') renderLibraryHistory();
       renderSidebarPlaylists();
       renderPersonalizedHomeFeed();
-      if (typeof refreshWrappedSummary === 'function') refreshWrappedSummary();
 
       const localHadExtra =
         mergedLiked.length > (remote.likedTracks?.length || 0) ||
@@ -2014,6 +2039,10 @@ async function initApp() {
 
   // Attach event listeners safely
   setupEventListeners();
+  initListeningStats();
+  initStatsFeature();
+  initBluetoothFeature();
+  initAppUpdateFeature();
   setupVisualViewportFit();
   syncMobileSearchEntry();
   window.addEventListener('resize', () => {
@@ -3814,6 +3843,7 @@ async function playTrack(track, options = { startRadio: true }) {
     : (typeof state.resumeAt === 'number' && state.resumeAt > 0 && state.currentTrack && track.id === state.currentTrack.id ? state.resumeAt : 0);
   state.resumeAt = 0;
 
+  beginListeningSession(track);
   state.currentTrack = track;
   state.isPlaying = true;
   lastPlaybackSnapshotAt = Date.now();
@@ -3834,7 +3864,6 @@ async function playTrack(track, options = { startRadio: true }) {
     console.debug('History persistence warning:', e);
   }
   scheduleCloudSync();
-  if (typeof refreshWrappedSummary === 'function') refreshWrappedSummary();
 
   // Mark as played in current session tracker
   markTrackAsPlayed(track);
@@ -4146,6 +4175,8 @@ function togglePlayPause() {
 }
 
 function stopCurrentPlayback({ clearTrack = false } = {}) {
+  flushListeningStats();
+  resetListeningSession();
   playTrackSeq++;
   cancelPendingAutoSkip();
   clearYTFallback();
@@ -5089,7 +5120,6 @@ function toggleLike(track) {
 
   localStorage.setItem('songbuddy_liked_tracks', JSON.stringify(state.likedTracks));
   scheduleCloudSync();
-  if (typeof refreshWrappedSummary === 'function') refreshWrappedSummary();
   renderLikedTracks();
   renderPersonalizedHomeFeed();
   trackRecsEvent(willLike ? 'like' : 'unlike', track, 'player');
@@ -6681,7 +6711,9 @@ function setupAudioListeners() {
 
   audio.addEventListener('ended', () => {
     if (!isYTActive) {
+      flushListeningStats();
       if (state.isRepeat) {
+        resetListeningPlaySession();
         audio.currentTime = 0;
         audio.play();
       } else {
@@ -6695,16 +6727,19 @@ function setupAudioListeners() {
     // Ignore stale events from a superseded source (track changed / stopped).
     if (!audio.dataset.trackId || !state.currentTrack || audio.dataset.trackId !== String(state.currentTrack.id || '')) return;
     state.isPlaying = true;
+    markListeningPlaybackStart();
     updatePlayPauseIcons(true);
   });
   audio.addEventListener('playing', () => {
     if (isYTActive) return;
     if (!audio.dataset.trackId || !state.currentTrack || audio.dataset.trackId !== String(state.currentTrack.id || '')) return;
     state.isPlaying = true;
+    markListeningPlaybackStart();
     resetPlaybackFailures();
     updatePlayPauseIcons(true);
   });
   audio.addEventListener('pause', () => {
+    if (!isYTActive) flushListeningStats();
     if (!isYTActive && !transportSwitching && audio.paused) {
       state.isPlaying = false;
       updatePlayPauseIcons(false);
@@ -6712,6 +6747,7 @@ function setupAudioListeners() {
     saveNowPlayingToStorage();
   });
   window.addEventListener('pagehide', () => {
+    flushListeningStats();
     if (state.isPlaying) {
       saveNowPlayingToStorage();
       saveRadioQueueToStorage();
@@ -7589,9 +7625,7 @@ function setupEventListeners() {
   document.querySelectorAll('.mq-pill[data-mq-view]').forEach(pill => {
     pill.addEventListener('click', () => {
       const targetView = pill.dataset.mqView;
-      if (targetView === 'wrapped') {
-        openWrappedStoryModal(pill);
-      } else if (targetView) {
+      if (targetView) {
         handleNavigationClick(targetView);
       }
     });
@@ -7947,13 +7981,12 @@ function setupEventListeners() {
     switchView('library');
   });
 
-  initWrappedStory();
   if (typeof initSpotifyFeatureUpgrades === 'function') initSpotifyFeatureUpgrades();
 
   // Wrap api-config.js server settings modal open/close for accessible focus management & Escape
-  if (typeof window.openServerSettings === 'function' && !window.openServerSettings.__accessibleWrapped) {
+  if (typeof window.openServerSettings === 'function' && !window.openServerSettings.__accessibleServerSettings) {
     const origOpenServerSettings = window.openServerSettings;
-    const wrappedOpenServerSettings = function (...args) {
+    const accessibleOpenServerSettings = function (...args) {
       const modal = $('server-settings-modal');
       if (modal && !modal.classList.contains('active')) {
         saveModalReturnFocus(modal);
@@ -7970,8 +8003,8 @@ function setupEventListeners() {
       }
       return res;
     };
-    wrappedOpenServerSettings.__accessibleWrapped = true;
-    window.openServerSettings = wrappedOpenServerSettings;
+    accessibleOpenServerSettings.__accessibleServerSettings = true;
+    window.openServerSettings = accessibleOpenServerSettings;
 
     const serverModal = $('server-settings-modal');
     $('close-server-modal-btn')?.addEventListener('click', () => {
@@ -8158,308 +8191,2102 @@ window.songBuddyControls = {
   closeDockPopover: () => toggleDockUserPopover(true),
   closeAuthModal: () => closeAuthModal(),
   closeCinema: () => closeCinemaAmbilight(),
+  closeStatsModal: () => closeStatsModal(),
+  closeBluetoothModal: () => closeBluetoothModal(),
+  closeAppUpdateModal: () => closeAppUpdateModal(),
   goHomeTab: () => goHomeTab()
 };
 
-// Start application when DOM is ready
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initApp);
-} else {
-  initApp();
+// ============================================================================
+// Listening Stats: real played seconds tracker + Profile > Stats modal
+// ============================================================================
+const LISTENING_STATS_STORAGE_KEY = 'songbuddy_listening_stats';
+const LISTENING_STATS_MAX_TRACKS = 5000;
+
+const listeningTracker = {
+  sessionKey: '',
+  sessionTrack: null,
+  sessionSeconds: 0,
+  playCounted: false,
+  lastTickAt: 0,
+  active: false
+};
+let listeningStatsInterval = null;
+let listeningStatsVisibilityBound = false;
+
+function createEmptyListeningStats() {
+  return { totalSeconds: 0, totalPlays: 0, tracks: {} };
+}
+
+function sanitizeListeningTrackEntry(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const seconds = Number(raw.seconds);
+  const plays = Number(raw.plays);
+  const lastPlayedAt = Number(raw.lastPlayedAt);
+  const id = raw.id !== undefined && raw.id !== null ? String(raw.id).slice(0, 128) : '';
+  const title = raw.title !== undefined && raw.title !== null ? String(raw.title).slice(0, 300) : '';
+  const artist = raw.artist !== undefined && raw.artist !== null ? String(raw.artist).slice(0, 300) : '';
+  const thumbnail = typeof raw.thumbnail === 'string' ? raw.thumbnail.slice(0, 1000) : '';
+  if (!title && !id && !(Number.isFinite(seconds) && seconds > 0)) return null;
+  return {
+    id,
+    title: title || 'Unknown Title',
+    artist: artist || 'Unknown Artist',
+    thumbnail,
+    seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : 0,
+    plays: Number.isFinite(plays) && plays > 0 ? Math.floor(plays) : 0,
+    lastPlayedAt: Number.isFinite(lastPlayedAt) && lastPlayedAt > 0 ? lastPlayedAt : 0
+  };
+}
+
+function loadListeningStats() {
+  const stats = createEmptyListeningStats();
+  let raw = null;
+  try {
+    raw = JSON.parse(localStorage.getItem(LISTENING_STATS_STORAGE_KEY) || 'null');
+  } catch (e) {
+    raw = null;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return stats;
+  const totalSeconds = Number(raw.totalSeconds);
+  const totalPlays = Number(raw.totalPlays);
+  stats.totalSeconds = Number.isFinite(totalSeconds) && totalSeconds > 0 ? totalSeconds : 0;
+  stats.totalPlays = Number.isFinite(totalPlays) && totalPlays > 0 ? Math.floor(totalPlays) : 0;
+  const rawTracks = raw.tracks && typeof raw.tracks === 'object' && !Array.isArray(raw.tracks) ? raw.tracks : {};
+  Object.keys(rawTracks).slice(0, LISTENING_STATS_MAX_TRACKS).forEach((key) => {
+    const entry = sanitizeListeningTrackEntry(rawTracks[key]);
+    if (entry) stats.tracks[String(key)] = entry;
+  });
+  return stats;
+}
+
+function ensureListeningStatsShape() {
+  if (!state.listeningStats || typeof state.listeningStats !== 'object' || Array.isArray(state.listeningStats)) {
+    state.listeningStats = loadListeningStats();
+  }
+  const stats = state.listeningStats;
+  if (!Number.isFinite(Number(stats.totalSeconds)) || stats.totalSeconds < 0) stats.totalSeconds = 0;
+  if (!Number.isFinite(Number(stats.totalPlays)) || stats.totalPlays < 0) stats.totalPlays = 0;
+  if (!stats.tracks || typeof stats.tracks !== 'object' || Array.isArray(stats.tracks)) stats.tracks = {};
+  return stats;
+}
+
+function persistListeningStats(force = false) {
+  if (!state.listeningStats) return;
+  const now = Date.now();
+  if (!force && listeningTracker.lastPersistAt && (now - listeningTracker.lastPersistAt) < 3000) return;
+  listeningTracker.lastPersistAt = now;
+  try {
+    localStorage.setItem(LISTENING_STATS_STORAGE_KEY, JSON.stringify(state.listeningStats));
+  } catch (e) {
+    console.debug('[ListeningStats] Persistence warning:', e);
+  }
+}
+
+function getListeningTrackKey(track) {
+  if (!track || typeof track !== 'object') return '';
+  const id = track.id !== undefined && track.id !== null ? String(track.id).trim() : '';
+  if (id) return `id:${id.slice(0, 160)}`;
+  const title = (track.title !== undefined && track.title !== null ? String(track.title) : 'Unknown Title').trim().toLowerCase();
+  const artist = (track.artist !== undefined && track.artist !== null ? String(track.artist) : 'Unknown Artist').trim().toLowerCase();
+  return `ta:${title.slice(0, 200)}|${artist.slice(0, 200)}`;
+}
+
+function getListeningTrackSnapshot(track) {
+  if (!track || typeof track !== 'object') return null;
+  const rawId = track.id !== undefined && track.id !== null ? String(track.id) : '';
+  const rawTitle = track.title !== undefined && track.title !== null && String(track.title).trim() !== '' ? String(track.title) : 'Unknown Title';
+  const rawArtist = track.artist !== undefined && track.artist !== null && String(track.artist).trim() !== '' ? String(track.artist) : 'Unknown Artist';
+  const rawThumb = (typeof track.thumbnail === 'string' && track.thumbnail)
+    ? track.thumbnail
+    : ((typeof track.image === 'string' && track.image) ? track.image : '');
+  return {
+    id: rawId,
+    title: rawTitle,
+    artist: rawArtist,
+    thumbnail: rawThumb
+  };
+}
+
+function isListeningTransportPlaying() {
+  if (!state.isPlaying || !state.currentTrack) return false;
+  const track = state.currentTrack;
+  if (isYTActive && ytPlayer && ytDriverReady() && ytPlayerMatchesTrack(track)) {
+    try {
+      return ytPlayer.getPlayerState() === 1;
+    } catch (e) {
+      return false;
+    }
+  }
+  if (!isYTActive && audio && audioMatchesTrack(track) && !audio.paused && !audio.ended && audio.readyState >= 2) {
+    return true;
+  }
+  return false;
+}
+
+function pruneListeningStatsIfNeeded(stats) {
+  const keys = Object.keys(stats.tracks);
+  if (keys.length <= LISTENING_STATS_MAX_TRACKS) return;
+  keys.sort((a, b) => {
+    const ea = stats.tracks[a];
+    const eb = stats.tracks[b];
+    return (Number(ea.lastPlayedAt) || 0) - (Number(eb.lastPlayedAt) || 0);
+  });
+  const removeCount = keys.length - LISTENING_STATS_MAX_TRACKS;
+  for (let i = 0; i < removeCount; i++) {
+    delete stats.tracks[keys[i]];
+  }
+}
+
+function accrueListeningDelta(now) {
+  if (!listeningTracker.active || !listeningTracker.sessionKey || !listeningTracker.sessionTrack) return;
+  const last = listeningTracker.lastTickAt;
+  listeningTracker.lastTickAt = now;
+  if (!last || now <= last) return;
+  const maxDelta = document.hidden ? 15 : 5;
+  let delta = (now - last) / 1000;
+  if (delta > maxDelta) delta = maxDelta;
+  if (!(delta > 0)) return;
+
+  const stats = ensureListeningStatsShape();
+  const key = listeningTracker.sessionKey;
+  const snap = listeningTracker.sessionTrack;
+  let entry = stats.tracks[key];
+  if (!entry) {
+    entry = sanitizeListeningTrackEntry({ ...snap, seconds: 0, plays: 0, lastPlayedAt: 0 });
+    if (!entry) return;
+    stats.tracks[key] = entry;
+    pruneListeningStatsIfNeeded(stats);
+  } else {
+    if (snap.title) entry.title = snap.title;
+    if (snap.artist) entry.artist = snap.artist;
+    if (snap.thumbnail) entry.thumbnail = snap.thumbnail;
+  }
+
+  const roundedDelta = Math.round(delta * 1000) / 1000;
+  stats.totalSeconds = Math.round((Number(stats.totalSeconds || 0) + roundedDelta) * 1000) / 1000;
+  entry.seconds = Math.round((Number(entry.seconds || 0) + roundedDelta) * 1000) / 1000;
+  listeningTracker.sessionSeconds = Math.round((listeningTracker.sessionSeconds + roundedDelta) * 1000) / 1000;
+
+  if (!listeningTracker.playCounted && listeningTracker.sessionSeconds >= 1) {
+    listeningTracker.playCounted = true;
+    stats.totalPlays = Math.floor(Number(stats.totalPlays || 0)) + 1;
+    entry.plays = Math.floor(Number(entry.plays || 0)) + 1;
+    entry.lastPlayedAt = now;
+    persistListeningStats(true);
+  }
+}
+
+function listeningStatsTick() {
+  if (!listeningTracker.sessionKey || !listeningTracker.active) return;
+  const now = Date.now();
+  if (state.isPlaying && isListeningTransportPlaying()) {
+    accrueListeningDelta(now);
+    persistListeningStats(false);
+  } else {
+    // Paused, buffering, or otherwise not producing audio right now: skip
+    // this interval instead of billing wall-clock time to the track.
+    listeningTracker.lastTickAt = now;
+  }
+}
+
+function markListeningPlaybackStart() {
+  if (!listeningTracker.sessionKey || !listeningTracker.sessionTrack) return;
+  if (!listeningTracker.active || !listeningTracker.lastTickAt) {
+    listeningTracker.active = true;
+    listeningTracker.lastTickAt = Date.now();
+  }
+}
+
+function flushListeningStats() {
+  if (!listeningTracker.active) {
+    if (listeningTracker.sessionKey) persistListeningStats(true);
+    return;
+  }
+  accrueListeningDelta(Date.now());
+  listeningTracker.active = false;
+  listeningTracker.lastTickAt = 0;
+  persistListeningStats(true);
+}
+
+function beginListeningSession(track) {
+  flushListeningStats();
+  const snap = getListeningTrackSnapshot(track);
+  if (!snap) {
+    listeningTracker.sessionKey = '';
+    listeningTracker.sessionTrack = null;
+    listeningTracker.sessionSeconds = 0;
+    listeningTracker.playCounted = false;
+    listeningTracker.active = false;
+    listeningTracker.lastTickAt = 0;
+    return;
+  }
+  listeningTracker.sessionKey = getListeningTrackKey(track);
+  listeningTracker.sessionTrack = snap;
+  listeningTracker.sessionSeconds = 0;
+  listeningTracker.playCounted = false;
+  listeningTracker.active = false;
+  listeningTracker.lastTickAt = 0;
+}
+
+function resetListeningPlaySession() {
+  flushListeningStats();
+  listeningTracker.sessionSeconds = 0;
+  listeningTracker.playCounted = false;
+  listeningTracker.active = false;
+  listeningTracker.lastTickAt = 0;
+}
+
+function resetListeningSession() {
+  flushListeningStats();
+  listeningTracker.sessionKey = '';
+  listeningTracker.sessionTrack = null;
+  listeningTracker.sessionSeconds = 0;
+  listeningTracker.playCounted = false;
+  listeningTracker.active = false;
+  listeningTracker.lastTickAt = 0;
+}
+
+function formatListeningDuration(seconds) {
+  const total = Number.isFinite(Number(seconds)) ? Math.max(0, Math.floor(Number(seconds))) : 0;
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m ${secs}s`;
+}
+
+function computeListeningStats() {
+  const stats = state.listeningStats && typeof state.listeningStats === 'object'
+    ? state.listeningStats
+    : loadListeningStats();
+  const tracks = stats.tracks && typeof stats.tracks === 'object' && !Array.isArray(stats.tracks) ? stats.tracks : {};
+
+  const entries = [];
+  Object.keys(tracks).forEach((key) => {
+    const raw = tracks[key];
+    if (!raw || typeof raw !== 'object') return;
+    const seconds = Number.isFinite(Number(raw.seconds)) ? Math.max(0, Number(raw.seconds)) : 0;
+    const plays = Number.isFinite(Number(raw.plays)) ? Math.max(0, Math.floor(Number(raw.plays))) : 0;
+    if (seconds <= 0 && plays <= 0) return;
+    // Sub-second fragments with no counted play (for example skipping midway
+    // through the first second) should not show up as "0m 0s · 0 plays" rows.
+    if (seconds < 1 && plays <= 0) return;
+    entries.push({
+      key,
+      id: raw.id !== undefined && raw.id !== null ? String(raw.id) : '',
+      title: raw.title ? String(raw.title) : 'Unknown Title',
+      artist: raw.artist ? String(raw.artist) : 'Unknown Artist',
+      thumbnail: typeof raw.thumbnail === 'string' ? raw.thumbnail : '',
+      secondsRaw: seconds,
+      seconds: Math.floor(seconds),
+      plays,
+      lastPlayedAt: Number.isFinite(Number(raw.lastPlayedAt)) ? Number(raw.lastPlayedAt) : 0
+    });
+  });
+
+  const artistMap = new Map();
+  entries.forEach((entry) => {
+    const display = entry.artist || 'Unknown Artist';
+    const key = display.trim().toLowerCase() || 'unknown artist';
+    let agg = artistMap.get(key);
+    if (!agg) {
+      agg = { artist: display, secondsRaw: 0, plays: 0 };
+      artistMap.set(key, agg);
+    }
+    agg.secondsRaw += entry.secondsRaw;
+    agg.plays += entry.plays;
+  });
+  const topArtists = Array.from(artistMap.values())
+    .map((a) => ({ artist: a.artist, seconds: Math.floor(a.secondsRaw), plays: a.plays }))
+    .sort((a, b) => (b.seconds - a.seconds) || (b.plays - a.plays) || a.artist.localeCompare(b.artist))
+    .slice(0, 5);
+
+  const topTracks = entries
+    .sort((a, b) => (b.secondsRaw - a.secondsRaw) || (b.plays - a.plays) || (b.lastPlayedAt - a.lastPlayedAt) || a.title.localeCompare(b.title))
+    .slice(0, 8)
+    .map((entry) => ({
+      key: entry.key,
+      id: entry.id,
+      title: entry.title,
+      artist: entry.artist,
+      thumbnail: entry.thumbnail,
+      seconds: entry.seconds,
+      plays: entry.plays,
+      lastPlayedAt: entry.lastPlayedAt
+    }));
+
+  let likedSource = Array.isArray(state.likedTracks) ? state.likedTracks : safeParseStorageJSON('songbuddy_liked_tracks', []);
+  likedSource = Array.isArray(likedSource) ? likedSource : [];
+  const likedTracks = likedSource
+    .filter((t) => t && typeof t === 'object')
+    .map((t) => ({
+      id: t.id !== undefined && t.id !== null ? String(t.id) : '',
+      title: t.title ? String(t.title) : 'Unknown Title',
+      artist: t.artist ? String(t.artist) : 'Unknown Artist',
+      thumbnail: typeof t.thumbnail === 'string' ? t.thumbnail : ''
+    }))
+    .slice(0, 30);
+
+  let customPlaylists = [];
+  try {
+    customPlaylists = typeof getCustomPlaylists === 'function' ? getCustomPlaylists() : [];
+  } catch (e) {
+    customPlaylists = [];
+  }
+  const playlists = (Array.isArray(customPlaylists) ? customPlaylists : [])
+    .filter((p) => p && typeof p === 'object')
+    .map((p) => {
+      const trackCount = Array.isArray(p.tracks) ? p.tracks.length : (Number.isFinite(Number(p.trackCount)) ? Math.max(0, Math.floor(Number(p.trackCount))) : 0);
+      return {
+        id: p.id !== undefined && p.id !== null ? String(p.id) : '',
+        name: p.name ? String(p.name) : 'Untitled Playlist',
+        trackCount
+      };
+    })
+    .slice(0, 30);
+
+  return {
+    totalSeconds: Math.floor(Number(stats.totalSeconds) || 0),
+    totalPlays: Math.floor(Number(stats.totalPlays) || 0),
+    uniqueTracks: entries.length,
+    likedCount: likedTracks.length,
+    playlistCount: playlists.length,
+    topArtists,
+    topTracks,
+    likedTracks,
+    playlists
+  };
+}
+
+function renderStatsThumb(track) {
+  const raw = track && typeof track.thumbnail === 'string' ? track.thumbnail.trim() : '';
+  let src = '';
+  if (/^(https?:\/\/|data:image\/)/i.test(raw)) {
+    src = raw;
+  } else if (typeof generateFallbackCover === 'function') {
+    src = generateFallbackCover(track && track.title, track && track.artist);
+  }
+  if (!src) return '<span class="sb-stat-thumb sb-stat-thumb-fallback" aria-hidden="true">♪</span>';
+  return `<img class="sb-stat-thumb" src="${escapeHTML(src)}" alt="" loading="lazy">`;
+}
+
+function renderStatsModal() {
+  const body = $('stats-body');
+  if (!body) return;
+  const stats = computeListeningStats();
+  const summaryTiles = `
+    <div class="sb-stat-tiles">
+      <div class="sb-stat-tile sb-stat-tile-acid">
+        <span class="sb-stat-tile-label">Listening time</span>
+        <strong class="sb-stat-tile-value">${escapeHTML(formatListeningDuration(stats.totalSeconds))}</strong>
+        <span class="sb-stat-tile-note">Real seconds played</span>
+      </div>
+      <div class="sb-stat-tile">
+        <span class="sb-stat-tile-label">Plays</span>
+        <strong class="sb-stat-tile-value">${escapeHTML(String(stats.totalPlays))}</strong>
+        <span class="sb-stat-tile-note">Sessions past 1 second</span>
+      </div>
+      <div class="sb-stat-tile">
+        <span class="sb-stat-tile-label">Unique tracks</span>
+        <strong class="sb-stat-tile-value">${escapeHTML(String(stats.uniqueTracks))}</strong>
+        <span class="sb-stat-tile-note">Tracks with listening time</span>
+      </div>
+      <div class="sb-stat-tile sb-stat-tile-rose">
+        <span class="sb-stat-tile-label">Favourites</span>
+        <strong class="sb-stat-tile-value">${escapeHTML(String(stats.likedCount))}</strong>
+        <span class="sb-stat-tile-note">Liked tracks saved</span>
+      </div>
+    </div>
+  `;
+
+  const artistsHtml = stats.topArtists.length > 0
+    ? `<div class="sb-stat-list">${stats.topArtists.map((artist, index) => `
+        <div class="sb-stat-row sb-stat-artist-row">
+          <span class="sb-stat-rank">${index + 1}</span>
+          <span class="sb-stat-avatar" aria-hidden="true">${escapeHTML(artist.artist.trim().slice(0, 1).toUpperCase() || '?')}</span>
+          <span class="sb-stat-row-main">
+            <span class="sb-stat-row-title">${escapeHTML(artist.artist)}</span>
+            <span class="sb-stat-row-sub">${escapeHTML(String(artist.plays))} ${artist.plays === 1 ? 'play' : 'plays'}</span>
+          </span>
+          <span class="sb-stat-row-meta">${escapeHTML(formatListeningDuration(artist.seconds))}</span>
+        </div>`).join('')}</div>`
+    : '<div class="sb-stat-empty">Play a song for at least a second and your top artists will appear here.</div>';
+
+  const tracksHtml = stats.topTracks.length > 0
+    ? `<div class="sb-stat-list">${stats.topTracks.map((track, index) => `
+        <div class="sb-stat-row sb-stat-track-row">
+          <span class="sb-stat-rank">${index + 1}</span>
+          ${renderStatsThumb(track)}
+          <span class="sb-stat-row-main">
+            <span class="sb-stat-row-title">${escapeHTML(track.title)}</span>
+            <span class="sb-stat-row-sub">${escapeHTML(track.artist)}</span>
+          </span>
+          <span class="sb-stat-row-meta">${escapeHTML(formatListeningDuration(track.seconds))} · ${escapeHTML(String(track.plays))} ${track.plays === 1 ? 'play' : 'plays'}</span>
+        </div>`).join('')}</div>`
+    : '<div class="sb-stat-empty">No played tracks yet. Start listening and real played time will show up here.</div>';
+
+  const likedHtml = stats.likedTracks.length > 0
+    ? `<div class="sb-stat-list">${stats.likedTracks.map((track) => `
+        <div class="sb-stat-row sb-stat-liked-row">
+          ${renderStatsThumb(track)}
+          <span class="sb-stat-row-main">
+            <span class="sb-stat-row-title">${escapeHTML(track.title)}</span>
+            <span class="sb-stat-row-sub">${escapeHTML(track.artist)}</span>
+          </span>
+          <span class="sb-stat-heart" aria-hidden="true">♥</span>
+        </div>`).join('')}</div>`
+    : '<div class="sb-stat-empty">No liked tracks yet. Tap the heart on a song to save it here.</div>';
+
+  const playlistsHtml = stats.playlists.length > 0
+    ? `<div class="sb-stat-list">${stats.playlists.map((pl) => `
+        <div class="sb-stat-row sb-stat-playlist-row">
+          <span class="sb-stat-playlist-icon" aria-hidden="true">≡</span>
+          <span class="sb-stat-row-main">
+            <span class="sb-stat-row-title">${escapeHTML(pl.name)}</span>
+            <span class="sb-stat-row-sub">${escapeHTML(String(pl.trackCount))} ${pl.trackCount === 1 ? 'track' : 'tracks'}</span>
+          </span>
+        </div>`).join('')}</div>`
+    : '<div class="sb-stat-empty">No custom playlists yet. Create one from Drop / Notepad or a playlist action.</div>';
+
+  body.innerHTML = `
+    ${summaryTiles}
+    <p class="sb-sheet-fineprint">Stats are stored on this device and count only seconds that actually played — a 30-second listen shows about 30 seconds, never the full track length.</p>
+    <section class="sb-stat-section" aria-labelledby="stats-top-artists-heading">
+      <h3 class="sb-stat-section-title" id="stats-top-artists-heading">Top artists <span>by listening time</span></h3>
+      ${artistsHtml}
+    </section>
+    <section class="sb-stat-section" aria-labelledby="stats-top-tracks-heading">
+      <h3 class="sb-stat-section-title" id="stats-top-tracks-heading">Top tracks <span>time + plays</span></h3>
+      ${tracksHtml}
+    </section>
+    <section class="sb-stat-section" aria-labelledby="stats-liked-heading">
+      <h3 class="sb-stat-section-title" id="stats-liked-heading">Liked tracks <span>${escapeHTML(String(stats.likedCount))}</span></h3>
+      ${likedHtml}
+    </section>
+    <section class="sb-stat-section" aria-labelledby="stats-playlists-heading">
+      <h3 class="sb-stat-section-title" id="stats-playlists-heading">Playlists <span>${escapeHTML(String(stats.playlistCount))}</span></h3>
+      ${playlistsHtml}
+    </section>
+  `;
+}
+
+function openStatsModal(triggerEl = null) {
+  const modal = $('stats-modal');
+  if (!modal) return;
+  listeningStatsTick();
+  renderStatsModal();
+  openAccessibleModal(modal, $('btn-close-stats'), triggerEl || $('btn-menu-stats') || $('dock-action-stats'));
+}
+
+function closeStatsModal() {
+  const modal = $('stats-modal');
+  if (modal) closeAccessibleModal(modal);
+}
+
+function initListeningStats() {
+  state.listeningStats = loadListeningStats();
+  if (listeningStatsInterval) clearInterval(listeningStatsInterval);
+  listeningStatsInterval = setInterval(listeningStatsTick, 500);
+  if (!listeningStatsVisibilityBound) {
+    listeningStatsVisibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushListeningStats();
+        if (state.isPlaying && isListeningTransportPlaying()) {
+          markListeningPlaybackStart();
+        }
+      } else {
+        if (state.isPlaying && isListeningTransportPlaying() && !listeningTracker.active) {
+          markListeningPlaybackStart();
+        }
+        persistListeningStats(true);
+      }
+    });
+  }
+}
+
+function initStatsFeature() {
+  const openFromMenu = () => {
+    closeUserDropdown();
+    openStatsModal($('user-profile-pill'));
+  };
+  const openFromDock = () => {
+    toggleDockUserPopover(true);
+    openStatsModal($('dock-btn-user'));
+  };
+  $('btn-menu-stats')?.addEventListener('click', openFromMenu);
+  $('dock-action-stats')?.addEventListener('click', openFromDock);
+  $('btn-close-stats')?.addEventListener('click', closeStatsModal);
+  $('stats-modal-backdrop')?.addEventListener('click', closeStatsModal);
+  document.addEventListener('keydown', (e) => {
+    const modal = $('stats-modal');
+    if (!modal || modal.classList.contains('hidden')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeStatsModal();
+    }
+  });
 }
 
 // ============================================================================
-// Interactive SongBuddy Wrapped Story & Recap Engine (M2)
+// Device Control: nearby Bluetooth discovery, pairing, and playback routing
 // ============================================================================
-const wrappedState = {
-  slides: [],
-  index: 0,
-  isOpen: false
+const bluetoothUi = {
+  state: null,
+  loading: false,
+  refreshing: false,
+  busy: false,
+  error: '',
+  notice: '',
+  pollTimer: null,
+  listenersBound: false
 };
+const BLUETOOTH_MAC_PATTERN = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/;
 
-function parseTrackDurationSeconds(track) {
-  if (!track || typeof track !== 'object') return 0;
-  const num = Number(track.duration);
-  if (Number.isFinite(num) && num > 0) return num;
-  const fmt = typeof track.duration_formatted === 'string' ? track.duration_formatted.trim() : '';
-  const match = /^(\d+):(\d{1,2})$/.exec(fmt);
-  if (match) {
-    const mins = parseInt(match[1], 10);
-    const secs = parseInt(match[2], 10);
-    if (Number.isFinite(mins) && Number.isFinite(secs)) return mins * 60 + secs;
+function getBluetoothDevicesPlugin() {
+  const cap = window.Capacitor;
+  if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return null;
+  const plugin = cap.Plugins && cap.Plugins.BluetoothDevices;
+  if (!plugin || typeof plugin.getState !== 'function' || typeof plugin.startDiscovery !== 'function') return null;
+  return plugin;
+}
+
+function normalizeBluetoothDevice(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const address = raw.address !== undefined && raw.address !== null ? String(raw.address).trim().toUpperCase() : '';
+  if (!address) return null;
+  const bondState = raw.bondState === 'bonded' || raw.bondState === 'bonding' ? raw.bondState : (raw.bonded ? 'bonded' : 'none');
+  const device = {
+    address,
+    name: raw.name !== undefined && raw.name !== null && String(raw.name).trim() !== '' ? String(raw.name).trim() : '',
+    type: Number.isFinite(Number(raw.type)) ? Number(raw.type) : 0,
+    bondState,
+    bonded: raw.bonded === true || bondState === 'bonded',
+    connected: raw.connected === true
+  };
+  if (Number.isFinite(Number(raw.rssi))) device.rssi = Number(raw.rssi);
+  return device;
+}
+
+function normalizeBluetoothDeviceList(list) {
+  const out = [];
+  const seen = new Set();
+  (Array.isArray(list) ? list : []).forEach((raw) => {
+    const device = normalizeBluetoothDevice(raw);
+    if (!device || seen.has(device.address)) return;
+    seen.add(device.address);
+    out.push(device);
+  });
+  return out;
+}
+
+function normalizeBluetoothState(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const perms = src.permissions && typeof src.permissions === 'object' ? src.permissions : {};
+  const permissions = {
+    scan: perms.scan === true,
+    connect: perms.connect === true,
+    location: perms.location === true
+  };
+  permissions.all = permissions.scan && permissions.connect && permissions.location;
+  return {
+    supported: src.supported === true,
+    enabled: src.enabled === true,
+    discovering: src.discovering === true,
+    permissions,
+    bonded: normalizeBluetoothDeviceList(src.bonded),
+    discovered: normalizeBluetoothDeviceList(src.discovered),
+    connectedDevice: normalizeBluetoothDevice(src.connectedDevice),
+    needsLocationServices: src.needsLocationServices === true,
+    legacyLocationPermission: src.legacyLocationPermission === true
+  };
+}
+
+function bluetoothErrorMessage(err) {
+  const code = err && err.code ? String(err.code) : '';
+  const fallback = err && err.message ? String(err.message) : 'Bluetooth request failed.';
+  switch (code) {
+    case 'PERMISSION_REQUIRED':
+      return 'Bluetooth permission is required. Tap Allow Bluetooth Access, then try again.';
+    case 'BLUETOOTH_DISABLED':
+      return 'Bluetooth is turned off. Turn it on in system settings, then refresh.';
+    case 'UNSUPPORTED':
+      return 'This device does not report Bluetooth support.';
+    case 'INVALID_ADDRESS':
+      return 'That Bluetooth device address is not valid.';
+    case 'PAIR_FAILED':
+      return 'Could not start pairing with that device. Make sure it is nearby and discoverable.';
+    case 'SCAN_FAILED':
+      return 'Could not start Bluetooth scanning. Check Bluetooth permissions and try again.';
+    case 'SETTINGS_UNAVAILABLE':
+      return 'Could not open system Bluetooth settings on this device.';
+    default:
+      return fallback;
+  }
+}
+
+function isBluetoothModalOpen() {
+  const modal = $('bluetooth-modal');
+  return !!(modal && !modal.classList.contains('hidden'));
+}
+
+function mergeBluetoothDiscovered(list) {
+  if (!bluetoothUi.state) return;
+  const existing = bluetoothUi.state.discovered.slice();
+  const byAddress = new Map(existing.map((d) => [d.address, d]));
+  normalizeBluetoothDeviceList(list).forEach((device) => {
+    const prev = byAddress.get(device.address);
+    if (prev) {
+      byAddress.set(device.address, {
+        ...prev,
+        ...device,
+        name: device.name || prev.name,
+        bonded: prev.bonded || device.bonded,
+        bondState: device.bondState !== 'none' ? device.bondState : prev.bondState
+      });
+    } else {
+      byAddress.set(device.address, device);
+    }
+  });
+  bluetoothUi.state.discovered = Array.from(byAddress.values());
+}
+
+function bindBluetoothListeners() {
+  if (bluetoothUi.listenersBound) return;
+  const plugin = getBluetoothDevicesPlugin();
+  if (!plugin || typeof plugin.addListener !== 'function') return;
+  bluetoothUi.listenersBound = true;
+
+  try {
+    plugin.addListener('deviceFound', (data) => {
+      if (!data) return;
+      mergeBluetoothDiscovered([data]);
+      if (isBluetoothModalOpen()) renderBluetoothModal();
+    });
+    plugin.addListener('discoveryUpdate', (data) => {
+      if (!bluetoothUi.state) return;
+      bluetoothUi.state.discovering = !!(data && data.discovering);
+      if (data && Array.isArray(data.devices)) mergeBluetoothDiscovered(data.devices);
+      if (isBluetoothModalOpen()) renderBluetoothModal();
+    });
+    plugin.addListener('discoveryFinished', (data) => {
+      if (bluetoothUi.state) {
+        bluetoothUi.state.discovering = false;
+        if (data && Array.isArray(data.devices)) mergeBluetoothDiscovered(data.devices);
+      }
+      if (isBluetoothModalOpen()) {
+        const count = bluetoothUi.state ? bluetoothUi.state.discovered.length : 0;
+        bluetoothUi.notice = count > 0
+          ? `Scan finished — ${count} nearby ${count === 1 ? 'device' : 'devices'} found.`
+          : 'Scan finished — no nearby devices found yet. Make sure your device is in pairing mode.';
+        renderBluetoothModal();
+      }
+    });
+    plugin.addListener('bondStateChanged', (data) => {
+      if (!data) return;
+      const device = normalizeBluetoothDevice(data);
+      const label = device && device.name ? device.name : (device && device.address ? device.address : 'device');
+      if (data.bondState === 'bonded') {
+        bluetoothUi.notice = `Paired with ${label}. Open Bluetooth settings to connect it, then come back and tap Play on Device.`;
+        showToastNotification(`Paired with ${label}`);
+      } else if (data.bondState === 'bonding') {
+        bluetoothUi.notice = `Pairing with ${label}… Confirm the pairing prompt on both devices.`;
+      } else if (data.previousBondState === 'bonding') {
+        bluetoothUi.notice = `Pairing with ${label} did not complete. Try again from the device list.`;
+      }
+      refreshBluetoothState({ silent: true });
+    });
+    plugin.addListener('adapterStateChanged', (data) => {
+      const enabled = !!(data && data.enabled);
+      bluetoothUi.notice = enabled ? 'Bluetooth is on.' : 'Bluetooth was turned off.';
+      if (!enabled && bluetoothUi.state) bluetoothUi.state.discovered = [];
+      refreshBluetoothState({ silent: true });
+    });
+  } catch (e) {
+    console.warn('[Bluetooth] Listener setup warning:', e);
+  }
+}
+
+async function refreshBluetoothState({ silent = false } = {}) {
+  const plugin = getBluetoothDevicesPlugin();
+  if (!plugin) {
+    bluetoothUi.state = null;
+    bluetoothUi.error = '';
+    if (isBluetoothModalOpen()) renderBluetoothModal();
+    return null;
+  }
+  if (bluetoothUi.refreshing) return bluetoothUi.state;
+  bluetoothUi.refreshing = true;
+  if (!silent && !bluetoothUi.state) {
+    bluetoothUi.loading = true;
+    if (isBluetoothModalOpen()) renderBluetoothModal();
+  }
+  const previousJson = bluetoothUi.state ? JSON.stringify(bluetoothUi.state) : '';
+  try {
+    const raw = await plugin.getState();
+    const next = normalizeBluetoothState(raw);
+    const changed = JSON.stringify(next) !== previousJson;
+    bluetoothUi.state = next;
+    bluetoothUi.error = '';
+    bluetoothUi.loading = false;
+    if (isBluetoothModalOpen() && changed) renderBluetoothModal();
+    else if (isBluetoothModalOpen() && !silent) renderBluetoothModal();
+  } catch (err) {
+    bluetoothUi.loading = false;
+    if (!silent) bluetoothUi.error = bluetoothErrorMessage(err);
+    if (isBluetoothModalOpen()) renderBluetoothModal();
+  } finally {
+    bluetoothUi.refreshing = false;
+  }
+  return bluetoothUi.state;
+}
+
+async function handleBluetoothPermissionRequest() {
+  const plugin = getBluetoothDevicesPlugin();
+  if (!plugin || typeof plugin.requestPermissions !== 'function') {
+    bluetoothUi.error = 'Bluetooth permissions are unavailable on this platform.';
+    return false;
+  }
+  bluetoothUi.busy = true;
+  bluetoothUi.error = '';
+  renderBluetoothModal();
+  try {
+    const raw = await plugin.requestPermissions();
+    bluetoothUi.state = normalizeBluetoothState(raw);
+    if (bluetoothUi.state.permissions.all) {
+      bluetoothUi.notice = 'Bluetooth access granted. Tap Scan for Devices to look for nearby devices.';
+    } else if (bluetoothUi.state.supported && !bluetoothUi.state.enabled) {
+      bluetoothUi.notice = 'Bluetooth is off. Turn it on in system settings, then refresh.';
+    } else {
+      bluetoothUi.error = 'Bluetooth permission is still denied. Allow Nearby devices (or Location on Android 11 and older) in system settings.';
+    }
+    return bluetoothUi.state.permissions.all;
+  } catch (err) {
+    bluetoothUi.error = bluetoothErrorMessage(err);
+    return false;
+  } finally {
+    bluetoothUi.busy = false;
+    renderBluetoothModal();
+  }
+}
+
+async function startBluetoothScan() {
+  const plugin = getBluetoothDevicesPlugin();
+  if (!plugin || bluetoothUi.busy) return;
+  if (!bluetoothUi.state || !bluetoothUi.state.permissions.all) {
+    const granted = await handleBluetoothPermissionRequest();
+    if (!granted) return;
+  }
+  bluetoothUi.busy = true;
+  bluetoothUi.error = '';
+  bluetoothUi.notice = '';
+  renderBluetoothModal();
+  try {
+    const res = await plugin.startDiscovery();
+    if (bluetoothUi.state) {
+      bluetoothUi.state.discovering = !!(res && res.discovering !== false);
+      bluetoothUi.state.discovered = normalizeBluetoothDeviceList(res && res.devices);
+    }
+    bluetoothUi.notice = 'Scanning for nearby Bluetooth devices… Keep your speaker or earbuds in pairing mode.';
+  } catch (err) {
+    bluetoothUi.error = bluetoothErrorMessage(err);
+  } finally {
+    bluetoothUi.busy = false;
+    renderBluetoothModal();
+  }
+}
+
+async function stopBluetoothScan() {
+  const plugin = getBluetoothDevicesPlugin();
+  if (!plugin || bluetoothUi.busy) return;
+  bluetoothUi.busy = true;
+  bluetoothUi.error = '';
+  try {
+    await plugin.stopDiscovery();
+    if (bluetoothUi.state) bluetoothUi.state.discovering = false;
+    bluetoothUi.notice = 'Bluetooth scan stopped.';
+  } catch (err) {
+    bluetoothUi.error = bluetoothErrorMessage(err);
+  } finally {
+    bluetoothUi.busy = false;
+    renderBluetoothModal();
+  }
+}
+
+async function pairBluetoothDevice(address) {
+  const plugin = getBluetoothDevicesPlugin();
+  const mac = String(address || '').trim().toUpperCase();
+  if (!plugin || bluetoothUi.busy) return;
+  if (!BLUETOOTH_MAC_PATTERN.test(mac)) {
+    bluetoothUi.error = 'That Bluetooth device address is not valid.';
+    renderBluetoothModal();
+    return;
+  }
+  bluetoothUi.busy = true;
+  bluetoothUi.error = '';
+  const known = bluetoothUi.state
+    ? bluetoothUi.state.discovered.concat(bluetoothUi.state.bonded).find((d) => d.address === mac)
+    : null;
+  const label = known && known.name ? known.name : mac;
+  bluetoothUi.notice = `Starting pairing with ${label}…`;
+  renderBluetoothModal();
+  try {
+    const res = await plugin.pairDevice({ address: mac });
+    if (res && res.bonded) {
+      bluetoothUi.notice = `Paired with ${label}. Open Bluetooth settings to connect it, then come back and tap Play on Device.`;
+      showToastNotification(`Paired with ${label}`);
+    } else {
+      bluetoothUi.notice = `Pairing request sent to ${label}. Confirm the pairing prompt on both devices.`;
+    }
+    refreshBluetoothState({ silent: true });
+  } catch (err) {
+    bluetoothUi.error = bluetoothErrorMessage(err);
+  } finally {
+    bluetoothUi.busy = false;
+    renderBluetoothModal();
+  }
+}
+
+async function openBluetoothSystemSettings() {
+  const plugin = getBluetoothDevicesPlugin();
+  if (!plugin || typeof plugin.openBluetoothSettings !== 'function') {
+    bluetoothUi.error = 'Bluetooth settings are unavailable on this platform.';
+    renderBluetoothModal();
+    return;
+  }
+  try {
+    await plugin.openBluetoothSettings();
+    bluetoothUi.notice = 'Connect to your device in Bluetooth settings, then return here and tap Play on Device.';
+    renderBluetoothModal();
+  } catch (err) {
+    bluetoothUi.error = bluetoothErrorMessage(err);
+    renderBluetoothModal();
+  }
+}
+
+async function playOnBluetoothDevice() {
+  const connected = bluetoothUi.state && bluetoothUi.state.connectedDevice;
+  if (!connected) {
+    bluetoothUi.notice = 'No Bluetooth audio device is connected yet. Open Bluetooth settings, connect your device, then come back and tap Play on Device.';
+    renderBluetoothModal();
+    return;
+  }
+  const label = connected.name || connected.address || 'Bluetooth device';
+  try {
+    if (state.isPlaying) {
+      bluetoothUi.notice = `Already playing through ${label} (system audio output).`;
+      showToastNotification(`Already playing on ${label}`);
+      renderBluetoothModal();
+      return;
+    }
+    if (state.currentTrack) {
+      await resumePlayback('bluetooth_device');
+    } else if (Array.isArray(state.featuredTracks) && state.featuredTracks.length > 0) {
+      await playTrack(state.featuredTracks[0], { startRadio: false });
+    } else if (typeof HERO_SLIDES !== 'undefined' && Array.isArray(HERO_SLIDES) && HERO_SLIDES[0]) {
+      await playTrack(HERO_SLIDES[0], { startRadio: false });
+    } else {
+      bluetoothUi.error = 'No track is ready to play yet. Pick a song from Explore, then try again.';
+      renderBluetoothModal();
+      return;
+    }
+    showToastNotification(`Playing on ${label}`);
+    closeBluetoothModal();
+    if (typeof isMobileTabLayout === 'function' && isMobileTabLayout() && typeof showMobileNowPlayingTab === 'function') {
+      showMobileNowPlayingTab();
+    }
+  } catch (err) {
+    bluetoothUi.error = `Could not start playback: ${err && err.message ? err.message : 'unknown error'}`;
+    renderBluetoothModal();
+  }
+}
+
+function renderBluetoothDeviceRow(device, connectedDevice) {
+  const isConnected = !!(connectedDevice && connectedDevice.address === device.address);
+  const isBonding = device.bondState === 'bonding';
+  const name = device.name || 'Unknown device';
+  let actions = '';
+  if (!isConnected) {
+    if (!device.bonded) {
+      actions = isBonding
+        ? '<button type="button" class="sb-btn sb-btn-outline sb-bt-row-btn" disabled>Pairing…</button>'
+        : `<button type="button" class="sb-btn sb-btn-outline sb-bt-row-btn" data-bt-action="pair" data-bt-address="${escapeHTML(device.address)}" ${bluetoothUi.busy ? 'disabled' : ''}>Pair</button>`;
+    } else {
+      actions = `<button type="button" class="sb-btn sb-btn-outline sb-bt-row-btn" data-bt-action="settings">Connect in Settings</button>`;
+    }
+  }
+  const pills = [];
+  if (isConnected) pills.push('<span class="sb-bt-pill sb-bt-pill-live">Connected</span>');
+  if (device.bonded) pills.push('<span class="sb-bt-pill">Paired</span>');
+  if (isBonding) pills.push('<span class="sb-bt-pill sb-bt-pill-warn">Pairing</span>');
+  if (Number.isFinite(device.rssi)) pills.push(`<span class="sb-bt-pill sb-bt-pill-signal">${escapeHTML(String(device.rssi))} dBm</span>`);
+  return `
+    <div class="sb-bt-device-row${isConnected ? ' is-connected' : ''}">
+      <div class="sb-bt-device-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+          <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"></polyline>
+        </svg>
+      </div>
+      <div class="sb-bt-device-main">
+        <span class="sb-bt-device-name">${escapeHTML(name)}</span>
+        <span class="sb-bt-device-meta"><span class="sb-bt-device-address">${escapeHTML(device.address)}</span>${pills.join('')}</span>
+      </div>
+      ${actions ? `<div class="sb-bt-device-actions">${actions}</div>` : ''}
+    </div>
+  `;
+}
+
+function renderBluetoothModal() {
+  const body = $('bluetooth-body');
+  if (!body) return;
+  const plugin = getBluetoothDevicesPlugin();
+  if (!plugin) {
+    body.innerHTML = `
+      <div class="sb-bt-fallback">
+        <span class="sb-sheet-kicker">ANDROID APP FEATURE</span>
+        <h3 class="sb-sheet-subheading">Device Control lives in SongBuddy for Android</h3>
+        <p class="sb-sheet-copy">Web browsers do not expose classic Bluetooth audio devices (speakers, earbuds, car kits), so nearby-device scanning and pairing require the SongBuddy Android app with the built-in Bluetooth bridge.</p>
+        <p class="sb-bt-tip">On Android, open <strong>Profile → Device Control</strong> to grant Nearby devices permission, scan for devices, pair them in-app, connect in Bluetooth settings, and start playback on the connected device.</p>
+      </div>
+    `;
+    return;
+  }
+  if (!bluetoothUi.state) {
+    body.innerHTML = `
+      <div class="sb-sheet-loading">
+        <span class="sb-spinner" aria-hidden="true"></span>
+        <span>${bluetoothUi.error ? escapeHTML(bluetoothUi.error) : 'Checking Bluetooth status…'}</span>
+      </div>
+    `;
+    return;
+  }
+
+  const st = bluetoothUi.state;
+  const connected = st.connectedDevice;
+  const notices = [];
+  if (bluetoothUi.error) notices.push(`<div class="sb-sheet-notice sb-sheet-notice-error" role="alert">${escapeHTML(bluetoothUi.error)}</div>`);
+  if (bluetoothUi.notice) notices.push(`<div class="sb-sheet-notice" role="status">${escapeHTML(bluetoothUi.notice)}</div>`);
+
+  let statusHtml = '';
+  if (!st.supported) {
+    statusHtml = `
+      <div class="sb-bt-status-card sb-bt-status-warn">
+        <div class="sb-bt-status-copy">
+          <strong>Bluetooth not supported</strong>
+          <span>This device does not expose a Bluetooth adapter to Android apps.</span>
+        </div>
+      </div>
+    `;
+  } else if (!st.permissions.all) {
+    // Permission first: on Android 12+ adapter.isEnabled() cannot be read
+    // before BLUETOOTH_CONNECT is granted, so `enabled: false` there means
+    // "unknown", not "Bluetooth is turned off".
+    const usesLegacyLocation = st.legacyLocationPermission;
+    statusHtml = `
+      <div class="sb-bt-permission-card">
+        <div class="sb-bt-status-copy">
+          <strong>Allow Bluetooth access</strong>
+          <span>${usesLegacyLocation
+            ? 'This Android version uses Location permission (and Location services) to discover nearby Bluetooth devices.'
+            : 'Android 12 and newer asks for Nearby devices permission to scan for and pair with Bluetooth audio devices.'}</span>
+          ${st.needsLocationServices ? '<span class="sb-bt-permission-warning">Location services are off. Turn them on in Android settings so nearby devices can be discovered on this Android version.</span>' : ''}
+        </div>
+        <button type="button" class="sb-btn sb-btn-primary" data-bt-action="grant" ${bluetoothUi.busy ? 'disabled' : ''}>${bluetoothUi.busy ? 'Requesting…' : 'Allow Bluetooth Access'}</button>
+      </div>
+    `;
+  } else if (!st.enabled) {
+    statusHtml = `
+      <div class="sb-bt-status-card sb-bt-status-warn">
+        <div class="sb-bt-status-copy">
+          <strong>Bluetooth is turned off</strong>
+          <span>Turn Bluetooth on in system settings, then refresh this panel.</span>
+        </div>
+        <button type="button" class="sb-btn sb-btn-outline" data-bt-action="settings">Open Bluetooth Settings</button>
+      </div>
+    `;
+  }
+
+  const connectedHtml = st.supported && st.enabled ? `
+    <section class="sb-bt-section" aria-labelledby="bt-connected-heading">
+      <h3 class="sb-bt-section-title" id="bt-connected-heading">Audio output</h3>
+      ${connected ? `
+        <div class="sb-bt-connected-card">
+          <div class="sb-bt-connected-copy">
+            <span class="sb-bt-connected-kicker">CONNECTED VIA BLUETOOTH</span>
+            <strong class="sb-bt-connected-name">${escapeHTML(connected.name || 'Bluetooth audio device')}</strong>
+            <span class="sb-bt-connected-meta">${escapeHTML(connected.address)} · Android routes media audio here automatically</span>
+          </div>
+          <button type="button" class="sb-btn sb-btn-primary sb-bt-play-btn" data-bt-action="play">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="15" height="15" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            <span>Play on Device</span>
+          </button>
+        </div>
+      ` : `
+        <div class="sb-bt-status-card">
+          <div class="sb-bt-status-copy">
+            <strong>No Bluetooth audio device connected</strong>
+            <span>Pair below, then connect your device in Bluetooth settings. Once connected, return here and tap Play on Device.</span>
+          </div>
+          <button type="button" class="sb-btn sb-btn-outline" data-bt-action="settings">Open Bluetooth Settings</button>
+        </div>
+      `}
+    </section>
+  ` : '';
+
+  let devicesHtml = '';
+  if (st.supported && st.enabled) {
+    const byAddress = new Map();
+    st.bonded.forEach((d) => byAddress.set(d.address, { ...d }));
+    st.discovered.forEach((d) => {
+      const prev = byAddress.get(d.address);
+      byAddress.set(d.address, prev ? {
+        ...prev,
+        ...d,
+        name: d.name || prev.name,
+        bonded: prev.bonded || d.bonded,
+        bondState: prev.bonded ? 'bonded' : d.bondState
+      } : { ...d });
+    });
+    if (connected) {
+      const prev = byAddress.get(connected.address);
+      byAddress.set(connected.address, {
+        ...(prev || connected),
+        name: (prev && prev.name) || connected.name || '',
+        bonded: true,
+        connected: true
+      });
+    }
+    const devices = Array.from(byAddress.values()).sort((a, b) => {
+      const ac = connected && a.address === connected.address ? 1 : 0;
+      const bc = connected && b.address === connected.address ? 1 : 0;
+      if (ac !== bc) return bc - ac;
+      if (a.bonded !== b.bonded) return a.bonded ? -1 : 1;
+      return (a.name || '').localeCompare(b.name || '');
+    });
+    devicesHtml = `
+      <section class="sb-bt-section" aria-labelledby="bt-devices-heading">
+        <div class="sb-bt-section-head">
+          <div>
+            <h3 class="sb-bt-section-title" id="bt-devices-heading">Nearby &amp; paired devices</h3>
+            <p class="sb-bt-section-sub">${st.discovering ? 'Scanning… Keep your device in pairing mode.' : 'Pair a nearby device in-app, then connect it in Bluetooth settings.'}</p>
+          </div>
+          <div class="sb-bt-scan-actions">
+            ${st.discovering
+              ? `<button type="button" class="sb-btn sb-btn-outline sb-bt-scan-btn" data-bt-action="stop-scan" ${bluetoothUi.busy ? 'disabled' : ''}><span class="sb-spinner sb-spinner-dark" aria-hidden="true"></span><span>Stop Scan</span></button>`
+              : `<button type="button" class="sb-btn sb-btn-primary sb-bt-scan-btn" data-bt-action="scan" ${bluetoothUi.busy ? 'disabled' : ''}><span>${bluetoothUi.busy ? 'Working…' : 'Scan for Devices'}</span></button>`}
+          </div>
+        </div>
+        ${devices.length > 0
+          ? `<div class="sb-bt-device-list">${devices.map((d) => renderBluetoothDeviceRow(d, connected)).join('')}</div>`
+          : '<div class="sb-bt-empty">No paired or nearby devices yet. Tap Scan for Devices while your speaker or earbuds are in pairing mode.</div>'}
+      </section>
+    `;
+  }
+
+  body.innerHTML = `
+    ${notices.join('')}
+    ${statusHtml}
+    ${connectedHtml}
+    ${devicesHtml}
+    <div class="sb-bt-footer">
+      <button type="button" class="sb-btn sb-btn-outline" data-bt-action="refresh" ${bluetoothUi.busy ? 'disabled' : ''}>Refresh Status</button>
+      <button type="button" class="sb-btn sb-btn-outline" data-bt-action="settings">Bluetooth Settings</button>
+    </div>
+    <p class="sb-sheet-fineprint">SongBuddy uses public Android Bluetooth APIs. Pairing happens in-app; Android does not provide a public per-device A2DP connect call, so connection is completed in system Bluetooth settings and playback follows Android's media audio route.</p>
+  `;
+}
+
+async function handleBluetoothAction(action, target) {
+  switch (action) {
+    case 'refresh':
+      bluetoothUi.error = '';
+      bluetoothUi.notice = '';
+      await refreshBluetoothState();
+      break;
+    case 'grant':
+      await handleBluetoothPermissionRequest();
+      break;
+    case 'scan':
+      await startBluetoothScan();
+      break;
+    case 'stop-scan':
+      await stopBluetoothScan();
+      break;
+    case 'pair':
+      await pairBluetoothDevice(target && target.dataset ? target.dataset.btAddress : '');
+      break;
+    case 'settings':
+      await openBluetoothSystemSettings();
+      break;
+    case 'play':
+      await playOnBluetoothDevice();
+      break;
+    default:
+      break;
+  }
+}
+
+function stopBluetoothPolling() {
+  if (bluetoothUi.pollTimer) {
+    clearInterval(bluetoothUi.pollTimer);
+    bluetoothUi.pollTimer = null;
+  }
+}
+
+function startBluetoothPolling() {
+  stopBluetoothPolling();
+  bluetoothUi.pollTimer = setInterval(() => {
+    if (!isBluetoothModalOpen() || document.hidden) return;
+    refreshBluetoothState({ silent: true });
+  }, 3000);
+}
+
+async function openBluetoothModal(triggerEl = null) {
+  const modal = $('bluetooth-modal');
+  if (!modal) return;
+  bluetoothUi.error = '';
+  bluetoothUi.notice = '';
+  bindBluetoothListeners();
+  renderBluetoothModal();
+  openAccessibleModal(modal, $('btn-close-bluetooth'), triggerEl || $('btn-menu-bluetooth') || $('dock-action-bluetooth'));
+  await refreshBluetoothState();
+  if (isBluetoothModalOpen()) {
+    renderBluetoothModal();
+    startBluetoothPolling();
+  }
+}
+
+function closeBluetoothModal() {
+  const modal = $('bluetooth-modal');
+  if (modal) closeAccessibleModal(modal);
+  stopBluetoothPolling();
+  const plugin = getBluetoothDevicesPlugin();
+  if (plugin && typeof plugin.stopDiscovery === 'function') {
+    Promise.resolve(plugin.stopDiscovery()).then(() => {
+      if (bluetoothUi.state) bluetoothUi.state.discovering = false;
+    }).catch(() => {});
+  }
+}
+
+function initBluetoothFeature() {
+  bindBluetoothListeners();
+  $('btn-menu-bluetooth')?.addEventListener('click', () => {
+    closeUserDropdown();
+    openBluetoothModal($('user-profile-pill'));
+  });
+  $('dock-action-bluetooth')?.addEventListener('click', () => {
+    toggleDockUserPopover(true);
+    openBluetoothModal($('dock-btn-user'));
+  });
+  $('btn-close-bluetooth')?.addEventListener('click', closeBluetoothModal);
+  $('bluetooth-modal-backdrop')?.addEventListener('click', closeBluetoothModal);
+  const body = $('bluetooth-body');
+  body?.addEventListener('click', (e) => {
+    const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-bt-action]') : null;
+    if (!btn || btn.disabled) return;
+    const action = btn.dataset.btAction;
+    const currentBody = $('bluetooth-body');
+    if (action === 'refresh' || action === 'grant' || action === 'scan' || action === 'stop-scan' || action === 'pair' || action === 'settings' || action === 'play') {
+      if (currentBody && currentBody.contains(btn)) {
+        Promise.resolve(handleBluetoothAction(action, btn)).catch((err) => {
+          bluetoothUi.error = bluetoothErrorMessage(err);
+          renderBluetoothModal();
+        });
+      }
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    const modal = $('bluetooth-modal');
+    if (!modal || modal.classList.contains('hidden')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeBluetoothModal();
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && isBluetoothModalOpen()) {
+      refreshBluetoothState({ silent: true });
+    }
+  });
+  window.addEventListener('focus', () => {
+    if (isBluetoothModalOpen()) refreshBluetoothState({ silent: true });
+  });
+}
+
+// ============================================================================
+// App Updates: sideloaded Android update check, verified download + install UI
+// ============================================================================
+const MAX_UPDATE_APK_BYTES = 300 * 1024 * 1024;
+const DEFAULT_HOSTED_BASE = 'https://songbuddy-swart.vercel.app';
+
+const appUpdateUi = {
+  installed: null,
+  manifest: null,
+  manifestUrl: '',
+  checked: false,
+  checking: false,
+  error: '',
+  info: '',
+  available: false,
+  downloading: false,
+  phase: '',
+  downloaded: 0,
+  total: 0,
+  percent: 0,
+  installPermissionNeeded: false,
+  listenersBound: false
+};
+let appUpdateCheckSeq = 0;
+let appUpdateCheckController = null;
+
+function getAppUpdatePlugin() {
+  const cap = window.Capacitor;
+  if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return null;
+  const plugin = cap.Plugins && cap.Plugins.AppUpdate;
+  if (!plugin || typeof plugin.getInfo !== 'function' || typeof plugin.downloadAndInstall !== 'function') return null;
+  return plugin;
+}
+
+function isAppUpdateModalOpen() {
+  const modal = $('app-update-modal');
+  return !!(modal && !modal.classList.contains('hidden'));
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return '0 B';
+  if (n < 1024) return `${Math.round(n)} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let value = n / 1024;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const rounded = value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
+  return `${rounded} ${units[unitIndex]}`;
+}
+
+function compareVersionStrings(a, b) {
+  const parse = (v) => String(v === null || v === undefined ? '' : v)
+    .trim()
+    .replace(/^v/i, '')
+    .split(/[^0-9]+/)
+    .filter((part) => part !== '')
+    .map((part) => Number(part))
+    .filter((num) => Number.isFinite(num));
+  const left = parse(a);
+  const right = parse(b);
+  if (left.length === 0 && right.length === 0) return 0;
+  const len = Math.max(left.length, right.length);
+  for (let i = 0; i < len; i++) {
+    const l = i < left.length ? left[i] : 0;
+    const r = i < right.length ? right[i] : 0;
+    if (l > r) return 1;
+    if (l < r) return -1;
   }
   return 0;
 }
 
-function computeWrappedStats() {
-  const rawHistory = safeParseStorageJSON('songbuddy_history', []);
-  const rawLiked = safeParseStorageJSON('songbuddy_liked_tracks', []);
-  const history = (Array.isArray(state.history) && state.history.length ? state.history : rawHistory)
-    .map(sanitizeTrackEntry)
-    .filter(Boolean);
-  const liked = (Array.isArray(state.likedTracks) && state.likedTracks.length ? state.likedTracks : rawLiked)
-    .map(sanitizeTrackEntry)
-    .filter(Boolean);
-  const playlists = (typeof getCustomPlaylists === 'function' ? getCustomPlaylists() : [])
-    .filter(p => p && typeof p === 'object' && typeof p.name === 'string' && p.name.trim());
+function isLoopbackOrLanUpdateHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return false;
+  if (host === 'localhost' || host === '::1' || host === '127.0.0.1' || host.startsWith('127.')) return true;
+  if (host.startsWith('10.') || host.startsWith('192.168.')) return true;
+  if (host.startsWith('172.')) {
+    const second = Number(host.split('.')[1]);
+    return Number.isInteger(second) && second >= 16 && second <= 31;
+  }
+  return false;
+}
 
-  let totalSeconds = 0;
-  history.forEach(t => {
-    totalSeconds += parseTrackDurationSeconds(t);
-  });
-  const totalMinutes = totalSeconds > 0 ? Math.max(1, Math.round(totalSeconds / 60)) : 0;
+function isAllowedUpdateUrl(urlString) {
+  let parsed;
+  try {
+    parsed = new URL(urlString);
+  } catch (e) {
+    return false;
+  }
+  if (parsed.username || parsed.password) return false;
+  if (parsed.protocol === 'https:') return true;
+  if (parsed.protocol === 'http:') return isLoopbackOrLanUpdateHost(parsed.hostname);
+  return false;
+}
 
-  const topArtists = typeof getTopArtists === 'function'
-    ? getTopArtists(history, liked, 5)
-    : [];
+function resolveUpdateUrl(raw, baseUrl) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^https?:/i.test(trimmed)) return '';
+  try {
+    const base = baseUrl && typeof baseUrl === 'string' ? baseUrl : window.location.href;
+    const resolved = new URL(trimmed, base);
+    if (resolved.username || resolved.password) return '';
+    if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') return '';
+    return resolved.href;
+  } catch (e) {
+    return '';
+  }
+}
 
-  const trackScores = new Map();
-  history.forEach((t, idx) => {
-    const key = t.id || `${t.title}-${t.artist}`;
-    const prev = trackScores.get(key) || { track: t, score: 0, order: idx };
-    prev.score += 1;
-    trackScores.set(key, prev);
-  });
-  liked.forEach((t, idx) => {
-    const key = t.id || `${t.title}-${t.artist}`;
-    const prev = trackScores.get(key) || { track: t, score: 0, order: idx };
-    prev.score += 2;
-    trackScores.set(key, prev);
-  });
-  const topTracks = Array.from(trackScores.values())
-    .sort((a, b) => (b.score - a.score) || (a.order - b.order))
-    .map(x => x.track)
-    .slice(0, 5);
-
-  const hasData = history.length > 0 || liked.length > 0 || playlists.length > 0;
+function parseAppUpdateManifest(raw, baseUrl) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Update manifest is not a valid JSON object.');
+  }
+  if (raw.schemaVersion !== 1) {
+    throw new Error('Unsupported update manifest schema.');
+  }
+  const enabled = raw.enabled === true;
+  const versionCode = Number(raw.versionCode);
+  if (!Number.isInteger(versionCode) || versionCode <= 0) {
+    throw new Error('Update manifest has an invalid versionCode.');
+  }
+  const versionName = typeof raw.versionName === 'string' ? raw.versionName.trim() : '';
+  if (!versionName || versionName.length > 64) {
+    throw new Error('Update manifest has an invalid versionName.');
+  }
+  const sha256 = typeof raw.sha256 === 'string' ? raw.sha256.trim().toLowerCase() : '';
+  if (sha256 && !/^[0-9a-f]{64}$/.test(sha256)) {
+    throw new Error('Update manifest has an invalid SHA-256 checksum.');
+  }
+  const rawSize = raw.sizeBytes === undefined || raw.sizeBytes === null ? 0 : Number(raw.sizeBytes);
+  if (!Number.isFinite(rawSize) || !Number.isInteger(rawSize) || rawSize < 0 || rawSize > MAX_UPDATE_APK_BYTES) {
+    throw new Error('Update manifest has an invalid APK size.');
+  }
+  const rawApkUrl = typeof raw.apkUrl === 'string' ? raw.apkUrl.trim() : '';
+  const apkUrl = rawApkUrl ? resolveUpdateUrl(rawApkUrl, baseUrl) : '';
+  if (rawApkUrl && !apkUrl) {
+    throw new Error('Update manifest has an invalid APK URL.');
+  }
+  if (apkUrl && !isAllowedUpdateUrl(apkUrl)) {
+    throw new Error('Update APK URL must use HTTPS.');
+  }
+  if (enabled) {
+    if (!apkUrl) throw new Error('Update manifest is enabled but has no APK URL.');
+    if (!sha256) throw new Error('Update manifest is enabled but has no SHA-256 checksum.');
+    if (rawSize <= 0) throw new Error('Update manifest is enabled but has no APK size.');
+  }
+  const publishedAt = typeof raw.publishedAt === 'string' ? raw.publishedAt.trim().slice(0, 64) : '';
+  const releaseNotes = typeof raw.releaseNotes === 'string' ? raw.releaseNotes.trim().slice(0, 4000) : '';
   return {
-    hasData,
-    history,
-    liked,
-    playlists,
-    totalPlayed: history.length,
-    likedCount: liked.length,
-    playlistCount: playlists.length,
-    totalMinutes,
-    topArtists,
-    topTracks
+    schemaVersion: 1,
+    enabled,
+    versionCode,
+    versionName,
+    apkUrl,
+    sha256,
+    sizeBytes: rawSize,
+    publishedAt,
+    releaseNotes
   };
 }
 
-function buildWrappedSlides(stats) {
-  if (!stats.hasData) {
-    return [
-      {
-        kicker: 'YOUR WRAPPED AWAITS',
-        html: `
-          <div class="wrapped-slide-kicker">YOUR WRAPPED AWAITS</div>
-          <h2 class="wrapped-slide-big">Start Listening to Unlock Your Recap</h2>
-          <p class="wrapped-slide-sub">Play tracks, tap the heart on favourites, or create a playlist — your top artists, tracks, and listening minutes will appear right here.</p>
-          <button type="button" class="wrapped-cta-btn" id="btn-wrapped-start-listening">Start Listening</button>
-        `
+function getAppUpdateManifestCandidates() {
+  const override = typeof window.__sbUpdateManifestUrl === 'string' ? window.__sbUpdateManifestUrl.trim() : '';
+  if (override) return [override];
+  const candidates = [];
+  const api = window.songBuddyApi;
+  const hostedBase = ((api && api.hostedBase) || DEFAULT_HOSTED_BASE).replace(/\/+$/, '');
+  const hostedUrl = `${hostedBase}/app-update.json`;
+  candidates.push(hostedUrl);
+  const activeBase = api && typeof api.baseUrl === 'string' ? api.baseUrl.replace(/\/+$/, '') : '';
+  if (activeBase) {
+    const baseManifest = `${activeBase}/app-update.json`;
+    if (!candidates.includes(baseManifest)) candidates.push(baseManifest);
+  }
+  try {
+    const sameOrigin = new URL('app-update.json', window.location.href).href;
+    if (!candidates.includes(sameOrigin)) candidates.push(sameOrigin);
+  } catch (e) { /* ignore URL resolution issues */ }
+  return candidates;
+}
+
+async function fetchUpdateManifestFrom(url, timeoutMs = 10000, externalSignal = null) {
+  const target = String(url || '').trim();
+  if (!target) throw new Error('Missing update manifest URL.');
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(target, window.location.href);
+  } catch (e) {
+    throw new Error('Update manifest URL is invalid.');
+  }
+  if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+    throw new Error('Update manifest URL must use HTTP or HTTPS.');
+  }
+  if (parsedUrl.username || parsedUrl.password) {
+    throw new Error('Update manifest URL is invalid.');
+  }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timedOut = false;
+  const onExternalAbort = () => {
+    try { if (controller) controller.abort(); } catch (e) { /* ignore */ }
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) onExternalAbort();
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timer = controller ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs) : null;
+  try {
+    if (externalSignal && externalSignal.aborted) {
+      const aborted = new Error('Update check superseded.');
+      aborted.code = 'ABORTED';
+      throw aborted;
+    }
+    const response = await fetch(parsedUrl.href, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: controller ? controller.signal : undefined
+    });
+    if (!response.ok) throw new Error(`Update server returned HTTP ${response.status}.`);
+    const text = await response.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {
+      throw new Error('Update server returned invalid JSON.');
+    }
+    return parseAppUpdateManifest(data, response.url || parsedUrl.href);
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      if (timedOut) throw new Error('Update check timed out.');
+      const aborted = new Error('Update check superseded.');
+      aborted.code = 'ABORTED';
+      throw aborted;
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+async function readInstalledAppInfo() {
+  const plugin = getAppUpdatePlugin();
+  if (plugin) {
+    try {
+      const raw = await plugin.getInfo();
+      return {
+        native: true,
+        versionCode: Number.isFinite(Number(raw && raw.versionCode)) ? Math.max(0, Math.floor(Number(raw.versionCode))) : 0,
+        versionName: raw && raw.versionName ? String(raw.versionName) : '',
+        packageName: raw && raw.packageName ? String(raw.packageName) : '',
+        canRequestPackageInstalls: !!(raw && raw.canRequestPackageInstalls === true)
+      };
+    } catch (err) {
+      console.warn('[AppUpdate] Could not read native installed info:', err);
+    }
+  }
+  const build = typeof APP_BUILD !== 'undefined' ? APP_BUILD : (window.SONGBUDDY_BUILD || '0.0.0');
+  return {
+    native: false,
+    versionCode: 0,
+    versionName: String(build || '0.0.0'),
+    packageName: '',
+    canRequestPackageInstalls: false
+  };
+}
+
+function isUpdateNewer(manifest, installed) {
+  if (!manifest || !installed) return false;
+  const installedCode = Number(installed.versionCode);
+  const manifestCode = Number(manifest.versionCode);
+  if (Number.isFinite(installedCode) && installedCode > 0 && Number.isFinite(manifestCode)) {
+    return manifestCode > installedCode;
+  }
+  return compareVersionStrings(manifest.versionName, installed.versionName) > 0;
+}
+
+function hasValidUpdateDownload(manifest) {
+  if (!manifest || manifest.enabled !== true) return false;
+  if (!manifest.apkUrl || !isAllowedUpdateUrl(manifest.apkUrl)) return false;
+  if (!/^[0-9a-f]{64}$/.test(String(manifest.sha256 || ''))) return false;
+  const size = Number(manifest.sizeBytes);
+  return Number.isFinite(size) && size > 0 && size <= MAX_UPDATE_APK_BYTES;
+}
+
+function appUpdateErrorMessage(err) {
+  const message = err && err.message ? String(err.message) : 'Could not check for updates right now.';
+  return message.length > 240 ? `${message.slice(0, 237)}…` : message;
+}
+
+function appUpdateDownloadError(err) {
+  const code = err && err.code ? String(err.code) : '';
+  switch (code) {
+    case 'INSTALL_PERMISSION_REQUIRED':
+      return 'Allow SongBuddy to install unknown apps first, then tap Download & Install again.';
+    case 'INVALID_URL':
+      return 'The update download URL is not allowed. Updates must use HTTPS (HTTP only for local development servers).';
+    case 'INVALID_SHA256':
+      return 'The update manifest checksum is missing or invalid.';
+    case 'INVALID_SIZE':
+      return 'The update size is missing or exceeds the 300 MB limit.';
+    case 'BUSY':
+      return 'An update download is already in progress.';
+    case 'HTTP_ERROR':
+      return err && err.httpStatus ? `Update server returned HTTP ${err.httpStatus}.` : 'Update server returned an error.';
+    case 'SIZE_MISMATCH':
+      return 'Downloaded update size did not match the published manifest. Nothing was installed.';
+    case 'SHA256_MISMATCH':
+      return 'Downloaded update failed checksum verification. Nothing was installed.';
+    case 'INVALID_APK':
+      return (err && err.message) ? String(err.message) : 'Downloaded file is not a valid SongBuddy update APK.';
+    case 'STORAGE_ERROR':
+      return 'Could not save the update file in the app cache.';
+    case 'CANCELLED':
+      return 'Update download was cancelled.';
+    case 'INSTALL_FAILED':
+      return 'Could not open the Android installer.';
+    default:
+      return (err && err.message) ? String(err.message) : 'Update download failed.';
+  }
+}
+
+function updateAppUpdateBadges() {
+  const available = appUpdateUi.available === true;
+  ['badge-menu-updates', 'badge-dock-updates'].forEach((id) => {
+    const badge = $(id);
+    if (badge) badge.classList.toggle('hidden', !available);
+  });
+  const menuBtn = $('btn-menu-updates');
+  if (menuBtn) menuBtn.classList.toggle('has-update', available);
+  const dockBtn = $('dock-action-updates');
+  if (dockBtn) dockBtn.classList.toggle('has-update', available);
+}
+
+function appUpdatePhaseLabel() {
+  switch (appUpdateUi.phase) {
+    case 'starting': return 'Preparing download…';
+    case 'downloading': return 'Downloading update…';
+    case 'verifying': return 'Verifying SHA-256 checksum…';
+    case 'installing': return 'Opening Android installer…';
+    default: return appUpdateUi.downloading ? 'Downloading update…' : '';
+  }
+}
+
+function updateAppUpdateProgressUi() {
+  const fill = $('update-progress-fill');
+  const track = $('update-progress-track');
+  const label = $('update-progress-label');
+  const percentEl = $('update-progress-percent');
+  if (!fill || !track || !label || !percentEl) {
+    if (isAppUpdateModalOpen() && (appUpdateUi.downloading || appUpdateUi.phase)) {
+      renderAppUpdateModal();
+    }
+    return;
+  }
+  const pct = Math.max(0, Math.min(100, Math.round(Number(appUpdateUi.percent) || 0)));
+  fill.style.width = `${pct}%`;
+  track.setAttribute('aria-valuenow', String(pct));
+  percentEl.textContent = `${pct}%`;
+  label.textContent = appUpdatePhaseLabel();
+  const bytesEl = document.querySelector('#update-progress .sb-update-progress-bytes');
+  if (bytesEl && appUpdateUi.total > 0 && appUpdateUi.phase !== 'installing') {
+    bytesEl.textContent = `${formatBytes(appUpdateUi.downloaded)} of ${formatBytes(appUpdateUi.total)}`;
+  }
+}
+
+function bindAppUpdateListeners() {
+  if (appUpdateUi.listenersBound) return;
+  const plugin = getAppUpdatePlugin();
+  if (!plugin || typeof plugin.addListener !== 'function') return;
+  appUpdateUi.listenersBound = true;
+  try {
+    plugin.addListener('updateProgress', (data) => {
+      if (!data) return;
+      const phase = data.phase ? String(data.phase) : '';
+      appUpdateUi.phase = phase;
+      const downloaded = Number(data.downloaded);
+      appUpdateUi.downloaded = Number.isFinite(downloaded) ? Math.max(0, downloaded) : 0;
+      const total = Number(data.total);
+      if (Number.isFinite(total) && total > 0) appUpdateUi.total = total;
+      if (phase === 'verifying' || phase === 'installing') {
+        appUpdateUi.percent = 100;
+      } else {
+        const reported = Number(data.percent);
+        if (Number.isFinite(reported)) appUpdateUi.percent = Math.max(0, Math.min(100, reported));
+        else if (appUpdateUi.total > 0) appUpdateUi.percent = Math.min(100, Math.round((appUpdateUi.downloaded / appUpdateUi.total) * 100));
       }
-    ];
+      if (phase === 'installing') {
+        appUpdateUi.downloading = false;
+        appUpdateUi.percent = 100;
+        appUpdateUi.installPermissionNeeded = false;
+        if (isAppUpdateModalOpen()) renderAppUpdateModal();
+        else {
+          showToastNotification('Update downloaded — continue in the Android installer.');
+          updateAppUpdateProgressUi();
+        }
+        return;
+      }
+      updateAppUpdateProgressUi();
+    });
+    plugin.addListener('updateError', (data) => {
+      const message = appUpdateDownloadError(data || {});
+      appUpdateUi.downloading = false;
+      appUpdateUi.phase = '';
+      appUpdateUi.percent = 0;
+      appUpdateUi.downloaded = 0;
+      appUpdateUi.error = message;
+      if (data && data.code === 'INSTALL_PERMISSION_REQUIRED') {
+        appUpdateUi.installPermissionNeeded = true;
+      }
+      if (isAppUpdateModalOpen()) renderAppUpdateModal();
+      showToastNotification(`Update failed: ${message}`);
+    });
+  } catch (err) {
+    console.warn('[AppUpdate] Listener setup warning:', err);
   }
+}
 
-  const topArtist = stats.topArtists[0]?.artist || stats.topTracks[0]?.artist || 'Your Rotation';
-  const topTrack = stats.topTracks[0] || stats.liked[0] || stats.history[0];
-  const topTrackTitle = topTrack?.title || 'Featured Mix';
-  const topTrackArtist = topTrack?.artist || topArtist;
-  const topPlaylist = stats.playlists[0]?.name || 'Custom Rotation';
-
-  const artistRows = stats.topArtists.slice(0, 4).map((item, i) => `
-    <div class="wrapped-list-item">
-      <span>#${i + 1} ${escapeHTML(item.artist)}</span>
-      <span>${escapeHTML(String(item.score))} pts</span>
-    </div>
-  `).join('');
-
-  const trackRows = stats.topTracks.slice(0, 3).map((t, i) => `
-    <div class="wrapped-list-item">
-      <span>#${i + 1} ${escapeHTML(t.title)}</span>
-      <span>${escapeHTML(t.artist || 'Unknown Artist')}</span>
-    </div>
-  `).join('');
-
-  const playlistRows = stats.playlists.slice(0, 3).map((pl) => `
-    <div class="wrapped-list-item">
-      <span>${escapeHTML(pl.name)}</span>
-      <span>${escapeHTML(String((pl.tracks && pl.tracks.length) || pl.trackCount || 0))} tracks</span>
-    </div>
-  `).join('');
-
-  return [
-    {
-      kicker: 'LISTENING VOLUME',
-      html: `
-        <div class="wrapped-slide-kicker">LISTENING VOLUME</div>
-        <h2 class="wrapped-slide-big">${escapeHTML(String(stats.totalMinutes))} Minutes in Sound</h2>
-        <p class="wrapped-slide-sub">You spun ${escapeHTML(String(stats.totalPlayed))} tracks across your sessions and saved ${escapeHTML(String(stats.likedCount))} favourites.</p>
-        <div class="wrapped-stat-grid">
-          <div class="wrapped-stat-box"><div class="wrapped-stat-val">${escapeHTML(String(stats.totalMinutes))}</div><div class="wrapped-stat-lbl">Minutes</div></div>
-          <div class="wrapped-stat-box"><div class="wrapped-stat-val">${escapeHTML(String(stats.totalPlayed))}</div><div class="wrapped-stat-lbl">Played</div></div>
-          <div class="wrapped-stat-box"><div class="wrapped-stat-val">${escapeHTML(String(stats.likedCount))}</div><div class="wrapped-stat-lbl">Liked</div></div>
-        </div>
-      `
-    },
-    {
-      kicker: 'TOP ARTIST',
-      html: `
-        <div class="wrapped-slide-kicker">YOUR #1 ARTIST</div>
-        <h2 class="wrapped-slide-big">${escapeHTML(topArtist)}</h2>
-        <p class="wrapped-slide-sub">Led your personal rotation across plays and liked tracks.</p>
-        <div class="wrapped-list">${artistRows || `<div class="wrapped-list-item"><span>${escapeHTML(topArtist)}</span><span>#1</span></div>`}</div>
-      `
-    },
-    {
-      kicker: 'TOP TRACK',
-      html: `
-        <div class="wrapped-slide-kicker">MOST REPLAYED</div>
-        <h2 class="wrapped-slide-big">${escapeHTML(topTrackTitle)}</h2>
-        <p class="wrapped-slide-sub">By ${escapeHTML(topTrackArtist)}</p>
-        <div class="wrapped-list">${trackRows}</div>
-      `
-    },
-    {
-      kicker: 'PLAYLISTS & AURA',
-      html: `
-        <div class="wrapped-slide-kicker">CURATED BY YOU</div>
-        <h2 class="wrapped-slide-big">${escapeHTML(String(stats.playlistCount))} Custom Playlists</h2>
-        <p class="wrapped-slide-sub">Your listening aura blends nocturnal synth energy with your hand-built mixes.</p>
-        <div class="wrapped-list">${playlistRows || '<div class="wrapped-list-item"><span>Ready to curate</span><span>0 playlists</span></div>'}</div>
-      `
-    },
-    {
-      kicker: 'WRAPPED SUMMARY',
-      html: `
-        <div class="wrapped-slide-kicker">SONGBUDDY WRAPPED 2026</div>
-        <h2 class="wrapped-slide-big">${escapeHTML(topArtist)} &amp; ${escapeHTML(topTrackTitle)}</h2>
-        <div class="wrapped-stat-grid">
-          <div class="wrapped-stat-box"><div class="wrapped-stat-val">${escapeHTML(String(stats.totalMinutes))}</div><div class="wrapped-stat-lbl">Minutes</div></div>
-          <div class="wrapped-stat-box"><div class="wrapped-stat-val">${escapeHTML(String(stats.totalPlayed))}</div><div class="wrapped-stat-lbl">Tracks</div></div>
-          <div class="wrapped-stat-box"><div class="wrapped-stat-val">${escapeHTML(String(stats.likedCount))}</div><div class="wrapped-stat-lbl">Liked</div></div>
-        </div>
-        <p class="wrapped-slide-sub">Top Playlist: ${escapeHTML(topPlaylist)}</p>
-      `
+async function fetchAppUpdateManifest(signal = null) {
+  const candidates = getAppUpdateManifestCandidates();
+  const errors = [];
+  for (let i = 0; i < candidates.length; i++) {
+    if (signal && signal.aborted) {
+      const aborted = new Error('Update check superseded.');
+      aborted.code = 'ABORTED';
+      throw aborted;
     }
-  ];
+    try {
+      const manifest = await fetchUpdateManifestFrom(candidates[i], 10000, signal);
+      appUpdateUi.manifestUrl = candidates[i];
+      return manifest;
+    } catch (err) {
+      if (err && err.code === 'ABORTED') throw err;
+      errors.push(err);
+    }
+  }
+  throw errors[errors.length - 1] || new Error('Could not load update manifest.');
 }
 
-function renderWrappedSlide(index) {
-  const stage = $('wrapped-slide-stage');
-  const bars = $('wrapped-progress-bars');
-  const counter = $('wrapped-slide-counter');
-  const prevBtn = $('btn-wrapped-prev');
-  const nextBtn = $('btn-wrapped-next');
-  if (!stage || !bars) return;
+async function checkForAppUpdate({ manual = false } = {}) {
+  if (appUpdateUi.checking && !manual) return;
+  const runId = ++appUpdateCheckSeq;
+  if (appUpdateCheckController) {
+    try { appUpdateCheckController.abort(); } catch (e) { /* ignore */ }
+  }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  appUpdateCheckController = controller;
+  appUpdateUi.checking = true;
+  if (manual) {
+    appUpdateUi.error = '';
+    appUpdateUi.info = '';
+  }
+  if (isAppUpdateModalOpen()) renderAppUpdateModal();
+  try {
+    const installed = await readInstalledAppInfo();
+    if (runId !== appUpdateCheckSeq) return;
+    appUpdateUi.installed = installed;
+    const manifest = await fetchAppUpdateManifest(controller ? controller.signal : null);
+    if (runId !== appUpdateCheckSeq) return;
+    appUpdateUi.manifest = manifest;
+    appUpdateUi.checked = true;
+    const validDownload = hasValidUpdateDownload(manifest);
+    const newer = isUpdateNewer(manifest, installed);
+    appUpdateUi.available = !!(manifest.enabled && newer && validDownload);
+    appUpdateUi.installPermissionNeeded = !!(installed.native && installed.canRequestPackageInstalls === false);
+    if (manifest.enabled && newer && !validDownload) {
+      appUpdateUi.error = 'Update manifest is enabled but its download details are incomplete.';
+    } else if (manifest.enabled && !newer) {
+      appUpdateUi.info = `You are running the latest published version (${installed.versionName || manifest.versionName}).`;
+    } else if (!manifest.enabled) {
+      appUpdateUi.info = 'No update has been published yet. You are on the latest build.';
+    } else {
+      appUpdateUi.info = `Version ${manifest.versionName} (build ${manifest.versionCode}) is available.`;
+    }
+    if (!manual) appUpdateUi.error = '';
+    updateAppUpdateBadges();
+    if (appUpdateUi.available && !manual) {
+      const notifyKey = `sb_update_notified_${manifest.versionCode}`;
+      let alreadyNotified = false;
+      try {
+        alreadyNotified = sessionStorage.getItem(notifyKey) === '1';
+        if (!alreadyNotified) sessionStorage.setItem(notifyKey, '1');
+      } catch (e) { /* ignore storage errors */ }
+      if (!alreadyNotified) {
+        showToastNotification(`Update ${manifest.versionName} available — open Profile → Check for Updates.`);
+      }
+    }
+  } catch (err) {
+    if (runId !== appUpdateCheckSeq) return;
+    if (err && err.code === 'ABORTED') return;
+    if (manual) {
+      appUpdateUi.checked = true;
+      appUpdateUi.manifest = null;
+      appUpdateUi.available = false;
+      appUpdateUi.error = appUpdateErrorMessage(err);
+      appUpdateUi.info = '';
+      updateAppUpdateBadges();
+    } else {
+      console.debug('[AppUpdate] Silent launch check failed:', err);
+    }
+  } finally {
+    if (runId === appUpdateCheckSeq) {
+      appUpdateUi.checking = false;
+      appUpdateCheckController = null;
+      if (isAppUpdateModalOpen()) renderAppUpdateModal();
+    }
+  }
+}
 
-  const slides = wrappedState.slides;
-  const total = slides.length || 1;
-  wrappedState.index = Math.max(0, Math.min(total - 1, index));
+async function refreshUpdateInstallPermission() {
+  const plugin = getAppUpdatePlugin();
+  if (!plugin) return;
+  try {
+    const info = await plugin.getInfo();
+    const canInstall = info && info.canRequestPackageInstalls === true;
+    const nextInstalled = {
+      native: true,
+      versionCode: Number.isFinite(Number(info && info.versionCode)) ? Math.max(0, Math.floor(Number(info.versionCode))) : 0,
+      versionName: info && info.versionName ? String(info.versionName) : '',
+      packageName: info && info.packageName ? String(info.packageName) : '',
+      canRequestPackageInstalls: canInstall
+    };
+    appUpdateUi.installed = nextInstalled;
+    const needed = !canInstall;
+    if (appUpdateUi.installPermissionNeeded !== needed) {
+      appUpdateUi.installPermissionNeeded = needed;
+      if (isAppUpdateModalOpen()) renderAppUpdateModal();
+    }
+  } catch (err) {
+    console.debug('[AppUpdate] Install permission refresh failed:', err);
+  }
+}
 
-  bars.innerHTML = '';
-  for (let i = 0; i < total; i++) {
-    const seg = document.createElement('button');
-    seg.type = 'button';
-    seg.className = 'wrapped-progress-seg' + (i < wrappedState.index ? ' seen' : '') + (i === wrappedState.index ? ' active' : '');
-    seg.setAttribute('aria-label', `Slide ${i + 1} of ${total}`);
-    seg.setAttribute('aria-selected', i === wrappedState.index ? 'true' : 'false');
-    seg.addEventListener('click', () => renderWrappedSlide(i));
-    bars.appendChild(seg);
+async function openAppUpdateInstallPermission() {
+  const plugin = getAppUpdatePlugin();
+  if (!plugin || typeof plugin.openInstallPermissionSettings !== 'function') {
+    appUpdateUi.error = 'Install permission settings are only available in the SongBuddy Android app.';
+    renderAppUpdateModal();
+    return;
+  }
+  try {
+    await plugin.openInstallPermissionSettings();
+    appUpdateUi.installPermissionNeeded = true;
+    appUpdateUi.info = 'Allow SongBuddy to install unknown apps in the system screen, then return and tap Download & Install.';
+    renderAppUpdateModal();
+  } catch (err) {
+    appUpdateUi.error = appUpdateDownloadError(err);
+    renderAppUpdateModal();
+  }
+}
+
+async function startAppUpdateDownload() {
+  const manifest = appUpdateUi.manifest;
+  if (!appUpdateUi.available || !hasValidUpdateDownload(manifest)) {
+    appUpdateUi.error = 'No verified update download is available right now. Check for updates again.';
+    renderAppUpdateModal();
+    return;
+  }
+  const plugin = getAppUpdatePlugin();
+  if (!plugin) {
+    try {
+      const opened = window.open(manifest.apkUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) window.location.href = manifest.apkUrl;
+      appUpdateUi.info = 'Opened the APK download link. Open it on your Android phone to install.';
+    } catch (e) {
+      appUpdateUi.error = 'Could not open the APK download link. Use the direct link above.';
+    }
+    renderAppUpdateModal();
+    return;
+  }
+  if (appUpdateUi.downloading) return;
+  appUpdateUi.error = '';
+  const installed = appUpdateUi.installed || await readInstalledAppInfo();
+  appUpdateUi.installed = installed;
+  if (installed.native && installed.canRequestPackageInstalls === false) {
+    appUpdateUi.installPermissionNeeded = true;
+    appUpdateUi.info = 'Allow SongBuddy to install unknown apps first, then tap Download & Install again.';
+    renderAppUpdateModal();
+    try {
+      await plugin.openInstallPermissionSettings();
+    } catch (err) {
+      appUpdateUi.error = appUpdateDownloadError(err);
+      renderAppUpdateModal();
+    }
+    return;
+  }
+  appUpdateUi.downloading = true;
+  appUpdateUi.phase = 'starting';
+  appUpdateUi.downloaded = 0;
+  appUpdateUi.total = Number(manifest.sizeBytes) || 0;
+  appUpdateUi.percent = 0;
+  appUpdateUi.info = '';
+  renderAppUpdateModal();
+  try {
+    const res = await plugin.downloadAndInstall({
+      url: manifest.apkUrl,
+      sha256: manifest.sha256,
+      sizeBytes: manifest.sizeBytes
+    });
+    if (res && res.started === false) {
+      throw new Error('Update download did not start.');
+    }
+  } catch (err) {
+    appUpdateUi.downloading = false;
+    appUpdateUi.phase = '';
+    appUpdateUi.percent = 0;
+    appUpdateUi.error = appUpdateDownloadError(err);
+    if (err && err.code === 'INSTALL_PERMISSION_REQUIRED') appUpdateUi.installPermissionNeeded = true;
+    if (isAppUpdateModalOpen()) renderAppUpdateModal();
+  }
+}
+
+function appUpdateStatusInfo() {
+  if (appUpdateUi.checking) return { label: 'Checking…', className: 'is-checking' };
+  if (appUpdateUi.error) return { label: appUpdateUi.available ? 'Update issue' : 'Check failed', className: 'is-error' };
+  if (appUpdateUi.available) return { label: 'Update available', className: 'is-available' };
+  if (appUpdateUi.manifest && appUpdateUi.manifest.enabled === false) return { label: 'No update published', className: 'is-current' };
+  return { label: 'Up to date', className: 'is-current' };
+}
+
+function renderAppUpdateModal() {
+  const body = $('update-body');
+  if (!body) return;
+  if (appUpdateUi.checking && !appUpdateUi.available) {
+    body.innerHTML = `
+      <div class="sb-sheet-loading">
+        <span class="sb-spinner" aria-hidden="true"></span>
+        <span>Checking for updates…</span>
+      </div>
+    `;
+    return;
+  }
+  if (!appUpdateUi.checked && !appUpdateUi.available) {
+    body.innerHTML = `
+      <div class="sb-sheet-loading">
+        <span class="sb-spinner" aria-hidden="true"></span>
+        <span>Preparing update check…</span>
+      </div>
+    `;
+    return;
   }
 
-  stage.innerHTML = slides[wrappedState.index]?.html || '';
-  if (counter) counter.textContent = `${wrappedState.index + 1} / ${total}`;
-  if (prevBtn) prevBtn.disabled = wrappedState.index <= 0;
-  if (nextBtn) nextBtn.disabled = wrappedState.index >= total - 1;
+  const installed = appUpdateUi.installed || {
+    native: false,
+    versionCode: 0,
+    versionName: typeof APP_BUILD !== 'undefined' ? APP_BUILD : '',
+    packageName: '',
+    canRequestPackageInstalls: false
+  };
+  const manifest = appUpdateUi.manifest;
+  const plugin = getAppUpdatePlugin();
+  const currentLabel = `v${installed.versionName || 'unknown'}${installed.versionCode ? ` (build ${installed.versionCode})` : ''}`;
+  const status = appUpdateStatusInfo();
+  const hasUpdate = appUpdateUi.available && manifest;
+  const isDownloading = appUpdateUi.downloading;
+  const isInstalling = appUpdateUi.phase === 'installing' && !isDownloading;
+  const permissionNeeded = !!(hasUpdate && installed.native && appUpdateUi.installPermissionNeeded);
 
-  $('btn-wrapped-start-listening')?.addEventListener('click', () => {
-    closeWrappedStoryModal();
-    if (typeof switchView === 'function') switchView('home');
-  });
-}
+  const notices = [];
+  if (appUpdateUi.error) {
+    notices.push(`<div class="sb-sheet-notice sb-sheet-notice-error" role="alert">${escapeHTML(appUpdateUi.error)}</div>`);
+  }
+  if (appUpdateUi.info) {
+    notices.push(`<div class="sb-sheet-notice" role="status">${escapeHTML(appUpdateUi.info)}</div>`);
+  }
 
-function refreshWrappedSummary() {
-  const el = $('wrapped-hero-summary');
-  if (!el) return;
-  const stats = computeWrappedStats();
-  if (!stats.hasData) {
-    el.textContent = 'Play tracks or like songs to build your personalized 2026 Wrapped story.';
+  const heroHtml = `
+    <div class="sb-update-hero ${status.className}">
+      <div class="sb-update-hero-copy">
+        <span class="sb-sheet-kicker">CURRENT BUILD</span>
+        <strong class="sb-update-current-version">${escapeHTML(currentLabel)}</strong>
+        <span class="sb-update-hero-sub">${hasUpdate
+          ? `Version ${escapeHTML(manifest.versionName)} is ready to download and install.`
+          : 'SongBuddy checks for sideloaded Android updates without the Play Store.'}</span>
+      </div>
+      <span class="sb-update-status-pill ${escapeHTML(status.className)}">${escapeHTML(status.label)}</span>
+    </div>
+  `;
+
+  let manifestHtml = '';
+  if (manifest) {
+    const latestLabel = `v${manifest.versionName} (build ${manifest.versionCode})`;
+    const metaItems = [
+      ['Current version', currentLabel],
+      ['Latest version', latestLabel],
+      ['Update size', manifest.sizeBytes > 0 ? formatBytes(manifest.sizeBytes) : '—'],
+      ['Published', manifest.publishedAt || '—']
+    ].map(([label, value]) => `
+      <div class="sb-update-meta-item">
+        <span class="sb-update-meta-label">${escapeHTML(label)}</span>
+        <span class="sb-update-meta-value">${escapeHTML(value)}</span>
+      </div>
+    `).join('');
+    manifestHtml = `
+      <div class="sb-update-meta-grid">${metaItems}</div>
+      ${manifest.releaseNotes ? `
+        <section class="sb-update-notes" aria-labelledby="update-notes-heading">
+          <h3 class="sb-update-notes-title" id="update-notes-heading">What's new</h3>
+          <p class="sb-update-notes-copy">${escapeHTML(manifest.releaseNotes)}</p>
+        </section>
+      ` : ''}
+    `;
+  }
+
+  let permissionHtml = '';
+  if (permissionNeeded) {
+    permissionHtml = `
+      <div class="sb-bt-permission-card sb-update-permission-card">
+        <div class="sb-bt-status-copy">
+          <strong>Allow install permission</strong>
+          <span>Android requires permission for SongBuddy to install updates downloaded outside the Play Store. Allow it, then return here and tap Download &amp; Install.</span>
+        </div>
+        <button type="button" class="sb-btn sb-btn-primary" data-update-action="permission">Allow Install Permission</button>
+      </div>
+    `;
+  }
+
+  let actionHtml = '';
+  if (hasUpdate && manifest) {
+    if (isInstalling) {
+      actionHtml = `
+        <div class="sb-update-progress" id="update-progress">
+          <div class="sb-update-progress-track" id="update-progress-track" role="progressbar" aria-label="Update install" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+            <div class="sb-update-progress-fill" id="update-progress-fill" style="width:100%"></div>
+          </div>
+          <div class="sb-update-progress-meta">
+            <span id="update-progress-label">Opening Android installer…</span>
+            <span id="update-progress-percent">100%</span>
+          </div>
+        </div>
+        <div class="sb-sheet-actions sb-update-actions">
+          <button type="button" class="sb-btn sb-btn-primary" disabled>Installer Opened</button>
+        </div>
+      `;
+    } else if (isDownloading || appUpdateUi.phase) {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(appUpdateUi.percent) || 0)));
+      const phaseText = appUpdatePhaseLabel();
+      const bytesLine = appUpdateUi.total > 0
+        ? `${formatBytes(appUpdateUi.downloaded)} of ${formatBytes(appUpdateUi.total)}`
+        : '';
+      actionHtml = `
+        <div class="sb-update-progress" id="update-progress">
+          <div class="sb-update-progress-track" id="update-progress-track" role="progressbar" aria-label="Update download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
+            <div class="sb-update-progress-fill" id="update-progress-fill" style="width:${pct}%"></div>
+          </div>
+          <div class="sb-update-progress-meta">
+            <span id="update-progress-label">${escapeHTML(phaseText)}</span>
+            <span id="update-progress-percent">${pct}%</span>
+          </div>
+          ${bytesLine ? `<span class="sb-update-progress-bytes">${escapeHTML(bytesLine)}</span>` : ''}
+        </div>
+        <div class="sb-sheet-actions sb-update-actions">
+          <button type="button" class="sb-btn sb-btn-primary" disabled>Downloading…</button>
+        </div>
+      `;
+    } else if (plugin) {
+      actionHtml = `
+        <div class="sb-sheet-actions sb-update-actions">
+          <button type="button" class="sb-btn sb-btn-outline" data-update-action="check">Check Again</button>
+          <button type="button" class="sb-btn sb-btn-primary" data-update-action="download" ${permissionNeeded ? 'disabled' : ''}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>Download &amp; Install</span>
+          </button>
+        </div>
+      `;
+    } else {
+      actionHtml = `
+        <div class="sb-sheet-notice">In-app install is available in SongBuddy for Android. On the web you can download the APK below and open it on your Android phone.</div>
+        <div class="sb-sheet-actions sb-update-actions">
+          <button type="button" class="sb-btn sb-btn-outline" data-update-action="check">Check Again</button>
+          <a class="sb-btn sb-btn-primary" href="${escapeHTML(manifest.apkUrl)}" target="_blank" rel="noopener noreferrer">Download APK</a>
+        </div>
+      `;
+    }
+    if (manifest.sha256) {
+      actionHtml += `<p class="sb-sheet-fineprint">SHA-256: <code>${escapeHTML(manifest.sha256)}</code></p>`;
+    }
   } else {
-    const topArtist = stats.topArtists[0]?.artist || stats.topTracks[0]?.artist || 'your favourites';
-    el.textContent = `${stats.totalPlayed} tracks played • ${stats.totalMinutes} min • Top artist: ${topArtist}`;
+    actionHtml = `
+      <div class="sb-sheet-actions sb-update-actions">
+        <button type="button" class="sb-btn sb-btn-outline" data-update-action="check">Check Again</button>
+      </div>
+    `;
   }
-  if (wrappedState.isOpen) {
-    wrappedState.slides = buildWrappedSlides(stats);
-    renderWrappedSlide(wrappedState.index);
-  }
+
+  body.innerHTML = `
+    ${heroHtml}
+    ${notices.join('')}
+    ${manifestHtml}
+    ${permissionHtml}
+    ${actionHtml}
+    <p class="sb-sheet-fineprint">Updates are verified before install: SongBuddy checks the exact byte size, SHA-256 checksum, package name, and a higher version code before opening Android's installer.${installed.native ? '' : ' Web browsers cannot install APKs directly.'}</p>
+  `;
 }
 
-function openWrappedStoryModal(triggerEl = null) {
-  const modal = $('wrapped-story-modal');
+async function openAppUpdateModal(triggerEl = null) {
+  const modal = $('app-update-modal');
   if (!modal) return;
-  if (typeof saveModalReturnFocus === 'function') {
-    saveModalReturnFocus(modal, triggerEl);
-  }
-  const stats = computeWrappedStats();
-  wrappedState.slides = buildWrappedSlides(stats);
-  wrappedState.index = 0;
-  wrappedState.isOpen = true;
-  modal.classList.remove('hidden');
-  modal.setAttribute('aria-hidden', 'false');
-  renderWrappedSlide(0);
-  const closeBtn = $('btn-close-wrapped');
-  if (closeBtn && typeof closeBtn.focus === 'function') {
-    requestAnimationFrame(() => closeBtn.focus({ preventScroll: true }));
+  bindAppUpdateListeners();
+  openAccessibleModal(modal, $('btn-close-update'), triggerEl || $('btn-menu-updates') || $('dock-action-updates'));
+  if (!appUpdateUi.downloading && appUpdateUi.phase !== 'installing') {
+    renderAppUpdateModal();
+    checkForAppUpdate({ manual: true });
+  } else {
+    renderAppUpdateModal();
   }
 }
 
-function closeWrappedStoryModal() {
-  const modal = $('wrapped-story-modal');
-  if (!modal) return;
-  wrappedState.isOpen = false;
-  modal.classList.add('hidden');
-  modal.setAttribute('aria-hidden', 'true');
-  if (typeof restoreModalFocus === 'function') {
-    restoreModalFocus(modal);
-  }
+function closeAppUpdateModal() {
+  const modal = $('app-update-modal');
+  if (modal) closeAccessibleModal(modal);
 }
 
-function initWrappedStory() {
-  refreshWrappedSummary();
-
-  const navWrapped = $('nav-wrapped');
-  navWrapped?.addEventListener('click', () => openWrappedStoryModal(navWrapped));
-  navWrapped?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      openWrappedStoryModal(navWrapped);
+function initAppUpdateFeature() {
+  bindAppUpdateListeners();
+  $('btn-menu-updates')?.addEventListener('click', () => {
+    closeUserDropdown();
+    openAppUpdateModal($('user-profile-pill'));
+  });
+  $('dock-action-updates')?.addEventListener('click', () => {
+    toggleDockUserPopover(true);
+    openAppUpdateModal($('dock-btn-user'));
+  });
+  $('btn-close-update')?.addEventListener('click', closeAppUpdateModal);
+  $('app-update-modal-backdrop')?.addEventListener('click', closeAppUpdateModal);
+  const body = $('update-body');
+  body?.addEventListener('click', (e) => {
+    const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-update-action]') : null;
+    if (!btn || btn.disabled) return;
+    const action = btn.dataset.updateAction;
+    const currentBody = $('update-body');
+    if (!currentBody || !currentBody.contains(btn)) return;
+    if (action === 'check') {
+      checkForAppUpdate({ manual: true });
+    } else if (action === 'download') {
+      startAppUpdateDownload().catch((err) => {
+        appUpdateUi.error = appUpdateDownloadError(err);
+        if (isAppUpdateModalOpen()) renderAppUpdateModal();
+      });
+    } else if (action === 'permission') {
+      openAppUpdateInstallPermission();
     }
   });
-
-  $('btn-open-wrapped-hero')?.addEventListener('click', (e) => openWrappedStoryModal(e.currentTarget));
-  $('btn-menu-wrapped')?.addEventListener('click', () => {
-    closeUserDropdown();
-    openWrappedStoryModal($('user-profile-pill'));
-  });
-  $('btn-close-wrapped')?.addEventListener('click', closeWrappedStoryModal);
-  $('wrapped-modal-backdrop')?.addEventListener('click', closeWrappedStoryModal);
-  $('btn-wrapped-prev')?.addEventListener('click', () => renderWrappedSlide(wrappedState.index - 1));
-  $('btn-wrapped-next')?.addEventListener('click', () => renderWrappedSlide(wrappedState.index + 1));
-
   document.addEventListener('keydown', (e) => {
-    if (!wrappedState.isOpen) return;
+    const modal = $('app-update-modal');
+    if (!modal || modal.classList.contains('hidden')) return;
     if (e.key === 'Escape') {
       e.preventDefault();
-      closeWrappedStoryModal();
-    } else if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      renderWrappedSlide(wrappedState.index + 1);
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      renderWrappedSlide(wrappedState.index - 1);
+      closeAppUpdateModal();
     }
   });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && isAppUpdateModalOpen()) refreshUpdateInstallPermission();
+  });
+  window.addEventListener('focus', () => {
+    if (isAppUpdateModalOpen()) refreshUpdateInstallPermission();
+  });
+
+  const isNativeCap = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+  if (isNativeCap) {
+    setTimeout(() => {
+      if (!appUpdateUi.checked && !appUpdateUi.checking && !appUpdateUi.downloading) {
+        checkForAppUpdate({ manual: false });
+      }
+    }, 1400);
+  }
 }
 
 // ============================================================================
@@ -8587,4 +10414,11 @@ function initSpotifyFeatureUpgrades() {
       hydrateFromCloud(userData);
     }
   }).catch(() => {});
+}
+
+// Start application when DOM is ready
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initApp);
+} else {
+  initApp();
 }

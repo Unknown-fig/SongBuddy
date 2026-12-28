@@ -1,7 +1,7 @@
 {
   "name": "songbuddy-mobile",
   "private": true,
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "SongBuddy Android app shell (Capacitor wrapper around the web client)",
   "scripts": {
     "sync": "cap sync android",

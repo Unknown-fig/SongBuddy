@@ -1,7 +1,7 @@
 # SongBuddy Mobile Release Signing Pipeline
 
 This directory is the release contract, signing, verification, and handoff system for the
-SongBuddy Android app (`com.songbuddy.app`, currently `1.4.1` / `versionCode 6`). It is
+SongBuddy Android app (`com.songbuddy.app`, currently `1.4.2` / `versionCode 7`). It is
 stdlib-only Python plus shell calls to the JDK and Android build-tools. It never uploads,
 distributes, publishes, generates keys, or rotates keys.
 
@@ -14,6 +14,10 @@ distributes, publishes, generates keys, or rotates keys.
   provisioned in the protected `android-release` environment.
 - Upload, testing-channel distribution, and public release are all unauthorized
   (`false`) in every contract.
+- Sideloaded in-app update plumbing ships in v1.4.2 (`public/app-update.json`, the
+  native `AppUpdatePlugin`, and the verification/size/SHA-256 checks in `public/app.js`).
+  The shipped manifest is deliberately disabled (`enabled: false`, `1.4.2` /
+  `versionCode 7`); no signed release APK or signed update has been produced or published.
 - iOS is reserved as `not-configured` (`ios-appstore.json`); there is no `mobile/ios`
   project, Apple Distribution certificate, or App Store provisioning profile.
 
@@ -97,6 +101,85 @@ the upload-key-signed AAB is verified locally.
   Android debug certificate, never `releaseKey`/`uploadKey`). This is the compatible
   test-channel lineage used for upgrade testing and data preservation checks. Test keys
   must never be trusted by production `assetlinks.json`.
+
+### Sideloaded update delivery (direct channel)
+
+SongBuddy updates installed sideloaded builds without the Play Store. The web client polls
+a static manifest, the native `AppUpdate` plugin downloads and verifies the APK, and
+Android's package installer applies it as a normal in-place upgrade (same application ID,
+same signing key, higher `versionCode`; app data is preserved by the OS).
+
+- **Manifest**: `public/app-update.json` is deployed at
+  `https://songbuddy-swart.vercel.app/app-update.json` (`vercel.json` sets
+  `outputDirectory: "public"` and adds `Cache-Control: no-cache, no-store, must-revalidate`
+  and `Access-Control-Allow-Origin: *` for that path — the WebView origin is
+  `http://localhost`, so the browser fetch is cross-origin). The PWA service worker does
+  not precache it, and the client fetches with `cache: 'no-store'` and a 10 s timeout.
+  The client also tries the active backend base and same-origin as fallbacks.
+- **Schema** (`schemaVersion: 1`):
+
+  ```json
+  {
+    "schemaVersion": 1,
+    "enabled": true,
+    "versionCode": 8,
+    "versionName": "1.4.3",
+    "apkUrl": "https://example.com/downloads/SongBuddy-1.4.3.apk",
+    "sha256": "<64 lowercase hex characters>",
+    "sizeBytes": 1234567,
+    "publishedAt": "2026-12-28T00:00:00Z",
+    "releaseNotes": "What changed in this update."
+  }
+  ```
+
+  `versionCode` is a positive integer; `versionName` a non-empty string (≤ 64 chars);
+  `publishedAt` ≤ 64 chars; `releaseNotes` ≤ 4,000 chars. When `enabled` is `true`,
+  `apkUrl`, `sha256` (64 lowercase hex), and `sizeBytes` (positive integer, ≤ 300 MB) are
+  mandatory. The shipped v1.4.2 file keeps `enabled: false`, `versionCode: 7`,
+  `versionName: "1.4.2"`, empty `apkUrl`/`sha256`, and `sizeBytes: 0`; clients show
+  **No update published** and **You are on the latest build.**
+- **Native verification (`AppUpdatePlugin`)**: `downloadAndInstall` requires the
+  `REQUEST_INSTALL_PACKAGES` permission (the UI shows **Allow install permission** and
+  opens `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` for `com.songbuddy.app` until it is
+  granted). URLs must be HTTPS, except HTTP loopback/RFC1918 dev hosts, and the rule is
+  re-checked at every manually handled redirect hop (max 5). The plugin enforces HTTP 200,
+  matching `Content-Length` when present, a 300 MB stream cap, exact final byte count
+  (`sizeBytes`), exact SHA-256, package name `com.songbuddy.app`, and a **strictly higher**
+  `versionCode` than the installed app before handing the cached file to the system
+  installer via `FileProvider` (`${applicationId}.fileprovider`, `cache-path app_updates`
+  → `cache/updates/`). Failures delete partial downloads and emit `updateError`. Android
+  itself rejects an APK signed with a different key than the installed app, so a direct
+  update must be signed with the same `releaseKey` lineage.
+- **Client display**: the Profile menu and dock row show a badge when a newer valid
+  update exists; **Profile → Check for Updates** opens the sheet (current build, latest
+  manifest version, size, date, notes, Download & Install progress, errors). No silent
+  install happens: the user confirms in Android's package installer.
+- **Publishing runbook** (only once `android-direct` is provisioned):
+  1. Bump `versionCode`/`versionName` in `mobile/android/app/build.gradle`,
+     `mobile/package.json`/`package-lock.json`, all three Android contracts, and the web
+     version markers (`APP_BUILD`, `public/sw.js` cache/query strings), then update
+     `release/toolchain.lock.json` if the lockfile changed.
+  2. From clean `main`, run `build-unsigned`; then `sign --contract
+     release/contracts/android-direct.json`, `verify`, and `gate --action prepare` with
+     the same contract (the receipt proves the artifact was signed by `releaseKey`).
+  3. Upload the signed APK to its final HTTPS URL (the manifest URL must be HTTPS, or
+     HTTP only for local QA). Verify the downloaded bytes match the receipt SHA-256 and
+     byte count. Never publish a debug- or test-key-signed APK, and never reuse a
+     `versionCode`.
+  4. Edit `public/app-update.json` with `enabled: true`, the new `versionCode`/
+     `versionName`, the exact `apkUrl`, lowercase `sha256`, exact `sizeBytes`, an ISO-8601
+     `publishedAt`, and `releaseNotes`; commit on `main` and let Vercel deploy.
+  5. Verify `GET /app-update.json` returns 200 JSON with the `no-store` and
+     `Access-Control-Allow-Origin: *` headers and the expected values, then run an
+     on-device check from a real `releaseKey`-signed install (Allow install permission →
+     Download & Install → system installer → same `firstInstallTime`/data).
+  6. To pause delivery, set `enabled: false` (or revert the manifest) and redeploy. Do
+     not "downgrade" a manifest: installed clients only accept strictly higher
+     `versionCode`s; a bad build needs a new higher `versionCode` with a fix.
+- **QA-only override**: `window.__sbUpdateManifestUrl` replaces the candidate list with
+  one explicit URL. It is not persisted and must never be set in production; local QA
+  used `adb reverse` + a temporary manifest server, then cleared it and restored the
+  default manifest. Hosted `/app-update.json` only exists after `main` is pushed.
 
 ### iOS contract
 
@@ -229,9 +312,9 @@ credential variables):
 
 ```powershell
 python release\release_pipeline.py sign --contract release\contracts\android-test.json --out release\out
-python release\release_pipeline.py verify --receipt release\out\receipts\android-test-1.3-4.receipt.json --contract release\contracts\android-test.json
-python release\release_pipeline.py gate --contract release\contracts\android-test.json --receipt release\out\receipts\android-test-1.3-4.receipt.json --action prepare --out release\out
-python release\release_pipeline.py handoff --contract release\contracts\android-test.json --receipt release\out\receipts\android-test-1.3-4.receipt.json --action prepare --out release\out
+python release\release_pipeline.py verify --receipt release\out\receipts\android-test-1.4.2-7.receipt.json --contract release\contracts\android-test.json
+python release\release_pipeline.py gate --contract release\contracts\android-test.json --receipt release\out\receipts\android-test-1.4.2-7.receipt.json --action prepare --out release\out
+python release\release_pipeline.py handoff --contract release\contracts\android-test.json --receipt release\out\receipts\android-test-1.4.2-7.receipt.json --action prepare --out release\out
 ```
 
 Re-running `sign`, `gate`, or `handoff` on unchanged valid inputs is an idempotent no-op.
@@ -359,39 +442,88 @@ distribute or publish them. Never uninstall or rotate a key silently to force an
 
 ## Evidence and remaining work
 
+### v1.4.2 (verified 2026-12-28)
+
 Verified locally with the pinned toolchain (JDK 21.0.13.1+2, Android SDK build-tools
 36.0.0, platform android-37.0, Node 26.14.0, npm 11.21.3, Python 3.14.10):
 
-- `check-contracts`: PASS for all four contracts and toolchain lock.
-- `build-unsigned`: run from clean committed `main` (`dff7ed2`) with provenance
-  `dirty=false`, `cleanBeforeBuild=true`, `cleanAfterBuild=true`, `changedDuringBuild=false`,
-  and input tree SHA-256 `08e7dcccac9fbe3f19535afc6e33e62b4e6310b5c09a57c778cad8c65113cfbf`.
-  It produced unsigned APK (`2,950,848` bytes, SHA-256
-  `e98d5202347828f6edd81fef832ea6b76cba75631f62124501a444ad0b343d68`) and AAB
-  (`3,389,231` bytes, SHA-256
-  `18de4d5a3c45b38fa861701e4268c730f74717288de269819ecb6d3a103ed465`) for `1.3 (4)`
-  without changing the Git worktree; the same unsigned hashes were reproduced from the
-  clean v1.3 fixture build.
-- `release/selftest.py`: 37/37 checks passed with throwaway keys.
-- `pytest tests/test_release_pipeline.py`: 23 passed (unit + workflow static checks).
-- Full pytest suite: `python -m pytest tests -q` -> 161 passed, 1 warning. Tests do not
-  require JDK/Node/Android SDK.
-- Test-channel lineage upgrade: `check-upgrade --verify` on the two fixture receipts
-  returned `COMPATIBLE lineage=testKey versionCode 3 -> 4`; emulator-5554 test-key-signed
-  v1.2 (`3`) -> v1.3 (`4`) `adb install -r` kept `firstInstallTime=2026-12-27 15:37:21`
-  and updated `versionCode=4`, `versionName=1.3` (details above).
-- `.github/workflows/android-release.yml`: parsed and statically checked locally with
-  PyYAML; it has not been executed on GitHub Actions because the workflow is not yet on
-  the default branch and real signing identities are not provisioned.
+- `check-contracts`: PASS for all four contracts and toolchain lock
+  (`0981a86fe8cf379b9bcdfd0b63497343baae92ccada0ca3cdc4362a6d629efb4`); only the expected
+  iOS `not-configured` warning.
+- `build-unsigned --out release\out`: run from the dirty pre-commit working tree (source
+  commit `cfa433c` on `main`, provenance build `bld-8c743d24b12e452d`, created
+  `2026-12-28T10:03:44Z`, `dirty=true`, `changedDuringBuild=true`, identical input tree
+  SHA-256 before/after `e5ee7fa8905c2d52f2651192d9bfacbb2d3d356b4fbb47afbb582f5af05bd1bc`,
+  status `unsigned-built`). It produced:
+  - `app-release-unsigned.apk`: `2,998,654` bytes, SHA-256
+    `DA61961948FE61582434C8E8AB9A14A2FEB962E5210932D5663695F3C9C09B39`
+  - `app-release.aab`: `3,451,155` bytes, SHA-256
+    `C460CCA725C8134163ECE4011286BACCF63B42D9FB1D16FC2B41921784F89D9E`
+  - both at `1.4.2` / `versionCode 7`, minSdk 26, targetSdk 37, with
+    `REQUEST_INSTALL_PACKAGES`, `BLUETOOTH_SCAN` (`neverForLocation`),
+    `BLUETOOTH_CONNECT`, and legacy Bluetooth/location permissions capped at API 30;
+    signing `none` (no signing identity or secret was present). All eight bundled
+    `assets/public` files are hash-identical to `public/`, and the embedded
+    `app-update.json` is the disabled `1.4.2` manifest.
+- `release/selftest.py --artifacts release\out`: 37/37 checks passed with throwaway keys.
+- `tests/test_release_pipeline.py`: 23 passed; `tests/test_v142_features.py`: 18 passed
+  (`pytest tests/test_v142_features.py tests/test_release_pipeline.py -q` → 41 passed).
+- Full pytest suite (`python -m pytest -q --ignore=tests/test_live_network.py`): 211
+  passed, 1 warning. `node --check` passes for `public/app.js`, `public/api-config.js`,
+  `public/sw.js`, and `public/firebase-cloud.js`.
+- Debug build installed in place with `adb install -r` on the physical vivo phone
+  (`10BCCN11KF002Z3`, Android 12 / API 31) and on `emulator-5554` (API 37): `app-debug.apk`
+  `6,822,446` bytes, SHA-256
+  `271D414F03B5E9DAFE84FD2442C93944ADB0DC2D01DA1A395A846A81CF8C0303`, `versionCode=7` /
+  `1.4.2`, same Android Debug signature, `firstInstallTime` preserved, Local Storage
+  LevelDB files intact.
+- On-device update validation used the debug-signed build only (no real signed update
+  exists). On the phone, the shipped manifest shows **No update published**; a QA-only
+  `window.__sbUpdateManifestUrl` override over `adb reverse` to a temporary local server
+  rejected a non-HTTPS APK URL, accepted a valid temporary `1.4.3` / `versionCode 8`
+  manifest (showing **Allow install permission** and a disabled install button, closed
+  without downloading), and restored the default disabled manifest afterwards. On the
+  emulator (API 37), an end-to-end v7 → v8 test APK downloaded, passed size/SHA-256/
+  package/newer-version checks, was handed to the FileProvider installer with data
+  preserved, and v7 was restored; bad URL, SHA-256 mismatch, size mismatch, and same-v7
+  APK cases were rejected. The temporary server was stopped and the `adb reverse` removed.
+- `pytest tests -q --ignore=tests/test_live_network.py` now covers the release pipeline and
+  v1.4.2 features; tests do not require JDK/Node/Android SDK.
+- `.github/workflows/android-release.yml` is unchanged by v1.4.2 and has still not been
+  executed on GitHub Actions (real signing identities are not provisioned).
 
-Remaining before a real release preparation run:
+### Earlier verification (v1.3, historical)
+
+- `build-unsigned` from clean committed `main` (`dff7ed2`): provenance `dirty=false`,
+  `cleanBeforeBuild=true`, `cleanAfterBuild=true`, `changedDuringBuild=false`, input tree
+  SHA-256 `08e7dcccac9fbe3f19535afc6e33e62b4e6310b5c09a57c778cad8c65113cfbf`; unsigned APK
+  `2,950,848` bytes SHA-256
+  `e98d5202347828f6edd81fef832ea6b76cba75631f62124501a444ad0b343d68`, AAB `3,389,231`
+  bytes SHA-256 `18de4d5a3c45b38fa861701e4268c730f74717288de269819ecb6d3a103ed465` for
+  `1.3 (4)`.
+- Test-channel lineage upgrade: `check-upgrade --verify` on two throwaway-key fixture
+  receipts returned `COMPATIBLE lineage=testKey versionCode 3 -> 4`; emulator-5554
+  test-key-signed v1.2 (`3`) → v1.3 (`4`) `adb install -r` kept
+  `firstInstallTime=2026-12-27 15:37:21` and updated `versionCode=4`, `versionName=1.3`
+  (fixture repos and throwaway key deleted afterwards).
+- `pytest tests/test_release_pipeline.py`: 23 passed; full pytest at the time: 161 passed.
+
+### Remaining before a real release or signed update
 
 1. Provision real signing identities and the `android-release` GitHub environment; record
-   fingerprints in contracts and commit.
+   fingerprints in the three Android contracts (all still `UNPROVISIONED`/`pending`) and
+   commit on `main`.
 2. Record the Google Play app signing key fingerprint (Play console) and decide App Links
    hosts if App Links are enabled.
-3. Run the workflow from clean `main`; review the signed artifact, receipt, gate, and
-   `pending-submission` handoff. Upload/testing distribution/public release remain
-   separate, explicitly authorized actions not performed by this pipeline.
-4. iOS needs a Capacitor iOS project, Apple certificates/profiles, a macOS signing runner,
+3. Run the release workflow from a clean `main` commit; review the signed artifact,
+   receipt, gate, and `pending-submission` handoff. Upload, testing-channel distribution,
+   and public release remain separate, explicitly authorized actions not performed by this
+   pipeline.
+4. Produce and publish the first real signed direct update with `android-direct` /
+   `releaseKey`: clean-main build → sign/verify → upload the signed APK to its HTTPS URL →
+   set `public/app-update.json` (`enabled: true`, exact `sizeBytes`/`sha256`, higher
+   `versionCode`) → deploy → verify on a real `releaseKey`-signed install (Allow install
+   permission, download, verification, system installer, data preserved). Nothing has been
+   uploaded or published yet, and the shipped manifest stays disabled until then.
+5. iOS needs a Capacitor iOS project, Apple certificates/profiles, a macOS signing runner,
    and an active contract before any App Store preparation.

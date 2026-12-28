@@ -168,11 +168,17 @@ def test_expected_permissions_match_manifest_and_permitted_list(contracts):
     facts = C.repo_facts(ROOT)
     lock = K.read_json(ROOT / "release/toolchain.lock.json")
     assert facts["manifestPermissions"] == [
+        "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_LOCAL_NETWORK",
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_ADMIN",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.BLUETOOTH_SCAN",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "android.permission.INTERNET",
         "android.permission.POST_NOTIFICATIONS",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
         "android.permission.WAKE_LOCK",
     ]
     assert facts["manifestAutoVerifyAppLinks"] is False

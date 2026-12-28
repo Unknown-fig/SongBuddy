@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Only the app-private Pictures directory used by Capacitor's WebView file
-     chooser (camera capture) is exposed through the FileProvider. -->
+     chooser (camera capture) and the cache updates folder used for sideload
+     APK installs are exposed through the FileProvider. -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <external-files-path name="capture_images" path="Pictures/" />
+    <cache-path name="app_updates" path="updates/" />
 </paths>

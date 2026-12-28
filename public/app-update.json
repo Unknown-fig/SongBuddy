@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "enabled": false,
+  "versionCode": 7,
+  "versionName": "1.4.2",
+  "apkUrl": "",
+  "sha256": "",
+  "sizeBytes": 0,
+  "publishedAt": "2026-12-28T00:00:00Z",
+  "releaseNotes": "Listening stats now count real played seconds, Wrapped was replaced by Profile > Stats, and Device Control adds nearby Bluetooth pairing plus in-app update delivery."
+}

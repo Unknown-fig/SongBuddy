@@ -13,6 +13,8 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(LocalNetworkPlugin.class);
         registerPlugin(PlaybackPlugin.class);
+        registerPlugin(AppUpdatePlugin.class);
+        registerPlugin(BluetoothDevicesPlugin.class);
         super.onCreate(savedInstanceState);
         hardenWebView();
         EdgeToEdge.enable(this);

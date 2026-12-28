@@ -16,7 +16,7 @@
   // URL still takes priority and the runtime falls back here if it is unreachable.
   const HOSTED_BACKEND_URL = 'https://songbuddy-swart.vercel.app';
   const STARTUP_TEST_TIMEOUT_MS = 4500;
-  const APP_BUILD = '1.4.1';
+  const APP_BUILD = '1.4.2';
 
   // Resolves once native bridge startup checks (including any hosted fallback)
   // have settled. app.js awaits this before its first API call so the runtime
@@ -444,14 +444,34 @@
           return;
         }
 
-        // 8. On phones, back from the Now Playing tab (or any non-Home view)
+        // 8. Close Stats, Device Control, and App Update sheets if open
+        const sheetModals = [
+          ['stats-modal', 'closeStatsModal'],
+          ['bluetooth-modal', 'closeBluetoothModal'],
+          ['app-update-modal', 'closeAppUpdateModal']
+        ];
+        for (const [modalId, closeFnName] of sheetModals) {
+          const sheetModal = document.getElementById(modalId);
+          if (sheetModal && !sheetModal.classList.contains('hidden')) {
+            if (typeof controls[closeFnName] === 'function') {
+              controls[closeFnName]();
+            } else {
+              sheetModal.classList.add('hidden');
+              sheetModal.setAttribute('aria-hidden', 'true');
+            }
+            consumed();
+            return;
+          }
+        }
+
+        // 9. On phones, back from the Now Playing tab (or any non-Home view)
         // returns to the Home tab first instead of leaving the app.
         if (typeof controls.goHomeTab === 'function' && controls.goHomeTab()) {
           consumed();
           return;
         }
 
-        // 9. Return to home view if in search/library/radio
+        // 10. Return to home view if in search/library/radio
         if (window.state && window.state.activeView !== 'home') {
           if (typeof window.switchView === 'function') {
             window.switchView('home');
@@ -460,7 +480,7 @@
           }
         }
 
-        // 10. Double tap to exit app
+        // 11. Double tap to exit app
         const now = Date.now();
         if (now - lastBackPress < 2000) {
           App.exitApp();

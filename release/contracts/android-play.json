@@ -8,8 +8,8 @@
   "artifactType": "aab",
   "application": {
     "packageId": "com.songbuddy.app",
-    "versionName": "1.4.1",
-    "versionCode": 6,
+    "versionName": "1.4.2",
+    "versionCode": 7,
     "minSdk": 26,
     "targetSdk": 37,
     "compileSdk": 37
@@ -64,23 +64,35 @@
   },
   "permissions": {
     "expectedDeclared": [
-      "android.permission.INTERNET",
+      "android.permission.ACCESS_FINE_LOCATION",
       "android.permission.ACCESS_LOCAL_NETWORK",
+      "android.permission.BLUETOOTH",
+      "android.permission.BLUETOOTH_ADMIN",
+      "android.permission.BLUETOOTH_CONNECT",
+      "android.permission.BLUETOOTH_SCAN",
       "android.permission.FOREGROUND_SERVICE",
       "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+      "android.permission.INTERNET",
       "android.permission.POST_NOTIFICATIONS",
+      "android.permission.REQUEST_INSTALL_PACKAGES",
       "android.permission.WAKE_LOCK"
     ],
     "permitted": [
-      "android.permission.INTERNET",
+      "android.permission.ACCESS_FINE_LOCATION",
       "android.permission.ACCESS_LOCAL_NETWORK",
+      "android.permission.BLUETOOTH",
+      "android.permission.BLUETOOTH_ADMIN",
+      "android.permission.BLUETOOTH_CONNECT",
+      "android.permission.BLUETOOTH_SCAN",
       "android.permission.FOREGROUND_SERVICE",
       "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+      "android.permission.INTERNET",
       "android.permission.POST_NOTIFICATIONS",
+      "android.permission.REQUEST_INSTALL_PACKAGES",
       "android.permission.WAKE_LOCK",
       "com.songbuddy.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
     ],
-    "rationale": "INTERNET for streaming/search; ACCESS_LOCAL_NETWORK for Android 17+ LAN server access; FOREGROUND_SERVICE and FOREGROUND_SERVICE_MEDIA_PLAYBACK for the screen-off mediaPlayback foreground service; POST_NOTIFICATIONS for the MediaStyle playback notification (Android 13+); WAKE_LOCK to keep the CPU alive while audio plays with the screen off. DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION is the signature-level permission auto-added by androidx.core for non-exported dynamic receivers."
+    "rationale": "INTERNET for streaming/search; ACCESS_LOCAL_NETWORK for Android 17+ LAN server access; FOREGROUND_SERVICE and FOREGROUND_SERVICE_MEDIA_PLAYBACK for the screen-off mediaPlayback foreground service; POST_NOTIFICATIONS for the MediaStyle playback notification (Android 13+); WAKE_LOCK to keep the CPU alive while audio plays with the screen off; REQUEST_INSTALL_PACKAGES so the in-app updater can hand a verified update APK to Android's package installer; BLUETOOTH / BLUETOOTH_ADMIN (Android 11 and older only) and ACCESS_FINE_LOCATION (Android 11 and older only, needed for classic discovery) for Device Control device listing and pairing; BLUETOOTH_SCAN (neverForLocation) and BLUETOOTH_CONNECT for Android 12+ nearby-device discovery, pairing, and audio-route status. DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION is the signature-level permission auto-added by androidx.core for non-exported dynamic receivers."
   },
   "upgradeContract": {
     "applicationIdStable": true,
@@ -88,8 +100,8 @@
     "signingLineage": "appSigningKey",
     "testChannel": "internal-test",
     "previous": {
-      "versionName": "1.4",
-      "versionCode": 5
+      "versionName": "1.4.1",
+      "versionCode": 6
     },
     "notes": "Play upgrades are compatible while applicationId stays com.songbuddy.app, versionCode strictly increases, and the Google-held app signing key is unchanged. The upload key may be reset through Play Console without breaking installed-app upgrades. Play internal testing delivers Play-signed APKs under the same app signing lineage."
   },

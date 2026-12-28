@@ -56,7 +56,7 @@
   },
   "capacitor": {
     "lockfile": "mobile/package-lock.json",
-    "lockfileSha256": "90de31cc26bec6b888e8fcba033e5ba9738328528ad903c0c01874664b6c37a2",
+    "lockfileSha256": "33bbc526c3157f3418fc1aa52ef823e6b33452b173c60e4baf66142918a3d466",
     "packages": {
       "@capacitor/android": "9.2.1",
       "@capacitor/app": "9.0.3",
