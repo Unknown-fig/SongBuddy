@@ -168,7 +168,9 @@ same signing key, higher `versionCode`; app data is preserved by the OS).
      `versionCode`.
   4. Edit `public/app-update.json` with `enabled: true`, the new `versionCode`/
      `versionName`, the exact `apkUrl`, lowercase `sha256`, exact `sizeBytes`, an ISO-8601
-     `publishedAt`, and `releaseNotes`; commit on `main` and let Vercel deploy.
+     `publishedAt`, and `releaseNotes`; commit and push `main`, then publish with
+     `vercel --prod` from clean `main` (project `unknown-fig/songbuddy`). Pushing `main`
+     alone does not deploy: Vercel Git integration is not connected.
   5. Verify `GET /app-update.json` returns 200 JSON with the `no-store` and
      `Access-Control-Allow-Origin: *` headers and the expected values, then run an
      on-device check from a real `releaseKey`-signed install (Allow install permission →
@@ -179,7 +181,8 @@ same signing key, higher `versionCode`; app data is preserved by the OS).
 - **QA-only override**: `window.__sbUpdateManifestUrl` replaces the candidate list with
   one explicit URL. It is not persisted and must never be set in production; local QA
   used `adb reverse` + a temporary manifest server, then cleared it and restored the
-  default manifest. Hosted `/app-update.json` only exists after `main` is pushed.
+  default manifest. The hosted `/app-update.json` only updates after a production deploy
+  (`vercel --prod`), not from a `git push` alone.
 
 ### iOS contract
 
@@ -489,6 +492,17 @@ Verified locally with the pinned toolchain (JDK 21.0.13.1+2, Android SDK build-t
   APK cases were rejected. The temporary server was stopped and the `adb reverse` removed.
 - `pytest tests -q --ignore=tests/test_live_network.py` now covers the release pipeline and
   v1.4.2 features; tests do not require JDK/Node/Android SDK.
+- Hosted production deployment (2026-12-28): the live site had been stuck on a ~20-day-old
+  deployment (pre-v1.2 web shell, no `/app-update.json`) because Vercel Git integration is
+  not connected. `.vercelignore` now excludes `/mobile`, `/release`, `/loop-stack`, and
+  `/.agents` (upload reduced from 1,466 files / 90 MB to 89 files / 2.9 MB), and
+  `vercel --prod` (project `unknown-fig/songbuddy`, deployment
+  `dpl_9tXdvp5mngkRFgEzUUDER8Tm6xb1`, aliased to `https://songbuddy-swart.vercel.app`)
+  published v1.4.2. Verified live: `/`, `/app.js`, and `/sw.js` are hash-identical to
+  `public/` (SW `songbuddy-app-v35`, `?v=84`), `/api/health` is healthy, and
+  `/app-update.json` returns 200 JSON identical to `public/app-update.json` with
+  `Cache-Control: no-cache, no-store, must-revalidate` and `Access-Control-Allow-Origin: *`.
+  Future web/manifest changes require a manual `vercel --prod` after pushing `main`.
 - `.github/workflows/android-release.yml` is unchanged by v1.4.2 and has still not been
   executed on GitHub Actions (real signing identities are not provisioned).
 
