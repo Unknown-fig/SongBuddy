@@ -1,5 +1,7 @@
 import json
+import os
 import sys
+import urllib.parse
 from pathlib import Path
 
 # Add project root to sys.path
@@ -26,6 +28,13 @@ except ModuleNotFoundError as e:
         from spot_extractor.tagger import apply_id3_tags
     else:
         raise
+
+from feature_flags import (
+    ENABLE_OPENSUBSONIC,
+    ENABLE_BUDDY_FEED,
+    ENABLE_PARTY_JUKEBOX,
+    ENABLE_SHARE_LINKS,
+)
 
 try:
     from network_resilience import (
@@ -356,62 +365,131 @@ def analyze_karaoke_readiness(title: str, artist: str) -> str:
     except Exception as e:
         return json.dumps({"status": "error", "message": f"Karaoke analysis failed: {str(e)}"})
 
-@mcp.tool()
-def subsonic_ping(username: str = "admin", password: str = "songbuddy") -> str:
+def _default_subsonic_base_url() -> str:
+    return (
+        os.getenv("SONGBUDDY_PUBLIC_URL")
+        or os.getenv("SONGBUDDY_SERVER_URL")
+        or f"http://127.0.0.1:{os.getenv('PORT', '8000')}"
+    ).rstrip("/")
+
+
+def _subsonic_url(base_url: str, path: str, params=None) -> str:
+    query = urllib.parse.urlencode(params or {})
+    return f"{base_url.rstrip('/')}{path}?{query}" if query else f"{base_url.rstrip('/')}{path}"
+
+
+def subsonic_ping(username: str = "", password: str = "") -> str:
     """
     OpenSubsonic Protocol Ping:
     Verifies connection status, authentication, and protocol readiness against SongBuddy's OpenSubsonic server.
-    Returns protocol version, server type, latency, and supported extensions.
+    Credentials fall back to SUBSONIC_USER / SUBSONIC_PASSWORD; nothing is hardcoded.
     """
     try:
-        import hashlib
-        from opensubsonic import authenticate_subsonic, OPEN_SUBSONIC_EXTENSIONS, SUBSONIC_API_VERSION
+        from opensubsonic import (
+            authenticate_subsonic,
+            build_subsonic_auth_params,
+            is_subsonic_gateway_configured,
+            OPEN_SUBSONIC_EXTENSIONS,
+            SUBSONIC_API_VERSION,
+        )
         import server
-        
-        salt = "sb_mcp_salt"
-        token = hashlib.md5((password + salt).encode("utf-8")).hexdigest()
-        params = {"u": [username], "t": [token], "s": [salt], "f": ["json"]}
-        is_auth, user, err = authenticate_subsonic(params, server.USERS_DB)
-        
-        return json.dumps({
-            "status": "ok" if is_auth else "failed",
-            "authenticated": is_auth,
-            "username": user or username,
+
+        result = {
+            "status": "failed",
+            "authenticated": False,
+            "username": None,
             "server_type": "songbuddy",
             "subsonic_version": SUBSONIC_API_VERSION,
             "openSubsonic": True,
             "extensions_supported": [e["name"] for e in OPEN_SUBSONIC_EXTENSIONS],
-            "error": err
-        }, indent=2)
+            "error": None,
+        }
+        if not is_subsonic_gateway_configured():
+            result["error"] = "OpenSubsonic authentication is not configured"
+            result["message"] = "Set SUBSONIC_USER and SUBSONIC_PASSWORD (or SUBSONIC_API_KEY)."
+            return json.dumps(result, indent=2)
+
+        auth = build_subsonic_auth_params(username=username, password=password)
+        if not auth:
+            result["error"] = "Wrong username or password"
+            result["username"] = (username or "").strip() or None
+            return json.dumps(result, indent=2)
+
+        params = {key: [value] for key, value in auth.items()}
+        params["f"] = ["json"]
+        is_auth, user, err = authenticate_subsonic(params, server.USERS_DB)
+        result["status"] = "ok" if is_auth else "failed"
+        result["authenticated"] = bool(is_auth)
+        result["username"] = user or (username or "").strip() or None
+        result["error"] = err
+        return json.dumps(result, indent=2)
     except Exception as e:
         return json.dumps({"status": "error", "message": f"Subsonic ping failed: {str(e)}"})
 
-@mcp.tool()
-def subsonic_search(query: str, count: int = 10, username: str = "admin") -> str:
+def subsonic_search(query: str, count: int = 10, username: str = "") -> str:
     """
     OpenSubsonic Search Catalog:
     Queries the SongBuddy library and streaming catalog using the OpenSubsonic search3 specification.
-    Returns structured results with songs, albums, and artists formatted for mobile clients.
+    Uses SUBSONIC_USER / SUBSONIC_PASSWORD (or SUBSONIC_API_KEY) for authentication.
     """
     try:
         import server
-        from opensubsonic import OpenSubsonicController
+        from opensubsonic import (
+            OpenSubsonicController,
+            build_subsonic_auth_params,
+            is_subsonic_gateway_configured,
+        )
+        if not is_subsonic_gateway_configured():
+            return json.dumps({
+                "status": "failed",
+                "error": "OpenSubsonic authentication is not configured",
+                "message": "Set SUBSONIC_USER and SUBSONIC_PASSWORD (or SUBSONIC_API_KEY)."
+            }, indent=2)
+
+        auth = build_subsonic_auth_params(username=username)
+        if not auth:
+            return json.dumps({
+                "status": "failed",
+                "error": "Wrong username or password",
+                "message": f"No Subsonic credentials are available for user '{username}'."
+            }, indent=2)
+
         controller = OpenSubsonicController(server)
-        params = {"query": [query], "songCount": [str(count)], "u": [username], "f": ["json"]}
+        params = {key: [value] for key, value in auth.items()}
+        params.update({"query": [query], "songCount": [str(count)], "f": ["json"]})
         body, ctype, status = controller.handle_request("search3", params, http_method="GET")
         return body.decode("utf-8")
     except Exception as e:
         return json.dumps({"status": "error", "message": f"Subsonic search failed: {str(e)}"})
 
-@mcp.tool()
-def subsonic_stream_info(track_id: str, server_base_url: str = "https://songbuddy-swart.vercel.app") -> str:
+def subsonic_stream_info(track_id: str, server_base_url: str = "") -> str:
     """
     OpenSubsonic Stream Endpoint Resolver:
     Resolves the streaming URL, bitrate, and headers for third-party Subsonic clients (Symfonium, Feishin, DSub, Amperfy).
+    Requires explicit SUBSONIC_* credentials; returns an error payload when unconfigured.
     """
     try:
         import server
-        from opensubsonic import format_subsonic_song
+        from opensubsonic import (
+            build_subsonic_auth_params,
+            format_subsonic_song,
+            is_subsonic_gateway_configured,
+        )
+        if not is_subsonic_gateway_configured():
+            return json.dumps({
+                "status": "error",
+                "track_id": track_id,
+                "message": "OpenSubsonic authentication is not configured. Set SUBSONIC_USER and SUBSONIC_PASSWORD (or SUBSONIC_API_KEY)."
+            }, indent=2)
+
+        auth_params = build_subsonic_auth_params()
+        if not auth_params:
+            return json.dumps({
+                "status": "error",
+                "track_id": track_id,
+                "message": "OpenSubsonic credentials are unavailable for the configured gateway user."
+            }, indent=2)
+
         song = None
         for t in getattr(server, "FEATURED_TRACKS", []):
             if t.get("id") == track_id:
@@ -420,8 +498,13 @@ def subsonic_stream_info(track_id: str, server_base_url: str = "https://songbudd
         if not song:
             song = format_subsonic_song({"id": track_id, "title": f"Track {track_id}", "artist": "SongBuddy"})
 
-        stream_url = f"{server_base_url.rstrip('/')}/rest/stream.view?id={track_id}&u=admin&p=songbuddy&v=1.16.1&c=Symfonium"
-        cover_art_url = f"{server_base_url.rstrip('/')}/rest/getCoverArt.view?id={track_id}&u=admin&p=songbuddy"
+        base_url = (server_base_url or _default_subsonic_base_url()).rstrip("/")
+        stream_url = _subsonic_url(
+            base_url,
+            "/rest/stream.view",
+            {**auth_params, "id": track_id, "v": "1.16.1", "c": "Symfonium"},
+        )
+        cover_art_url = _subsonic_url(base_url, "/rest/getCoverArt.view", {"id": track_id})
 
         return json.dumps({
             "status": "success",
@@ -438,46 +521,75 @@ def subsonic_stream_info(track_id: str, server_base_url: str = "https://songbudd
     except Exception as e:
         return json.dumps({"status": "error", "message": f"Subsonic stream info resolution failed: {str(e)}"})
 
-@mcp.tool()
-def subsonic_client_connect_info(server_url: str = "https://songbuddy-swart.vercel.app") -> str:
+def subsonic_client_connect_info(server_url: str = "") -> str:
     """
     OpenSubsonic Client Connection Guide:
-    Generates exact connection parameters, server URLs, and credential templates for mobile and desktop apps.
+    Generates connection parameters, server URLs, and setup steps without exposing raw secrets.
     """
-    clean_url = server_url.rstrip('/')
-    rest_url = f"{clean_url}/rest"
-    
-    return json.dumps({
-        "status": "success",
-        "protocol": "OpenSubsonic / Subsonic REST API v1.16.1",
-        "server_configuration": {
-            "server_url": rest_url,
-            "legacy_base_url": clean_url,
-            "username": "admin",
-            "default_password": "songbuddy",
-            "api_key": "songbuddy-subsonic-key",
-            "auth_scheme": "Token + Salt (MD5) or Plaintext / OpenSubsonic API Key"
-        },
-        "compatible_apps": {
-            "android": [
-                {"name": "Symfonium", "type": "Native Android", "setup": "Add Media Provider -> Subsonic -> Server: " + rest_url},
-                {"name": "DSub", "type": "Android", "setup": "Server URL: " + rest_url},
-                {"name": "Ultrasonic", "type": "F-Droid / Android", "setup": "Server: " + rest_url}
-            ],
-            "ios": [
-                {"name": "Amperfy", "type": "Native iOS", "setup": "Add Account -> Subsonic -> URL: " + rest_url},
-                {"name": "substreamer", "type": "iOS & Android", "setup": "Server URL: " + clean_url}
-            ],
-            "desktop": [
-                {"name": "Feishin", "type": "Windows/macOS/Linux", "setup": "Server -> Subsonic -> " + rest_url}
-            ]
-        },
-        "test_endpoints": {
-            "ping": f"{rest_url}/ping.view?u=admin&p=songbuddy&f=json",
-            "extensions": f"{rest_url}/getOpenSubsonicExtensions.view?f=json",
-            "search": f"{rest_url}/search3.view?query=starboy&u=admin&p=songbuddy&f=json"
-        }
-    }, indent=2)
+    try:
+        from opensubsonic import (
+            build_subsonic_auth_params,
+            get_subsonic_config,
+            is_subsonic_gateway_configured,
+        )
+        cfg = get_subsonic_config()
+        gateway_configured = is_subsonic_gateway_configured()
+        clean_url = (server_url or _default_subsonic_base_url()).rstrip("/")
+        rest_url = f"{clean_url}/rest"
+
+        # Only token+salt derived params are safe to show; never embed the raw
+        # password or API key in the connection guide.
+        display_auth = {}
+        if cfg["user"] and cfg["password"]:
+            derived = build_subsonic_auth_params() or {}
+            display_auth = {k: v for k, v in derived.items() if k in ("u", "t", "s")}
+
+        def _endpoint(path, extra=None):
+            query_params = dict(display_auth)
+            if extra:
+                query_params.update(extra)
+            query_params["f"] = "json"
+            return _subsonic_url(clean_url, path, query_params)
+
+        return json.dumps({
+            "status": "success",
+            "protocol": "OpenSubsonic / Subsonic REST API v1.16.1",
+            "server_configuration": {
+                "server_url": rest_url,
+                "legacy_base_url": clean_url,
+                "username": cfg["user"] or None,
+                "auth_configured": bool(cfg["user"] and cfg["password"]),
+                "api_key_configured": bool(cfg["api_key"]),
+                "gateway_configured": gateway_configured,
+                "auth_scheme": "Token + Salt (MD5) or Plaintext / OpenSubsonic API Key",
+                "note": (
+                    "Use the gateway credentials configured via SUBSONIC_USER / SUBSONIC_PASSWORD or SUBSONIC_API_KEY."
+                    if gateway_configured
+                    else "OpenSubsonic authentication is not configured. Set SUBSONIC_USER and SUBSONIC_PASSWORD (or SUBSONIC_API_KEY)."
+                )
+            },
+            "compatible_apps": {
+                "android": [
+                    {"name": "Symfonium", "type": "Native Android", "setup": "Add Media Provider -> Subsonic -> Server: " + rest_url},
+                    {"name": "DSub", "type": "Android", "setup": "Server URL: " + rest_url},
+                    {"name": "Ultrasonic", "type": "F-Droid / Android", "setup": "Server: " + rest_url}
+                ],
+                "ios": [
+                    {"name": "Amperfy", "type": "Native iOS", "setup": "Add Account -> Subsonic -> URL: " + rest_url},
+                    {"name": "substreamer", "type": "iOS & Android", "setup": "Server URL: " + clean_url}
+                ],
+                "desktop": [
+                    {"name": "Feishin", "type": "Windows/macOS/Linux", "setup": "Server -> Subsonic -> " + rest_url}
+                ]
+            },
+            "test_endpoints": {
+                "ping": _endpoint("/rest/ping.view"),
+                "extensions": f"{rest_url}/getOpenSubsonicExtensions.view?f=json",
+                "search": _endpoint("/rest/search3.view", {"query": "starboy"})
+            }
+        }, indent=2)
+    except Exception as e:
+        return json.dumps({"status": "error", "message": f"Subsonic connect info failed: {str(e)}"})
 
 @mcp.tool()
 def check_cookie_pool_health(verbose: bool = False) -> str:
@@ -561,7 +673,6 @@ def refresh_stream_token(video_id: str, byte_offset: int = 0) -> str:
         return json.dumps({"status": "unavailable", "message": "Stream refresher not loaded."})
 
 
-@mcp.tool()
 def create_jukebox_party(name: str = "SongBuddy VIP Lounge", max_guest_songs: int = 5) -> str:
     """
     Guest Jukebox & Party Voting Mode:
@@ -587,7 +698,6 @@ def create_jukebox_party(name: str = "SongBuddy VIP Lounge", max_guest_songs: in
     }, indent=2)
 
 
-@mcp.tool()
 def get_jukebox_queue(room_code: str = "PARTY1") -> str:
     """
     Guest Jukebox Queue Inspector:
@@ -601,7 +711,6 @@ def get_jukebox_queue(room_code: str = "PARTY1") -> str:
     return json.dumps(room.to_dict(), indent=2)
 
 
-@mcp.tool()
 def enqueue_jukebox_track(
     room_code: str,
     track_id: str,
@@ -637,7 +746,6 @@ def enqueue_jukebox_track(
         return json.dumps({"status": "error", "message": str(e)}, indent=2)
 
 
-@mcp.tool()
 def vote_jukebox_track(
     room_code: str,
     queue_id: str,
@@ -664,7 +772,6 @@ def vote_jukebox_track(
         return json.dumps({"status": "error", "message": str(e)}, indent=2)
 
 
-@mcp.tool()
 def mint_expirable_share_link(
     target_id: str,
     item_type: str = "track",
@@ -766,7 +873,6 @@ def record_recommendation_feedback(
     return json.dumps(res, indent=2)
 
 
-@mcp.tool()
 def get_buddy_activity_feed(user_id: str = "dave", limit: int = 10) -> str:
     """
     Retrieves the real-time Friend Activity / Buddy Feed modeled after Spotify's buddy-feed.spa.
@@ -790,7 +896,6 @@ def get_buddy_activity_feed(user_id: str = "dave", limit: int = 10) -> str:
     return "\n".join(lines)
 
 
-@mcp.tool()
 def broadcast_listening_activity(
     track_id: str,
     title: str,
@@ -817,7 +922,6 @@ def broadcast_listening_activity(
     return f"Successfully broadcasted '{title}' by '{artist}' for {display_name}."
 
 
-@mcp.tool()
 def sync_listen_along(friend_id: str) -> str:
     """
     Resolves a friend's active track for 1-click 'Listen Along' synchronized playback.
@@ -828,6 +932,39 @@ def sync_listen_along(friend_id: str) -> str:
     if not sync_data:
         return f"Friend '{friend_id}' is not currently active or not found."
     return json.dumps(sync_data, indent=2)
+
+
+def _register_feature_tools() -> None:
+    """Register optional feature tools according to startup feature flags."""
+    groups = (
+        (ENABLE_OPENSUBSONIC, (
+            subsonic_ping,
+            subsonic_search,
+            subsonic_stream_info,
+            subsonic_client_connect_info,
+        )),
+        (ENABLE_BUDDY_FEED, (
+            get_buddy_activity_feed,
+            broadcast_listening_activity,
+            sync_listen_along,
+        )),
+        (ENABLE_PARTY_JUKEBOX, (
+            create_jukebox_party,
+            get_jukebox_queue,
+            enqueue_jukebox_track,
+            vote_jukebox_track,
+        )),
+        (ENABLE_SHARE_LINKS, (
+            mint_expirable_share_link,
+        )),
+    )
+    for enabled, tools in groups:
+        if enabled:
+            for tool in tools:
+                mcp.tool()(tool)
+
+
+_register_feature_tools()
 
 
 if __name__ == "__main__":

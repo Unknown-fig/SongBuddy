@@ -15,6 +15,7 @@ import json
 import time
 import hashlib
 import logging
+import secrets
 import urllib.parse
 from typing import Dict, Any, List, Optional, Tuple, Union
 import xml.etree.ElementTree as ET
@@ -26,10 +27,70 @@ SUBSONIC_SERVER_TYPE = "songbuddy"
 SUBSONIC_SERVER_VERSION = "1.0.0"
 XMLNS = "http://subsonic.org/restapi"
 
-# Default configuration credentials
-SUBSONIC_DEFAULT_USER = os.getenv("SUBSONIC_USER", "admin")
-SUBSONIC_DEFAULT_PASSWORD = os.getenv("SUBSONIC_PASSWORD", "songbuddy")
-SUBSONIC_API_KEY = os.getenv("SUBSONIC_API_KEY", "songbuddy-subsonic-key")
+# OpenSubsonic gateway credentials have no defaults. They must be supplied
+# explicitly via environment variables; when they are missing every
+# authenticated OpenSubsonic request is rejected cleanly.
+
+def get_subsonic_config() -> Dict[str, str]:
+    """Returns the explicitly configured OpenSubsonic gateway credentials."""
+    return {
+        "user": (os.getenv("SUBSONIC_USER") or "").strip(),
+        "password": os.getenv("SUBSONIC_PASSWORD") or "",
+        "api_key": (os.getenv("SUBSONIC_API_KEY") or "").strip(),
+    }
+
+
+def is_subsonic_gateway_configured() -> bool:
+    """True when an explicit API key or explicit user+password pair is configured."""
+    cfg = get_subsonic_config()
+    return bool(cfg["api_key"]) or bool(cfg["user"] and cfg["password"])
+
+
+def _build_token_params(username: str, password: str) -> Dict[str, str]:
+    salt = secrets.token_hex(8)
+    token = hashlib.md5((password + salt).encode("utf-8")).hexdigest()
+    return {"u": username, "t": token, "s": salt}
+
+
+def build_subsonic_auth_params(
+    username: Optional[str] = None,
+    password: Optional[str] = None,
+) -> Optional[Dict[str, str]]:
+    """Builds Subsonic client auth query parameters without embedding raw passwords.
+
+    Explicit username/password arguments win; otherwise the configured gateway
+    credentials are used. Returns a token+salt dict, an API key dict, or None
+    when no usable credentials are configured.
+    """
+    if not is_subsonic_gateway_configured():
+        return None
+
+    cfg = get_subsonic_config()
+    explicit_user = (username or "").strip()
+    explicit_password = password if password is not None else ""
+
+    if explicit_user and explicit_password:
+        return _build_token_params(explicit_user, explicit_password)
+
+    if cfg["user"] and cfg["password"] and (
+        not explicit_user or explicit_user.lower() == cfg["user"].lower()
+    ):
+        return _build_token_params(cfg["user"], cfg["password"])
+
+    if cfg["api_key"]:
+        params: Dict[str, str] = {"apiKey": cfg["api_key"]}
+        if explicit_user:
+            params["u"] = explicit_user
+        return params
+
+    return None
+
+
+def _secure_equals(left: Any, right: Any) -> bool:
+    """Constant-time string comparison that tolerates non-ASCII input."""
+    if not isinstance(left, str) or not isinstance(right, str):
+        return False
+    return secrets.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
 
 # OpenSubsonic extension declarations
 OPEN_SUBSONIC_EXTENSIONS = [
@@ -92,13 +153,23 @@ def authenticate_subsonic(params: Dict[str, List[str]], users_db: Dict[str, Any]
     """
     Authenticates an OpenSubsonic / Subsonic client request.
     Returns (is_authenticated, username, error_message).
-    
+
     Supported authentication schemes:
     1. Token + Salt (t=md5(password + salt), s=salt) [Modern Subsonic 1.13+]
     2. Legacy Password (p=password or p=enc:hexpassword)
     3. OpenSubsonic API Key (apiKey=...)
-    4. Test / guest fallback if REQUIRE_AUTH is false.
+
+    Gateway credentials come only from explicit SUBSONIC_* environment values.
+    When nothing is configured, every request is rejected. Per-user USERS_DB
+    credentials remain usable only while an explicit gateway configuration exists.
     """
+    if not is_subsonic_gateway_configured():
+        return False, None, "OpenSubsonic authentication is not configured"
+
+    cfg = get_subsonic_config()
+    gateway_user = cfg["user"].lower()
+    gateway_password = cfg["password"]
+
     username = params.get("u", [""])[0].strip()
     token = params.get("t", [""])[0].strip()
     salt = params.get("s", [""])[0].strip()
@@ -107,39 +178,37 @@ def authenticate_subsonic(params: Dict[str, List[str]], users_db: Dict[str, Any]
 
     # 1. API Key authentication
     if api_key:
-        if api_key == SUBSONIC_API_KEY:
-            return True, username or SUBSONIC_DEFAULT_USER, None
+        if cfg["api_key"] and _secure_equals(api_key, cfg["api_key"]):
+            resolved = username.lower() if username else (gateway_user or "apikey")
+            if gateway_user and resolved != gateway_user:
+                return False, None, "Wrong username or password"
+            return True, resolved, None
         for u_name, u_data in users_db.items():
-            if u_data.get("api_key") == api_key:
+            if not isinstance(u_data, dict):
+                continue
+            stored_key = u_data.get("api_key")
+            if isinstance(stored_key, str) and stored_key and _secure_equals(api_key, stored_key):
                 return True, u_name, None
+        return False, None, "Wrong username or password"
 
-    # Security enforcement: REQUIRE_AUTH defaults to true in all environments.
-    require_auth = os.getenv("REQUIRE_AUTH", "true").lower() == "true"
-    is_relaxed_test = (os.getenv("ENVIRONMENT") == "test") and not require_auth
-
-    # If no username provided, fail auth unless in explicitly relaxed test mode
     if not username:
-        if is_relaxed_test:
-            return True, SUBSONIC_DEFAULT_USER, None
         return False, None, "Parameter 'u' (username) is required"
 
     user_candidate = username.lower()
 
     # 2. Token + Salt authentication: md5(password + salt)
     if token and salt:
-        # Check against default admin/subsonic user
-        expected_admin_token = hashlib.md5((SUBSONIC_DEFAULT_PASSWORD + salt).encode("utf-8")).hexdigest().lower()
-        if token.lower() == expected_admin_token:
-            return True, user_candidate, None
+        if gateway_user and gateway_password and user_candidate == gateway_user:
+            expected_gateway_token = hashlib.md5((gateway_password + salt).encode("utf-8")).hexdigest()
+            if _secure_equals(token.lower(), expected_gateway_token.lower()):
+                return True, user_candidate, None
 
-        # Check against users in USERS_DB
         user_record = users_db.get(user_candidate)
-        if user_record:
-            # Check user-specific subsonic password
+        if isinstance(user_record, dict):
             u_pwd = user_record.get("subsonic_password")
-            if u_pwd:
-                expected_user_token = hashlib.md5((u_pwd + salt).encode("utf-8")).hexdigest().lower()
-                if token.lower() == expected_user_token:
+            if isinstance(u_pwd, str) and u_pwd:
+                expected_user_token = hashlib.md5((u_pwd + salt).encode("utf-8")).hexdigest()
+                if _secure_equals(token.lower(), expected_user_token.lower()):
                     return True, user_candidate, None
 
     # 3. Legacy password authentication: p or enc:hex
@@ -151,24 +220,23 @@ def authenticate_subsonic(params: Dict[str, List[str]], users_db: Dict[str, Any]
             except Exception:
                 pass
 
-        if plain_pwd == SUBSONIC_DEFAULT_PASSWORD:
-            return True, user_candidate, None
+        if gateway_user and gateway_password and user_candidate == gateway_user:
+            if _secure_equals(plain_pwd, gateway_password):
+                return True, user_candidate, None
 
         user_record = users_db.get(user_candidate)
-        if user_record:
-            if user_record.get("subsonic_password") == plain_pwd:
+        if isinstance(user_record, dict):
+            u_pwd = user_record.get("subsonic_password")
+            if isinstance(u_pwd, str) and u_pwd and _secure_equals(plain_pwd, u_pwd):
                 return True, user_candidate, None
             # Check argon2/pbkdf2 hash via auth_manager if available
             try:
                 from auth import auth_manager
-                if auth_manager.verify_password(plain_pwd, user_record.get("password_hash", "")):
+                password_hash = user_record.get("password_hash", "")
+                if isinstance(password_hash, str) and password_hash and auth_manager.verify_password(plain_pwd, password_hash):
                     return True, user_candidate, None
             except Exception:
                 pass
-
-    # 4. Fallback only if REQUIRE_AUTH is explicitly false in test mode
-    if is_relaxed_test:
-        return True, user_candidate, None
 
     return False, None, "Wrong username or password"
 
@@ -278,11 +346,9 @@ class OpenSubsonicController:
         users_db = getattr(self.server, "USERS_DB", {})
         is_auth, username, err_msg = authenticate_subsonic(params, users_db)
 
-        # Note: ping can be allowed or returned as 40 error if bad auth
-        if not is_auth:
+        # Note: ping returns code 40 on failed auth; there is no anonymous fallback
+        if not is_auth or not username:
             return build_subsonic_response(error=(40, err_msg or "Wrong username or password"), is_json=is_json)
-
-        username = username or SUBSONIC_DEFAULT_USER
 
         # 3. Route methods
         if clean_method == "ping":
@@ -357,7 +423,7 @@ class OpenSubsonicController:
             song_id = params.get("id", [""])[0]
             if not song_id:
                 return build_subsonic_response(error=(10, "Required parameter 'id' is missing"), is_json=is_json)
-            song = self._resolve_song(song_id)
+            song = self._resolve_song(song_id, username=username)
             if not song:
                 return build_subsonic_response(error=(70, f"Song '{song_id}' not found"), is_json=is_json)
             return build_subsonic_response({"song": song}, is_json=is_json)
@@ -366,12 +432,12 @@ class OpenSubsonicController:
             song_id = params.get("id", [""])[0]
             artist = params.get("artist", [""])[0]
             title = params.get("title", [""])[0]
-            lyrics_data = self._get_lyrics(song_id, artist, title)
+            lyrics_data = self._get_lyrics(song_id, artist, title, username=username)
             return build_subsonic_response({"lyrics": lyrics_data}, is_json=is_json)
 
         elif clean_method == "getLyricsBySongId":
             song_id = params.get("id", [""])[0]
-            structured_lyrics = self._get_structured_lyrics(song_id)
+            structured_lyrics = self._get_structured_lyrics(song_id, username=username)
             return build_subsonic_response({"lyricsList": structured_lyrics}, is_json=is_json)
 
         elif clean_method == "getPlaylists":
@@ -413,7 +479,7 @@ class OpenSubsonicController:
         elif clean_method == "scrobble":
             song_id = params.get("id", [""])[0]
             if song_id:
-                track = self._resolve_song(song_id) or {"id": song_id, "title": "Track", "artist": "Artist"}
+                track = self._resolve_song(song_id, username=username) or {"id": song_id, "title": "Track", "artist": "Artist"}
                 from library_store import library_store
                 library_store.record_user_play(username, track)
             return build_subsonic_response({}, is_json=is_json)
@@ -422,7 +488,7 @@ class OpenSubsonicController:
             song_id = params.get("id", [""])[0]
             is_unstar = clean_method == "unstar"
             if song_id:
-                track = self._resolve_song(song_id) or {"id": song_id, "title": "Track", "artist": "Artist"}
+                track = self._resolve_song(song_id, username=username) or {"id": song_id, "title": "Track", "artist": "Artist"}
                 from library_store import library_store
                 library_store.toggle_user_favorite(username, track, remove=is_unstar)
             return build_subsonic_response({}, is_json=is_json)
@@ -495,16 +561,21 @@ class OpenSubsonicController:
             "song": songs
         }
 
-    def _resolve_song(self, song_id: str) -> Optional[Dict[str, Any]]:
+    def _resolve_song(self, song_id: str, username: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Resolves full track metadata by song ID."""
         # 1. Search in FEATURED_TRACKS
         for t in getattr(self.server, "FEATURED_TRACKS", []):
             if t.get("id") == song_id:
                 return format_subsonic_song(t)
 
-        # 2. Search in library store (favorites & history)
+        # 2. Search in library store (favorites & history) for the authenticated
+        #    user and the configured gateway user only.
         from library_store import library_store
-        for user_id in [SUBSONIC_DEFAULT_USER, "guest", "admin"]:
+        candidate_users: List[str] = []
+        for candidate in (username, get_subsonic_config().get("user")):
+            if candidate and candidate not in candidate_users:
+                candidate_users.append(candidate)
+        for user_id in candidate_users:
             favs = library_store.get_user_favorites(user_id)
             for f in favs:
                 if f.get("id") == song_id:
@@ -626,10 +697,10 @@ class OpenSubsonicController:
             "child": songs
         }
 
-    def _get_lyrics(self, song_id: str, artist: str, title: str) -> Dict[str, Any]:
+    def _get_lyrics(self, song_id: str, artist: str, title: str, username: Optional[str] = None) -> Dict[str, Any]:
         """Resolves plain lyrics for Subsonic getLyrics."""
         if not title and song_id:
-            s = self._resolve_song(song_id)
+            s = self._resolve_song(song_id, username=username)
             if s:
                 title = s["title"]
                 artist = s["artist"]
@@ -645,9 +716,9 @@ class OpenSubsonicController:
         except Exception:
             return {"artist": artist, "title": title, "value": "Lyrics unavailable."}
 
-    def _get_structured_lyrics(self, song_id: str) -> Dict[str, Any]:
+    def _get_structured_lyrics(self, song_id: str, username: Optional[str] = None) -> Dict[str, Any]:
         """Resolves OpenSubsonic structured timestamped lyrics."""
-        s = self._resolve_song(song_id)
+        s = self._resolve_song(song_id, username=username)
         title = s["title"] if s else "Track"
         artist = s["artist"] if s else "Artist"
 
@@ -716,7 +787,7 @@ class OpenSubsonicController:
         from library_store import library_store
         tracks = []
         for sid in song_ids:
-            s = self._resolve_song(sid)
+            s = self._resolve_song(sid, username=username)
             if s:
                 tracks.append(s)
 
@@ -763,7 +834,7 @@ class OpenSubsonicController:
 
         # Add new songs
         for sid in song_ids_to_add:
-            s = self._resolve_song(sid)
+            s = self._resolve_song(sid, username=username)
             if s:
                 tracks.append(s)
 

@@ -280,12 +280,12 @@ def test_mcp_tools_daily_mixes_and_feedback():
 
 
 @pytest.mark.integration
-def test_http_recommendation_endpoints(client):
+def test_http_recommendation_endpoints(client, auth_headers):
     import json
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", **auth_headers}
 
     # 1. GET /api/recommendations/daily-mixes
-    client.request("GET", "/api/recommendations/daily-mixes?user_id=dave")
+    client.request("GET", "/api/recommendations/daily-mixes?user_id=dave", headers=auth_headers)
     resp_mixes = client.getresponse()
     assert resp_mixes.status == 200
     mix_data = json.loads(resp_mixes.read().decode("utf-8"))
@@ -295,7 +295,7 @@ def test_http_recommendation_endpoints(client):
     assert mix_data["mixes"][0]["id"] == "daily_mix_1"
 
     # 2. GET /api/recommendations/discover-weekly
-    client.request("GET", "/api/recommendations/discover-weekly?user_id=dave")
+    client.request("GET", "/api/recommendations/discover-weekly?user_id=dave", headers=auth_headers)
     resp_dw = client.getresponse()
     assert resp_dw.status == 200
     dw_data = json.loads(resp_dw.read().decode("utf-8"))
@@ -305,7 +305,7 @@ def test_http_recommendation_endpoints(client):
     assert len(dw_data["discover_weekly"]["tracks"]) >= 5
 
     # 3. GET /api/recommendations/daylist
-    client.request("GET", "/api/recommendations/daylist?user_id=dave&hour=14&day=Friday")
+    client.request("GET", "/api/recommendations/daylist?user_id=dave&hour=14&day=Friday", headers=auth_headers)
     resp_dl = client.getresponse()
     assert resp_dl.status == 200
     dl_data = json.loads(resp_dl.read().decode("utf-8"))
@@ -316,7 +316,7 @@ def test_http_recommendation_endpoints(client):
     assert len(dl_data["daylist"]["tracks"]) >= 4
 
     # 4. GET /api/recommendations/context
-    client.request("GET", "/api/recommendations/context?user_id=dave")
+    client.request("GET", "/api/recommendations/context?user_id=dave", headers=auth_headers)
     resp_ctx = client.getresponse()
     assert resp_ctx.status == 200
     ctx_data = json.loads(resp_ctx.read().decode("utf-8"))

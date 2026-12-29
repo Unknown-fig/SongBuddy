@@ -226,8 +226,8 @@ def test_http_stream_refresh_endpoint(client):
 
 
 @pytest.mark.integration
-def test_http_cookie_rotate_endpoint(client):
-    headers = {"Content-Type": "application/json"}
+def test_http_cookie_rotate_endpoint(client, auth_headers):
+    headers = {"Content-Type": "application/json", **auth_headers}
     client.request("POST", "/api/cookies/rotate", body=json.dumps({}), headers=headers)
     resp = client.getresponse()
     assert resp.status == 200

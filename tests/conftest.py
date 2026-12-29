@@ -9,11 +9,34 @@ sys.path.insert(0, str(Path(__file__).parent.parent.resolve()))
 # Configure test environment
 os.environ["ENVIRONMENT"] = "test"
 os.environ["SECRET_KEY"] = "test-secret-key-that-is-at-least-32-chars-long!"
-os.environ["REQUIRE_AUTH"] = "false"
 os.environ["PORT"] = "8000"
-os.environ["ENABLE_DEMO_ACCOUNT"] = "true"
+os.environ["ENABLE_OPENSUBSONIC"] = "true"
+os.environ["ENABLE_BUDDY_FEED"] = "true"
+os.environ["ENABLE_PARTY_JUKEBOX"] = "true"
+os.environ["ENABLE_SHARE_LINKS"] = "true"
 
-from server import BoundedLRUCache, SimpleRateLimiter, FEATURED_TRACKS
+from server import BoundedLRUCache, SimpleRateLimiter, FEATURED_TRACKS, RATE_LIMITER, STREAM_RATE_LIMITER
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiters():
+    """Clear sliding-window state so tests never inherit each other's 429 counts."""
+    RATE_LIMITER._requests.clear()
+    RATE_LIMITER._banned.clear()
+    RATE_LIMITER._violations.clear()
+    STREAM_RATE_LIMITER._clients.clear()
+    yield
+
+
+@pytest.fixture
+def auth_token(auth):
+    """Valid JWT for a non-persisted test user."""
+    return auth.create_access_token(user_id="conftest_user", scopes=["read", "stream"])
+
+
+@pytest.fixture
+def auth_headers(auth_token):
+    return {"Authorization": f"Bearer {auth_token}"}
 
 @pytest.fixture
 def cache():

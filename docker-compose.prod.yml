@@ -17,7 +17,6 @@ services:
       - ENVIRONMENT=production
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - LOG_FORMAT=${LOG_FORMAT:-json}
-      - REQUIRE_AUTH=${REQUIRE_AUTH:-false}
       - SECRET_KEY=${SECRET_KEY:-}
       - SPOTIPY_CLIENT_ID=${SPOTIPY_CLIENT_ID:-}
       - SPOTIPY_CLIENT_SECRET=${SPOTIPY_CLIENT_SECRET:-}

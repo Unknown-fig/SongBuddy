@@ -44,11 +44,9 @@ def test_search_endpoint(client):
     """Test /api/search endpoint"""
     from server import SEARCH_CACHE
     # search_tracks() keys the cache by (lowercased query, limit, structured, user_id);
-    # seed the exact keys (anonymous and the test-mode guest user) so the endpoint
-    # test never depends on a live YouTube search.
+    # seed the exact anonymous key so the endpoint test never depends on a live YouTube search.
     seeded = [{"id": "s1", "title": "Test Song", "artist": "Test Artist"}]
     SEARCH_CACHE.set(("test", 16, False, ""), seeded)
-    SEARCH_CACHE.set(("test", 16, False, "guest"), seeded)
     client.request("GET", "/api/search?q=test")
     response = client.getresponse()
     
@@ -87,12 +85,12 @@ def test_radio_endpoint_with_title(client):
     assert isinstance(data, list)
 
 @pytest.mark.integration
-def test_thumb_color_endpoint(client):
+def test_thumb_color_endpoint(client, auth_headers):
     """Test /api/thumb_color endpoint extracting RGB accent color"""
     from server import THUMB_COLOR_CACHE
     # Seed the per-video cache so the endpoint test never waits on i.ytimg.com.
     THUMB_COLOR_CACHE.set("4NRXx6U8ABQ", {"r": 225, "g": 29, "b": 72, "hex": "#e11d48"})
-    client.request("GET", "/api/thumb_color?id=4NRXx6U8ABQ")
+    client.request("GET", "/api/thumb_color?id=4NRXx6U8ABQ", headers=auth_headers)
     response = client.getresponse()
     assert response.status == 200
     data = json.loads(response.read().decode("utf-8"))
@@ -123,22 +121,48 @@ def test_security_headers(client):
 
 @pytest.mark.integration
 def test_auth_flow(client):
-    """Test user login and token revocation lifecycle"""
-    body = json.dumps({"username": "dave", "password": "SongBuddy2026!"})
-    client.request("POST", "/api/auth/login", body=body, headers={"Content-Type": "application/json"})
-    response = client.getresponse()
-    assert response.status == 200
-    data = json.loads(response.read().decode("utf-8"))
-    assert "access_token" in data
-    token = data["access_token"]
+    """Test user login, authenticated access, and token revocation lifecycle"""
+    import server
+    from auth import auth_manager
 
-    # Logout
-    client.request("POST", "/api/auth/logout", body="{}", headers={
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {token}"
-    })
-    logout_resp = client.getresponse()
-    assert logout_resp.status == 200
+    username = "endpoint_flow_user"
+    password = "EndpointFlowPass!26"
+    server.USERS_DB[username] = {
+        "password_hash": auth_manager.hash_password(password),
+        "name": "Endpoint Flow",
+        "email": "endpoint.flow@songbuddy.studio",
+    }
+    try:
+        body = json.dumps({"username": username, "password": password})
+        client.request("POST", "/api/auth/login", body=body, headers={"Content-Type": "application/json"})
+        response = client.getresponse()
+        assert response.status == 200
+        data = json.loads(response.read().decode("utf-8"))
+        assert "access_token" in data
+        token = data["access_token"]
+
+        # Token grants access to a private route.
+        auth_headers = {"Authorization": f"Bearer {token}"}
+        client.request("GET", "/api/social/privacy", headers=auth_headers)
+        private_resp = client.getresponse()
+        assert private_resp.status == 200
+        private_resp.read()
+
+        # Logout revokes the token.
+        client.request("POST", "/api/auth/logout", body="{}", headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}"
+        })
+        logout_resp = client.getresponse()
+        assert logout_resp.status == 200
+        logout_resp.read()
+
+        client.request("GET", "/api/social/privacy", headers=auth_headers)
+        revoked_resp = client.getresponse()
+        assert revoked_resp.status == 401
+        revoked_resp.read()
+    finally:
+        server.USERS_DB.pop(username, None)
 
 @pytest.mark.integration
 def test_queue_drawer_elements(client):
@@ -171,10 +195,10 @@ def test_queue_drawer_elements(client):
 
 
 @pytest.mark.integration
-def test_recommendations_and_mixes_endpoints(client):
+def test_recommendations_and_mixes_endpoints(client, auth_headers):
     """Test Spotify Daily Mixes 1-6, Discover Weekly, and BaRT context endpoints"""
     # 1. Daily Mixes
-    client.request("GET", "/api/recommendations/daily-mixes?user_id=dave")
+    client.request("GET", "/api/recommendations/daily-mixes?user_id=dave", headers=auth_headers)
     resp_mixes = client.getresponse()
     assert resp_mixes.status == 200
     mix_data = json.loads(resp_mixes.read().decode("utf-8"))
@@ -183,7 +207,7 @@ def test_recommendations_and_mixes_endpoints(client):
     assert mix_data["mixes"][0]["id"] == "daily_mix_1"
 
     # 2. Discover Weekly
-    client.request("GET", "/api/recommendations/discover-weekly?user_id=dave")
+    client.request("GET", "/api/recommendations/discover-weekly?user_id=dave", headers=auth_headers)
     resp_dw = client.getresponse()
     assert resp_dw.status == 200
     dw_data = json.loads(resp_dw.read().decode("utf-8"))
@@ -192,7 +216,7 @@ def test_recommendations_and_mixes_endpoints(client):
     assert len(dw_data["discover_weekly"]["tracks"]) >= 5
 
     # 3. BaRT Context
-    client.request("GET", "/api/recommendations/context?user_id=dave")
+    client.request("GET", "/api/recommendations/context?user_id=dave", headers=auth_headers)
     resp_ctx = client.getresponse()
     assert resp_ctx.status == 200
     ctx_data = json.loads(resp_ctx.read().decode("utf-8"))
@@ -201,12 +225,12 @@ def test_recommendations_and_mixes_endpoints(client):
 
     # 4. BaRT Implicit Feedback
     fb_payload = json.dumps({
-        "user_id": "dave",
         "track_id": "4NRXx6U8ABQ",
         "action": "stream",
         "listen_seconds": 45
     })
-    client.request("POST", "/api/recommendations/feedback", body=fb_payload, headers={"Content-Type": "application/json"})
+    fb_headers = {"Content-Type": "application/json", **auth_headers}
+    client.request("POST", "/api/recommendations/feedback", body=fb_payload, headers=fb_headers)
     resp_fb = client.getresponse()
     assert resp_fb.status == 200
     fb_data = json.loads(resp_fb.read().decode("utf-8"))
@@ -215,10 +239,10 @@ def test_recommendations_and_mixes_endpoints(client):
 
 
 @pytest.mark.integration
-def test_buddy_feed_endpoints(client):
+def test_buddy_feed_endpoints(client, auth_headers):
     """Test Spotify-style Buddy Feed and Social listening endpoints"""
     # 1. Fetch friend activity feed
-    client.request("GET", "/api/social/buddy-feed?limit=10")
+    client.request("GET", "/api/social/buddy-feed?limit=10", headers=auth_headers)
     resp_feed = client.getresponse()
     assert resp_feed.status == 200
     feed_data = json.loads(resp_feed.read().decode("utf-8"))
@@ -228,7 +252,7 @@ def test_buddy_feed_endpoints(client):
     assert isinstance(feed_data["feed"], list)
 
     # 2. Privacy status
-    client.request("GET", "/api/social/privacy")
+    client.request("GET", "/api/social/privacy", headers=auth_headers)
     resp_priv = client.getresponse()
     assert resp_priv.status == 200
     priv_data = json.loads(resp_priv.read().decode("utf-8"))
@@ -236,7 +260,7 @@ def test_buddy_feed_endpoints(client):
     assert "private_session" in priv_data
 
     # 3. Listen Along sync endpoint
-    client.request("GET", "/api/social/sync?friend_id=usr_elena")
+    client.request("GET", "/api/social/sync?friend_id=usr_elena", headers=auth_headers)
     resp_sync = client.getresponse()
     assert resp_sync.status == 200
     sync_data = json.loads(resp_sync.read().decode("utf-8"))

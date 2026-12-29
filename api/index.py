@@ -48,18 +48,6 @@ class handler(SongBuddyHandler):
             query_str = urllib.parse.urlencode(clean_params, doseq=True)
             self.path = f"{real_path}?{query_str}" if query_str else real_path
 
-    def do_GET(self):
+    def _normalize_request_path(self):
+        """Restore the public path before SongBuddyHandler checks feature flags or routes."""
         self._normalize_vercel_path()
-        super().do_GET()
-
-    def do_POST(self):
-        self._normalize_vercel_path()
-        super().do_POST()
-
-    def do_OPTIONS(self):
-        self._normalize_vercel_path()
-        super().do_OPTIONS()
-
-    def do_DELETE(self):
-        self._normalize_vercel_path()
-        super().do_DELETE()

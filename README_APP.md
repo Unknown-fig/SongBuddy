@@ -1,6 +1,6 @@
 # SongBuddy Mobile App (Android)
 
-SongBuddy ships as an installable Android app: a Capacitor 9.2.1 native shell around the complete `public/` web client. The full site experience is in the app — Editorial Light theme, player, search, lyrics, Automix queue, listening Stats, Device Control, Social Jukebox, library, playlists — and it talks to the Python `server.py` backend over HTTP.
+SongBuddy ships as an installable Android app: a Capacitor 9.2.1 native shell around the complete `public/` web client. The full site experience is in the app — Editorial Light theme, player, search, lyrics, Automix queue, listening Stats, Device Control, library, playlists — and it talks to the Python `server.py` backend over HTTP.
 
 **Current release: 1.4.2 (versionCode 7).** A fresh install points at the hosted **SongBuddy Cloud** backend (`https://songbuddy-swart.vercel.app`) so it plays, searches, and builds its queue on a physical phone with zero server setup. A saved LAN/local server URL still takes priority, and a built-in catalog of 101 verified YouTube tracks keeps Top Charts, search fallbacks, and Auto Playlist populated whenever the backend is unreachable. Version 1.4 adds **real screen-off playback and system media controls on Android**: playback runs in a `mediaPlayback` foreground service with a platform `MediaSession` and MediaStyle notification, so music keeps advancing with the display locked and can be paused, resumed, skipped, seeked, or stopped from the lock screen, notification shade, headset buttons, and media keys. A **Screen-Off Audio** toggle in the dock popover (default ON) pauses on lock when switched OFF. Startup is also lighter: Google Fonts load at idle after local CSS paints, the YouTube IFrame API is injected on demand, guest avatars are bundled locally, mobile opens on Home before waiting for the network, and Firebase cloud auth initialises lazily. Version 1.3's Home-first Editorial Light UI (paper `#f6f1e6`, ink `#0b0b12`, rose `#e11d48`, acid `#c8f536`), unified search drawer, labelled dock, offline resilience, and stale Service Worker cleanup remain in place.
 
@@ -37,6 +37,21 @@ Version 1.4.1 fixes **Explore → Genres & Moods** on phones so the lower cards 
 - Android SDK with Platform 37 (`platforms/android-37.0` or `android-37`) and Build-Tools 36.0.0
 - `ANDROID_HOME` / `ANDROID_SDK_ROOT` pointing at the SDK, or `mobile/android/local.properties` with `sdk.dir=...`
 - Python 3.10+ with `requirements.txt` for the backend
+
+## Optional backend features (off by default)
+
+OpenSubsonic, Buddy Feed, Party Jukebox, and share links remain in the codebase behind independent environment flags. Flags are read once when the server or MCP process starts, so restart the process after changing them. Truthy values are `1`, `true`, `yes`, or `on` (case-insensitive); unset or any other value is off.
+
+| Flag | Feature | Routes gated | MCP tools gated |
+|---|---|---|---|
+| `ENABLE_OPENSUBSONIC` | OpenSubsonic | `/rest`, `/rest/*` | `subsonic_ping`, `subsonic_search`, `subsonic_stream_info`, `subsonic_client_connect_info` |
+| `ENABLE_BUDDY_FEED` | Buddy Feed | `/api/social`, `/api/social/*` (including the SSE stream) | `get_buddy_activity_feed`, `broadcast_listening_activity`, `sync_listen_along` |
+| `ENABLE_PARTY_JUKEBOX` | Party Jukebox | `/api/jukebox`, `/api/jukebox/*` | `create_jukebox_party`, `get_jukebox_queue`, `enqueue_jukebox_track`, `vote_jukebox_track` |
+| `ENABLE_SHARE_LINKS` | Share links | `/api/share`, `/api/share/*` | `mint_expirable_share_link` |
+
+When a flag is off, every route in its namespace returns `404` for every HTTP method and its MCP tools are not registered. The dead Buddy Feed/comments button in the web utility bar is hidden.
+
+OpenSubsonic has no default credentials: when `ENABLE_OPENSUBSONIC=true`, set `SUBSONIC_USER` and `SUBSONIC_PASSWORD` (and/or `SUBSONIC_API_KEY`) explicitly, otherwise every authenticated `/rest/*` request is rejected while extension discovery stays public. Demo account seeding is off in every environment and requires both `ENABLE_DEMO_ACCOUNT=true` and a non-empty `DEMO_ACCOUNT_PASSWORD`. Existing persisted users are never deleted.
 
 ## Build the debug APK
 
@@ -150,7 +165,7 @@ Android WebView exposes no `MediaSession`, and silent-audio/YouTube keep-alive t
 
 - **Android**: backups and device-to-device transfer are disabled (`allowBackup=false` plus `backup_rules.xml` / `data_extraction_rules.xml` exclusions); the FileProvider exposes only the app-private `Pictures/` capture directory and the app-private `cache/updates/` sideload staging directory (`cache-path app_updates` in `res/xml/file_paths.xml`); WebView `file://` and file-URL access are off, geolocation/save-form-data are off, remote WebView debugging is enabled only in debuggable builds, and `allowMixedContent` is false. `allowContentAccess` remains on because the system file chooser returns `content://` URIs. Cleartext remains permitted only to keep user-entered LAN/emulator HTTP servers working (the update client additionally restricts HTTP downloads to loopback/RFC1918 dev hosts and uses HTTPS for published updates). Native notification artwork accepts HTTPS URLs only and validates redirects (max 3 hops); notification/artwork text and URLs are length-capped.
 - **Web**: strict meta/header CSP without inline scripts or inline event handlers (inline `onerror` handlers were replaced with `data-fallback-src` plus delegated listeners); `style-src` still allows inline styles; `frame-ancestors 'none'`, HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `COOP: same-origin-allow-popups`, and `X-XSS-Protection: 0` are set. `<img src>` profile/QR avatar values are escaped; API/YouTube/Firebase/Google auth origins are allow-listed for LAN/custom backends.
-- **Backend**: 1 MiB JSON/form body cap on POST/DELETE/OpenSubsonic POST; proxy headers (`X-Forwarded-For` etc.) are trusted only on Vercel or with `TRUST_PROXY=true` and validated as IPs; production and Vercel require Bearer auth on user/social/profile-recommendation routes with no guest fallback (`ENVIRONMENT=test` + `REQUIRE_AUTH=false` still allows test fixtures); registration validates `name`/`email`; QR URLs/codes are validated; 500 responses are sanitized; CORS uses an allow-list. Anonymous catalog/search/playback/telemetry and the guest party/share surface stay public.
+- **Backend**: 1 MiB JSON/form body cap on POST/DELETE/OpenSubsonic POST (when OpenSubsonic is enabled); proxy headers (`X-Forwarded-For` etc.) are trusted only on Vercel or with `TRUST_PROXY=true` and validated as IPs; all private API routes require Bearer auth in every environment (including test) with no guest fallback and no `REQUIRE_AUTH` toggle; rate limiting always applies (never bypassed for `ENVIRONMENT=test`); demo accounts and OpenSubsonic gateway credentials have no defaults; registration validates `name`/`email`; QR URLs/codes are validated; 500 responses are sanitized; CORS uses an allow-list. Anonymous catalog/search/playback/telemetry stay public; guest party/share routes stay public only while their flags are enabled, and disabled feature routes return 404 before auth, CORS, or rate limiting. OpenSubsonic requires explicit `SUBSONIC_USER` + `SUBSONIC_PASSWORD` (or `SUBSONIC_API_KEY`); demo seeding requires both `ENABLE_DEMO_ACCOUNT=true` and `DEMO_ACCOUNT_PASSWORD`. Existing persisted users are never deleted.
 - **Accounts**: search, playback, Explore, library, and playlists work as a guest with local storage. Sign-in (Email/Google via Firebase, optional) only adds cloud sync; there is no sign-in gate on launch or playback.
 
 ## Listening Stats (v1.4.2)

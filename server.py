@@ -3,6 +3,7 @@ import sys
 import re
 import ssl
 import json
+import hashlib
 import time
 import io
 import shutil
@@ -31,6 +32,12 @@ if hasattr(sys.stdout, "reconfigure"):
 # 1. Load configuration and environment
 load_dotenv()
 from config import SECRET_KEY, ENVIRONMENT, DOWNLOAD_DIR
+from feature_flags import (
+    ENABLE_OPENSUBSONIC,
+    ENABLE_BUDDY_FEED,
+    ENABLE_PARTY_JUKEBOX,
+    ENABLE_SHARE_LINKS,
+)
 from auth import auth_manager, extract_bearer_token
 from validators import (
     SearchQueryValidator,
@@ -58,6 +65,7 @@ from social_jukebox import (
 from recommender import recommendation_engine
 from search_engine import search_engine, classify_media_type
 from buddy_feed import buddy_feed_manager
+from kv_cache import kv_get_json, kv_set_json
 
 # Track server start time
 SERVER_START_TIME = time.time()
@@ -116,6 +124,21 @@ def _int_env(name: str, default: int) -> int:
 
 MAX_JSON_BODY_BYTES = _int_env("MAX_JSON_BODY_BYTES", 1024 * 1024)
 MAX_QR_URL_LENGTH = 2048
+
+# Optional feature namespaces are closed unless their startup flag is enabled.
+FEATURE_ROUTES = (
+    ("/rest", ENABLE_OPENSUBSONIC),
+    ("/api/social", ENABLE_BUDDY_FEED),
+    ("/api/jukebox", ENABLE_PARTY_JUKEBOX),
+    ("/api/share", ENABLE_SHARE_LINKS),
+)
+
+
+def _is_disabled_feature_path(path: str) -> bool:
+    for prefix, enabled in FEATURE_ROUTES:
+        if not enabled and (path == prefix or path.startswith(prefix + "/")):
+            return True
+    return False
 
 # Single source of truth for browser hardening headers (mirrored in vercel.json).
 # style-src needs 'unsafe-inline' because the app markup uses inline style="..."
@@ -282,9 +305,11 @@ class BoundedLRUCache:
             entry = self._cache.pop(key, None)
             return entry[0] if entry is not None else default
 
+SEARCH_CACHE_TTL_SECONDS = _int_env("SEARCH_CACHE_TTL_SECONDS", 300)
+
 STREAM_CACHE = BoundedLRUCache(capacity=200, default_ttl=4 * 3600)   # 4h TTL
 RADIO_CACHE = BoundedLRUCache(capacity=100, default_ttl=2 * 3600)    # 2h TTL
-SEARCH_CACHE = BoundedLRUCache(capacity=200, default_ttl=3600)       # 1h TTL
+SEARCH_CACHE = BoundedLRUCache(capacity=200, default_ttl=SEARCH_CACHE_TTL_SECONDS)  # 5m TTL
 LYRICS_CACHE = BoundedLRUCache(capacity=500, default_ttl=24 * 3600)  # 24h TTL
 THUMB_COLOR_CACHE = BoundedLRUCache(capacity=300, default_ttl=24 * 3600)  # 24h TTL
 HTTP_SESSION = requests.Session()
@@ -315,6 +340,32 @@ class SimpleRateLimiter:
 
 STREAM_RATE_LIMITER = SimpleRateLimiter(max_requests=100, window_seconds=60.0)
 RATE_LIMITER = AdvancedRateLimiter()
+
+# Maps HTTP routes to the endpoint keys configured in AdvancedRateLimiter.LIMITS.
+RATE_LIMIT_ROUTE_KEYS = {
+    "/api/search": "api_search",
+    "/api/stream": "api_stream",
+    "/api/stream/refresh": "api_stream",
+    "/api/stream/prewarm": "api_stream",
+    "/api/radio": "api_radio",
+    "/api/lyrics": "api_lyrics",
+    "/api/lyrics/sse": "api_lyrics",
+    "/api/karaoke": "api_lyrics",
+    "/api/feedback": "api_feedback",
+}
+
+
+def resolve_rate_limit_key(method: str, path: str) -> str:
+    """Maps a request path to its rate-limit bucket key."""
+    if path.startswith("/rest/"):
+        return "rest_subsonic"
+    if path == "/api/recommendations" or path.startswith("/api/recommendations/"):
+        return "api_recommendations"
+    if path in RATE_LIMIT_ROUTE_KEYS:
+        return RATE_LIMIT_ROUTE_KEYS[path]
+    if method == "POST" and path.startswith("/api/auth/"):
+        return "api_auth"
+    return "default"
 
 # Multi-Tier Persistent User Store & Database
 from user_store import user_store
@@ -934,27 +985,130 @@ def _raw_fetch_youtube_candidates(query: str, limit: int = 25) -> List[Dict[str,
         return tracks
 
 
+SEARCH_INFLIGHT_WAIT_SECONDS = 25.0
+_SEARCH_INFLIGHT: Dict[Any, "_SearchFlight"] = {}
+_SEARCH_INFLIGHT_LOCK = threading.Lock()
+
+
+class _SearchFlight:
+    """Coordinates concurrent identical searches so only one calls the engine."""
+
+    def __init__(self):
+        self.event = threading.Event()
+        self.result: Any = None
+        self.error: Optional[BaseException] = None
+
+
+def _is_cacheable_search_result(result: Any, structured: bool) -> bool:
+    """Only non-empty results with the expected shape may be cached or reused."""
+    if structured:
+        return (
+            isinstance(result, dict)
+            and isinstance(result.get("tracks"), list)
+            and len(result["tracks"]) > 0
+        )
+    return isinstance(result, list) and len(result) > 0
+
+
+def _search_kv_key(cache_key: Tuple[Any, ...]) -> str:
+    payload = json.dumps(list(cache_key), separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return "songbuddy:search:v1:" + hashlib.sha256(payload).hexdigest()
+
+
 def search_tracks(query: str, limit: int = 15, structured: bool = False, user_id: Optional[str] = None) -> Any:
-    """Searches YouTube and multi-channel indexes using Spotify-modeled candidate ranking."""
+    """Searches YouTube and multi-channel indexes using Spotify-modeled candidate ranking.
+
+    Non-empty results are cached in the in-process LRU and (when configured) Vercel KV.
+    Empty or failed results are never cached, and concurrent identical searches
+    share a single in-flight engine call.
+    """
     q_clean = query.strip()
     if not q_clean:
         return {"top_result": None, "tracks": [], "artists": [], "albums": [], "query": ""} if structured else []
 
-    cache_key = (q_clean.lower(), limit, structured, user_id or "")
+    q_key = " ".join(q_clean.lower().split())
+    cache_key = (q_key, limit, structured, user_id or "")
+    kv_key = _search_kv_key(cache_key)
+    ttl = SEARCH_CACHE_TTL_SECONDS
+
     cached = SEARCH_CACHE.get(cache_key)
-    if cached:
+    if _is_cacheable_search_result(cached, structured):
         return cached
 
-    result = search_engine.search(
-        q_clean,
-        user_id=user_id,
-        limit=limit,
-        structured=structured,
-        external_fetcher=_raw_fetch_youtube_candidates
-    )
+    try:
+        kv_cached = kv_get_json(kv_key)
+    except Exception as e:
+        logger.debug(f"Search cache KV read failed: {e}")
+        kv_cached = None
+    if _is_cacheable_search_result(kv_cached, structured):
+        SEARCH_CACHE.set(cache_key, kv_cached, ttl=ttl)
+        return kv_cached
 
-    SEARCH_CACHE.set(cache_key, result)
-    return result
+    with _SEARCH_INFLIGHT_LOCK:
+        existing = _SEARCH_INFLIGHT.get(cache_key)
+        if existing is None:
+            flight = _SearchFlight()
+            _SEARCH_INFLIGHT[cache_key] = flight
+            is_leader = True
+        else:
+            flight = existing
+            is_leader = False
+
+    if not is_leader:
+        flight.event.wait(SEARCH_INFLIGHT_WAIT_SECONDS)
+        if flight.error is not None:
+            raise flight.error
+        if flight.event.is_set():
+            return flight.result
+        # Leader took too long; fall back to a direct lookup without cache writes.
+        return search_engine.search(
+            q_clean,
+            user_id=user_id,
+            limit=limit,
+            structured=structured,
+            external_fetcher=_raw_fetch_youtube_candidates
+        )
+
+    try:
+        # Re-check both cache tiers now that this request owns the in-flight slot.
+        cached = SEARCH_CACHE.get(cache_key)
+        if _is_cacheable_search_result(cached, structured):
+            flight.result = cached
+            return cached
+
+        try:
+            kv_cached = kv_get_json(kv_key)
+        except Exception as e:
+            logger.debug(f"Search cache KV read failed: {e}")
+            kv_cached = None
+        if _is_cacheable_search_result(kv_cached, structured):
+            SEARCH_CACHE.set(cache_key, kv_cached, ttl=ttl)
+            flight.result = kv_cached
+            return kv_cached
+
+        result = search_engine.search(
+            q_clean,
+            user_id=user_id,
+            limit=limit,
+            structured=structured,
+            external_fetcher=_raw_fetch_youtube_candidates
+        )
+        flight.result = result
+        if _is_cacheable_search_result(result, structured):
+            SEARCH_CACHE.set(cache_key, result, ttl=ttl)
+            try:
+                kv_set_json(kv_key, result, ttl)
+            except Exception as e:
+                logger.debug(f"Search cache KV write failed: {e}")
+        return result
+    except BaseException as exc:
+        flight.error = exc
+        raise
+    finally:
+        flight.event.set()
+        with _SEARCH_INFLIGHT_LOCK:
+            if _SEARCH_INFLIGHT.get(cache_key) is flight:
+                del _SEARCH_INFLIGHT[cache_key]
 
 # Regional & Linguistic Context Detection
 HINDI_SCRIPT_RE = re.compile(r'[\u0900-\u097F\u0A00-\u0A7F\u0980-\u09FF\u0B80-\u0BFF\u0C00-\u0C7F\u0600-\u06FF]')
@@ -1663,6 +1817,36 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         """Structured error logging."""
         logger.error(f"HTTP error: {format % args}", extra={"client_ip": self.get_client_ip()})
 
+    def _normalize_request_path(self) -> None:
+        """Hook for rewrite-based deployments (for example, Vercel) to restore the public path."""
+        return
+
+    def _reject_disabled_feature(self) -> bool:
+        """Return 404 when the path belongs to a disabled or retired feature."""
+        self._normalize_request_path()
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/api/user" or path.startswith("/api/user/") or _is_disabled_feature_path(path):
+            self.send_error(404, "Endpoint not found.")
+            return True
+        return False
+
+    def do_HEAD(self):
+        if self._reject_disabled_feature():
+            return
+        super().do_HEAD()
+
+    def __getattr__(self, name):
+        # Catch any method without an explicit do_* handler so disabled feature
+        # namespaces return 404 instead of 501 for uncommon HTTP verbs.
+        if name.startswith("do_"):
+            return self._handle_unsupported_method
+        raise AttributeError(name)
+
+    def _handle_unsupported_method(self):
+        if self._reject_disabled_feature():
+            return
+        self.send_error(501, "Unsupported method (%r)" % self.command)
+
     def _trusts_proxy_headers(self) -> bool:
         return bool(os.getenv("VERCEL")) or os.getenv("TRUST_PROXY", "false").lower() == "true"
 
@@ -1746,9 +1930,6 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             raise RequestBodyError(400, "Incomplete request body.")
         return data
 
-    def _path_is_test_mode(self) -> bool:
-        return os.getenv("ENVIRONMENT") == "test" and os.getenv("REQUIRE_AUTH", "true").lower() != "true"
-
     def require_authenticated_user(self, message: str = "Authentication required.") -> Optional[Dict[str, Any]]:
         """Returns the authenticated user, or sends 401 and returns None."""
         user = self.authenticate_request()
@@ -1756,6 +1937,34 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             self.send_auth_error(message)
             return None
         return user
+
+    def require_authenticated_user_id(self, message: str = "Authentication required.") -> Optional[str]:
+        """Returns the authenticated user's id, or sends 401 and returns None."""
+        user = self.require_authenticated_user(message)
+        if not user:
+            return None
+        uid = user.get("sub")
+        if not isinstance(uid, str) or not uid.strip():
+            self.send_auth_error(message)
+            return None
+        return uid
+
+    def _enforce_rate_limit(self, client_ip: str, endpoint: str) -> bool:
+        """Applies the shared rate limiter. Returns False after sending 429."""
+        allowed, rate_info = RATE_LIMITER.is_allowed(client_ip, endpoint=endpoint)
+        if allowed:
+            return True
+        body = json.dumps(rate_info).encode("utf-8")
+        self.send_response(429)
+        self.send_header("Retry-After", str(rate_info.get("retry_after", 60)))
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        return False
 
     def _serve_local_audio_file(self, file_path: Path, content_type: str):
         """Serves a local audio file with sub-millisecond latency and full HTTP 206 Partial Content (Range) support."""
@@ -1813,6 +2022,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
     def do_OPTIONS(self):
         """Validates CORS preflight requests against the configured allow-list."""
+        if self._reject_disabled_feature():
+            return
         origin = self.headers.get("Origin")
         if origin:
             allowed_origin = self._allowed_cors_origin()
@@ -1839,39 +2050,23 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def authenticate_request(self, required_scopes: Optional[list] = None) -> Optional[Dict[str, Any]]:
-        """Validates JWT bearer token from Authorization header."""
+        """Validates JWT bearer token from Authorization header.
+
+        There is no environment-based bypass and no fallback identity: a missing,
+        invalid, or revoked token always yields None.
+        """
         auth_header = self.headers.get("Authorization")
         token = extract_bearer_token(auth_header)
-
-        env = os.getenv("ENVIRONMENT", "development").lower()
-        require_auth_env = os.getenv("REQUIRE_AUTH", "true").lower() == "true"
-        # Test mode keeps the suite's explicit REQUIRE_AUTH=false bypass. Every
-        # other deployment (including Vercel, where ENVIRONMENT may be unset)
-        # enforces authentication and never falls back to a shared demo user.
-        is_production = env == "production" or bool(os.getenv("VERCEL"))
-        if env == "test":
-            require_auth = require_auth_env
-        else:
-            require_auth = require_auth_env or is_production
-
-        if token:
-            payload = auth_manager.verify_token(token)
-            if payload:
-                if required_scopes:
-                    user_scopes = payload.get("scopes", [])
-                    if not any(s in user_scopes for s in required_scopes):
-                        return None
-                return payload
+        if not token:
             return None
-
-        # Allow guest session only when auth is explicitly disabled outside production
-        if not require_auth:
-            return {"sub": "guest", "scopes": ["read", "stream"]}
-
-        if env == "test":
-            return {"sub": "test_user", "scopes": ["read", "stream"]}
-
-        return None
+        payload = auth_manager.verify_token(token)
+        if not payload:
+            return None
+        if required_scopes:
+            user_scopes = payload.get("scopes", [])
+            if not any(s in user_scopes for s in required_scopes):
+                return None
+        return payload
 
     def send_auth_error(self, message: str = "Authentication required"):
         """Sends a structured 401 Unauthorized response."""
@@ -2110,6 +2305,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         """Handles authentication and account management endpoints."""
+        if self._reject_disabled_feature():
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         client_ip = self.get_client_ip()
@@ -2123,33 +2320,14 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         # 0. OpenSubsonic POST Gateway
         if path.startswith("/rest/"):
             params = urllib.parse.parse_qs(parsed.query)
-            if os.getenv("ENVIRONMENT") != "test":
-                allowed, rate_info = RATE_LIMITER.is_allowed(client_ip, endpoint="rest_subsonic")
-                if not allowed:
-                    self.send_response(429)
-                    self.send_header("Retry-After", str(rate_info.get("retry_after", 60)))
-                    self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.end_headers()
-                    self.wfile.write(json.dumps(rate_info).encode("utf-8"))
-                    return
+            if not self._enforce_rate_limit(client_ip, resolve_rate_limit_key("POST", path)):
+                return
             self.handle_subsonic_post(path, params, body_bytes)
             return
 
-        if os.getenv("ENVIRONMENT") != "test":
-            if path == "/api/recommendations":
-                rl_endpoint = "api_recommendations"
-            elif path == "/api/feedback":
-                rl_endpoint = "api_feedback"
-            else:
-                rl_endpoint = "api_auth"
-            allowed, rate_info = RATE_LIMITER.is_allowed(client_ip, endpoint=rl_endpoint)
-            if not allowed:
-                self.send_response(429)
-                self.send_header("Retry-After", str(rate_info.get("retry_after", 60)))
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.end_headers()
-                self.wfile.write(json.dumps(rate_info).encode("utf-8"))
-                return
+        rl_endpoint = resolve_rate_limit_key("POST", path)
+        if not self._enforce_rate_limit(client_ip, rl_endpoint):
+            return
 
         if not body_bytes.strip():
             body_bytes = b"{}"
@@ -2278,56 +2456,56 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 1. Custom User Playlists (Create / Update)
         elif path == "/api/user/playlists":
-            user = self.require_authenticated_user()
-            if not user:
+            uid = self.require_authenticated_user_id()
+            if not uid:
                 return
-            pl = library_store.save_user_playlist(user.get("sub", "guest"), post_data)
+            pl = library_store.save_user_playlist(uid, post_data)
             self.send_json_response(pl, status=200)
             return
 
         # 2. Custom User Playlists (Delete)
         elif path == "/api/user/playlists/delete":
-            user = self.require_authenticated_user()
-            if not user:
+            uid = self.require_authenticated_user_id()
+            if not uid:
                 return
             pl_id = post_data.get("id", "")
-            success = library_store.delete_user_playlist(user.get("sub", "guest"), pl_id)
+            success = library_store.delete_user_playlist(uid, pl_id)
             self.send_json_response({"success": success, "deleted_id": pl_id}, status=200)
             return
 
         # 2b. Custom User Playlists (Spotify-grade "Exclude from Taste Profile" Toggle)
         elif path == "/api/user/playlists/toggle-taste-exclusion":
-            user = self.require_authenticated_user()
-            if not user:
+            uid = self.require_authenticated_user_id()
+            if not uid:
                 return
             pl_id = post_data.get("id", "")
             if not pl_id:
                 self.send_json_error(400, "Missing playlist id parameter")
                 return
             exclude = post_data.get("exclude_from_taste")
-            res = library_store.toggle_playlist_taste_exclusion(user.get("sub", "guest"), pl_id, exclude=exclude)
+            res = library_store.toggle_playlist_taste_exclusion(uid, pl_id, exclude=exclude)
             self.send_json_response(res, status=200)
             return
 
         # 3. User Favorites (Toggle / Add / Remove)
         elif path == "/api/user/favorites":
-            user = self.require_authenticated_user()
-            if not user:
+            uid = self.require_authenticated_user_id()
+            if not uid:
                 return
             track = post_data.get("track", post_data)
             remove = bool(post_data.get("remove", False))
-            res = library_store.toggle_user_favorite(user.get("sub", "guest"), track, remove=remove)
+            res = library_store.toggle_user_favorite(uid, track, remove=remove)
             self.send_json_response(res, status=200)
             return
 
         # 4. User Listening History (Record Play)
         elif path == "/api/user/history":
-            user = self.require_authenticated_user()
-            if not user:
+            uid = self.require_authenticated_user_id()
+            if not uid:
                 return
             track = post_data.get("track", post_data)
             exclude_from_taste = bool(post_data.get("exclude_from_taste", False))
-            res = library_store.record_user_play(user.get("sub", "guest"), track, exclude_from_taste=exclude_from_taste)
+            res = library_store.record_user_play(uid, track, exclude_from_taste=exclude_from_taste)
             self.send_json_response(res, status=200)
             return
 
@@ -2382,8 +2560,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 8. Jukebox: Create or Configure Room
         elif path == "/api/jukebox/room":
-            user = self.require_authenticated_user("Authentication required to create a jukebox room.")
-            if not user:
+            uid = self.require_authenticated_user_id("Authentication required to create a jukebox room.")
+            if not uid:
                 return
             name = post_data.get("name", "SongBuddy VIP Lounge")
             try:
@@ -2392,7 +2570,7 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 max_songs = 5
             custom_code = post_data.get("custom_code")
             room, host_token = jukebox_manager.create_room(
-                host_user_id=user.get("sub", "guest"),
+                host_user_id=uid,
                 name=name,
                 max_guest_songs=max_songs,
                 custom_code=custom_code
@@ -2471,8 +2649,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 13. Expirable Public Share Link Minting
         elif path == "/api/share/mint":
-            user = self.require_authenticated_user("Authentication required to mint share links.")
-            if not user:
+            uid = self.require_authenticated_user_id("Authentication required to mint share links.")
+            if not uid:
                 return
             item_type = post_data.get("type", "track")
             item_id = post_data.get("id") or post_data.get("track_id", "")
@@ -2490,17 +2668,16 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 artist=artist,
                 duration_hours=hours,
                 allow_download=allow_dl,
-                created_by=user.get("sub", "guest")
+                created_by=uid
             )
             self.send_json_response(minted, status=201)
             return
 
         # 14. Buddy Feed: Broadcast Real-Time Listening Activity (Spotify Dealer Model)
         elif path == "/api/social/activity":
-            user = self.require_authenticated_user("Authentication required for social buddy feed.")
-            if not user:
+            uid = self.require_authenticated_user_id("Authentication required for social buddy feed.")
+            if not uid:
                 return
-            uid = user.get("sub", "guest")
             user_rec = USERS_DB.get(uid, {})
             display_name = post_data.get("display_name")
             if not isinstance(display_name, str) or not display_name.strip():
@@ -2526,10 +2703,9 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 15. Buddy Feed: Follow / Unfollow Friend
         elif path == "/api/social/friends/follow":
-            user = self.require_authenticated_user("Authentication required to follow friends.")
-            if not user:
+            uid = self.require_authenticated_user_id("Authentication required to follow friends.")
+            if not uid:
                 return
-            uid = user.get("sub", "guest")
             friend_id = str(post_data.get("friend_id", "") or "").strip()
             friend_name = str(post_data.get("friend_name", "") or "").strip()[:80]
             if not friend_id:
@@ -2540,10 +2716,9 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/social/friends/unfollow":
-            user = self.require_authenticated_user("Authentication required to unfollow friends.")
-            if not user:
+            uid = self.require_authenticated_user_id("Authentication required to unfollow friends.")
+            if not uid:
                 return
-            uid = user.get("sub", "guest")
             friend_id = str(post_data.get("friend_id", "") or "").strip()
             if not friend_id:
                 self.send_json_error(400, "Missing friend_id.")
@@ -2554,10 +2729,9 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 16. Buddy Feed: Toggle Private Session
         elif path == "/api/social/privacy":
-            user = self.require_authenticated_user("Authentication required to update privacy settings.")
-            if not user:
+            uid = self.require_authenticated_user_id("Authentication required to update privacy settings.")
+            if not uid:
                 return
-            uid = user.get("sub", "guest")
             private_session = bool(post_data.get("private_session", False))
             is_private = buddy_feed_manager.set_private_session(uid, private_session)
             self.send_json_response({"status": "success", "private_session": is_private})
@@ -2565,10 +2739,9 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 17. Recommendation Engine: Record Implicit Feedback (BaRT Multi-Armed Bandit update)
         elif path == "/api/recommendations/feedback":
-            user = self.require_authenticated_user("Authentication required to record recommendation feedback.")
-            if not user:
+            uid = self.require_authenticated_user_id("Authentication required to record recommendation feedback.")
+            if not uid:
                 return
-            uid = user.get("sub", "guest")
             track_id = str(post_data.get("track_id", "") or "").strip()
             action = str(post_data.get("action", "stream") or "stream").strip()
             try:
@@ -2591,6 +2764,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
     def do_DELETE(self):
         """Handles RESTful DELETE requests for user resources."""
+        if self._reject_disabled_feature():
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         params = urllib.parse.parse_qs(parsed.query)
@@ -2613,13 +2788,13 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             body_data = parsed_body
 
         if path == "/api/user/playlists":
-            user = self.require_authenticated_user()
-            if not user:
+            uid = self.require_authenticated_user_id()
+            if not uid:
                 return
             pl_id = params.get("id", [""])[0] or body_data.get("id", "")
             if not isinstance(pl_id, str):
                 pl_id = ""
-            success = library_store.delete_user_playlist(user.get("sub", "guest"), pl_id)
+            success = library_store.delete_user_playlist(uid, pl_id)
             self.send_json_response({"success": success, "deleted_id": pl_id})
             return
 
@@ -2640,21 +2815,16 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         """Handles API requests and static web client delivery."""
+        if self._reject_disabled_feature():
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         params = urllib.parse.parse_qs(parsed.query)
         client_ip = self.get_client_ip()
         # OpenSubsonic API Gateway (/rest/<method> or /rest/<method>.view)
         if path.startswith("/rest/"):
-            if os.getenv("ENVIRONMENT") != "test":
-                allowed, rate_info = RATE_LIMITER.is_allowed(client_ip, endpoint="rest_subsonic")
-                if not allowed:
-                    self.send_response(429)
-                    self.send_header("Retry-After", str(rate_info.get("retry_after", 60)))
-                    self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.end_headers()
-                    self.wfile.write(json.dumps(rate_info).encode("utf-8"))
-                    return
+            if not self._enforce_rate_limit(client_ip, resolve_rate_limit_key("GET", path)):
+                return
             self.handle_subsonic_request(path, params, http_method="GET")
             return
 
@@ -2671,15 +2841,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         }
 
         if path.startswith("/api/"):
-            if os.getenv("ENVIRONMENT") != "test":
-                allowed, rate_info = RATE_LIMITER.is_allowed(client_ip, endpoint=path)
-                if not allowed:
-                    self.send_response(429)
-                    self.send_header("Retry-After", str(rate_info.get("retry_after", 60)))
-                    self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.end_headers()
-                    self.wfile.write(json.dumps(rate_info).encode("utf-8"))
-                    return
+            if not self._enforce_rate_limit(client_ip, resolve_rate_limit_key("GET", path)):
+                return
 
             if path not in PUBLIC_ENDPOINTS:
                 user = self.authenticate_request()
@@ -2688,7 +2851,7 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                     return
                 self.current_user = user
             else:
-                self.current_user = self.authenticate_request() or {"sub": "guest"}
+                self.current_user = self.authenticate_request()
 
         # 0. API: Health Check (Phase 1, Step 1.2)
         if path == "/api/health":
@@ -3309,29 +3472,45 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 6. User Library: Custom Playlists
         elif path == "/api/user/playlists":
-            user = getattr(self, "current_user", None) or {"sub": "guest"}
-            playlists = library_store.get_user_playlists(user.get("sub", "guest"))
+            user = getattr(self, "current_user", None) or {}
+            uid = user.get("sub")
+            if not uid:
+                self.send_auth_error("Authentication required.")
+                return
+            playlists = library_store.get_user_playlists(uid)
             self.send_json_response(playlists)
             return
 
         # 7. User Library: Favorites
         elif path == "/api/user/favorites":
-            user = getattr(self, "current_user", None) or {"sub": "guest"}
-            favorites = library_store.get_user_favorites(user.get("sub", "guest"))
+            user = getattr(self, "current_user", None) or {}
+            uid = user.get("sub")
+            if not uid:
+                self.send_auth_error("Authentication required.")
+                return
+            favorites = library_store.get_user_favorites(uid)
             self.send_json_response(favorites)
             return
 
         # 8. User Library: Listening History
         elif path == "/api/user/history":
-            user = getattr(self, "current_user", None) or {"sub": "guest"}
-            history = library_store.get_user_history(user.get("sub", "guest"))
+            user = getattr(self, "current_user", None) or {}
+            uid = user.get("sub")
+            if not uid:
+                self.send_auth_error("Authentication required.")
+                return
+            history = library_store.get_user_history(uid)
             self.send_json_response(history)
             return
 
         # 9. User Library: Dynamic Smart Playlists ("On Repeat", "Recently Played", "Jump Back In")
         elif path == "/api/user/smart-playlists":
-            user = getattr(self, "current_user", None) or {"sub": "guest"}
-            smart = library_store.get_smart_playlists(user.get("sub", "guest"))
+            user = getattr(self, "current_user", None) or {}
+            uid = user.get("sub")
+            if not uid:
+                self.send_auth_error("Authentication required.")
+                return
+            smart = library_store.get_smart_playlists(uid)
             self.send_json_response(smart)
             return
 

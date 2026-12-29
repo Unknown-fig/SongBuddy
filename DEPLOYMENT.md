@@ -62,7 +62,6 @@ ENVIRONMENT=production
 SECRET_KEY="<YOUR_GENERATED_SECRET_KEY>"
 HOST=0.0.0.0
 PORT=8000
-REQUIRE_AUTH=false
 LOG_LEVEL=INFO
 LOG_FORMAT=json
 ```
@@ -197,9 +196,18 @@ Serverless functions on Vercel are ephemeral and recycle containers regularly. T
    - `SECRET_KEY` is configured as a production secret in Vercel (`vercel env add SECRET_KEY production`).
    - If missing, SongBuddy derives a stable deployment key rather than an ephemeral random token, preventing random user session logouts.
 
-3. Demo account behavior in production:
-   - In production (`ENVIRONMENT=production` or on Vercel), hardcoded demo accounts (`dave` / `SongBuddy2026!`) are **strictly disabled by default**.
-   - To enable demo accounts for testing in preview, explicitly set `ENABLE_DEMO_ACCOUNT=true` in your environment variables.
+3. Demo account behavior (all environments):
+   - No demo account is created by default, in any environment, and there is no default password.
+   - To seed the `dave` demo user, set **both** `ENABLE_DEMO_ACCOUNT=true` and a non-empty `DEMO_ACCOUNT_PASSWORD`. If the flag is set without a password, seeding is skipped and a warning is logged.
+   - Existing persisted users are never deleted; disabling the flag only stops seeding new demo users.
+
+4. Private API authentication:
+   - Every private API route requires a valid Bearer JWT in all environments (development, test, production, Vercel). There is no `REQUIRE_AUTH` toggle, guest fallback, or test-mode bypass.
+   - Public catalog, search, playback, recommendation, feedback, and feature-gated party/share routes remain anonymous as before.
+
+5. OpenSubsonic credentials:
+   - OpenSubsonic has no default username, password, or API key. Set `SUBSONIC_USER` and `SUBSONIC_PASSWORD` (and/or `SUBSONIC_API_KEY`) explicitly.
+   - When no `SUBSONIC_*` values are configured, every authenticated `/rest/*` request is rejected with an authentication error while the public extension-discovery endpoint keeps working.
 
 
 ## SSL / TLS Certificate Setup with Let's Encrypt
@@ -225,7 +233,11 @@ Certbot automatically handles certificate generation and sets up renewal cron ti
 | `USE_SSL` | `false` | Enable built-in TLS on the Python server socket. |
 | `SSL_CERT_PATH` | `server-cert.pem` | Path to public SSL certificate file. |
 | `SSL_KEY_PATH` | `server-key.pem` | Path to private SSL certificate key. |
-| `REQUIRE_AUTH` | `false` | When `true`, requires Bearer JWT token on all non-public API endpoints. |
+| `ENABLE_DEMO_ACCOUNT` | `false` | Opt-in demo account seeding (requires `DEMO_ACCOUNT_PASSWORD`). |
+| `DEMO_ACCOUNT_PASSWORD` | *(empty)* | Explicit password for the seeded `dave` demo user; no default exists. |
+| `SUBSONIC_USER` | *(empty)* | Explicit OpenSubsonic gateway username; no default exists. |
+| `SUBSONIC_PASSWORD` | *(empty)* | Explicit OpenSubsonic gateway password; no default exists. |
+| `SUBSONIC_API_KEY` | *(empty)* | Optional explicit OpenSubsonic API key; no default exists. |
 | `CORS_ORIGIN` | `*` | Allowed CORS origin (e.g. `https://yourdomain.com`). |
 | `LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
 | `LOG_FORMAT` | `text` | Log format (`text` or `json` for Datadog/ELK/CloudWatch). |

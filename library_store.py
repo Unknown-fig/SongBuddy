@@ -7,6 +7,7 @@ Supports SQLite with automatic fallback to JSON / Vercel KV / in-memory cache.
 
 import os
 import json
+import secrets
 import sqlite3
 import logging
 import threading
@@ -153,10 +154,16 @@ class LibraryStore:
                 user_pl = self._memory_cache["playlists"].get(uid, {})
                 return list(user_pl.values())
 
+    @staticmethod
+    def _generate_playlist_id() -> str:
+        """Returns a collision-resistant playlist id."""
+        ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        return f"pl_{ms}_{secrets.token_hex(6)}"
+
     def save_user_playlist(self, user_id: str, playlist_data: Dict[str, Any]) -> Dict[str, Any]:
         uid = user_id.strip().lower()
         now = datetime.now(timezone.utc).isoformat()
-        pl_id = playlist_data.get("id") or f"pl_{int(datetime.now().timestamp() * 1000)}"
+        pl_id = playlist_data.get("id") or self._generate_playlist_id()
         name = playlist_data.get("name", "My Playlist").strip()
         description = playlist_data.get("description", "").strip()
         tracks = playlist_data.get("tracks", [])
@@ -171,18 +178,26 @@ class LibraryStore:
             try:
                 with self._get_connection() as conn:
                     cursor = conn.cursor()
-                    cursor.execute("""
-                        INSERT INTO user_playlists (id, user_id, name, description, cover_url, tracks_json, exclude_from_taste, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(id) DO UPDATE SET
-                            name = excluded.name,
-                            description = excluded.description,
-                            cover_url = excluded.cover_url,
-                            tracks_json = excluded.tracks_json,
-                            exclude_from_taste = excluded.exclude_from_taste,
-                            updated_at = excluded.updated_at;
-                    """, (pl_id, uid, name, description, cover_url, tracks_json, exclude_from_taste, now, now))
-                    conn.commit()
+                    for _ in range(5):
+                        cursor.execute("""
+                            INSERT INTO user_playlists (id, user_id, name, description, cover_url, tracks_json, exclude_from_taste, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(id) DO UPDATE SET
+                                name = excluded.name,
+                                description = excluded.description,
+                                cover_url = excluded.cover_url,
+                                tracks_json = excluded.tracks_json,
+                                exclude_from_taste = excluded.exclude_from_taste,
+                                updated_at = excluded.updated_at
+                            WHERE user_playlists.user_id = excluded.user_id;
+                        """, (pl_id, uid, name, description, cover_url, tracks_json, exclude_from_taste, now, now))
+                        if cursor.rowcount > 0:
+                            conn.commit()
+                            break
+                        # The id belongs to another user: allocate a fresh one and retry.
+                        pl_id = self._generate_playlist_id()
+                    else:
+                        raise RuntimeError("Could not allocate a unique playlist id.")
             except Exception as e:
                 logger.error(f"Error saving playlist to SQLite: {e}")
                 if uid not in self._memory_cache["playlists"]:

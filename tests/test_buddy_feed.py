@@ -145,11 +145,11 @@ def test_mcp_buddy_feed_tools():
 
 
 @pytest.mark.integration
-def test_http_buddy_feed_endpoints(client):
-    headers = {"Content-Type": "application/json"}
+def test_http_buddy_feed_endpoints(client, auth_headers):
+    headers = {"Content-Type": "application/json", **auth_headers}
 
     # 1. GET /api/social/buddy-feed
-    client.request("GET", "/api/social/buddy-feed")
+    client.request("GET", "/api/social/buddy-feed", headers=auth_headers)
     resp = client.getresponse()
     assert resp.status == 200
     data = json.loads(resp.read().decode("utf-8"))
@@ -178,7 +178,7 @@ def test_http_buddy_feed_endpoints(client):
     assert act_data["activity"]["title"] == "In My Feelings"
 
     # 3. GET /api/social/sync?friend_id=usr_elena
-    client.request("GET", "/api/social/sync?friend_id=usr_elena")
+    client.request("GET", "/api/social/sync?friend_id=usr_elena", headers=auth_headers)
     resp_sync = client.getresponse()
     assert resp_sync.status == 200
     sync_res = json.loads(resp_sync.read().decode("utf-8"))
@@ -187,7 +187,7 @@ def test_http_buddy_feed_endpoints(client):
     assert sync_res["sync"]["track"]["id"] is not None
 
     # Missing friend returns 404
-    client.request("GET", "/api/social/sync?friend_id=usr_unknown_ghost")
+    client.request("GET", "/api/social/sync?friend_id=usr_unknown_ghost", headers=auth_headers)
     resp_404 = client.getresponse()
     assert resp_404.status == 404
 
@@ -199,7 +199,7 @@ def test_http_buddy_feed_endpoints(client):
     assert priv_data["private_session"] is True
 
     # 5. GET /api/social/privacy
-    client.request("GET", "/api/social/privacy")
+    client.request("GET", "/api/social/privacy", headers=auth_headers)
     resp_get_priv = client.getresponse()
     assert resp_get_priv.status == 200
     priv_get_data = json.loads(resp_get_priv.read().decode("utf-8"))
@@ -223,7 +223,7 @@ def test_http_buddy_feed_endpoints(client):
     assert json.loads(resp_unfollow.read().decode("utf-8"))["unfollowed"] is True
 
     # 7. GET /api/social/buddy-feed/stream (SSE snapshot)
-    client.request("GET", "/api/social/buddy-feed/stream")
+    client.request("GET", "/api/social/buddy-feed/stream", headers=auth_headers)
     resp_sse = client.getresponse()
     assert resp_sse.status == 200
     assert "text/event-stream" in resp_sse.getheader("Content-Type")

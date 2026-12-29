@@ -44,7 +44,6 @@ jobs:
         env:
           ENVIRONMENT: test
           SECRET_KEY: ci-cd-testing-secret-key-that-is-secure-and-long!
-          REQUIRE_AUTH: "false"
         run: |
           pytest --cov=. --cov-report=term-missing
 

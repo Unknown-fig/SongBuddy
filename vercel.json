@@ -42,7 +42,7 @@
   ],
   "functions": {
     "api/index.py": {
-      "maxDuration": 15
+      "maxDuration": 30
     }
   }
 }

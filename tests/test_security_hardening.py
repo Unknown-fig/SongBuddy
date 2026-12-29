@@ -62,10 +62,9 @@ def _raw_request(method: str, path: str, headers=None):
         conn.close()
 
 
-def _enable_production(monkeypatch, require_auth: str = "false") -> None:
-    """Production mode must enforce auth even when REQUIRE_AUTH is false."""
+def _enable_production(monkeypatch) -> None:
+    """Switches the process env to production for route-gating tests."""
     monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.setenv("REQUIRE_AUTH", require_auth)
     monkeypatch.delenv("VERCEL", raising=False)
 
 
@@ -95,7 +94,7 @@ def test_post_without_content_length_rejected_411():
 
 @pytest.mark.integration
 def test_delete_without_content_length_rejected_411():
-    status, _, raw = _raw_request("DELETE", "/api/user/playlists")
+    status, _, raw = _raw_request("DELETE", "/api/jukebox/queue")
     assert status == 411
     assert json.loads(raw.decode("utf-8"))["error"]
 
@@ -126,7 +125,7 @@ def test_transfer_encoding_rejected_400():
 @pytest.mark.integration
 def test_oversized_body_rejected_413_on_post_and_delete():
     too_large = str(server.MAX_JSON_BODY_BYTES + 1)
-    for method, path in (("POST", "/api/feedback"), ("DELETE", "/api/user/playlists")):
+    for method, path in (("POST", "/api/feedback"), ("DELETE", "/api/jukebox/queue")):
         status, _, raw = _raw_request(
             method,
             path,
@@ -179,14 +178,22 @@ def test_opensubsonic_post_body_policy(client):
 
 
 @pytest.mark.integration
-def test_opensubsonic_media_id_validation(client):
-    for path in (
-        "/rest/stream.view?id=bad&f=json",
-        "/rest/getCoverArt.view?id=bad&f=json",
-    ):
-        status, _, data = _json_request(client, "GET", path)
-        assert data["subsonic-response"]["status"] == "failed", path
-        assert data["subsonic-response"]["error"]["code"] == 10
+def test_opensubsonic_media_id_validation(client, monkeypatch):
+    # getCoverArt stays unauthenticated and validates the media id.
+    status, _, data = _json_request(client, "GET", "/rest/getCoverArt.view?id=bad&f=json")
+    assert data["subsonic-response"]["status"] == "failed"
+    assert data["subsonic-response"]["error"]["code"] == 10
+
+    # Stream requires explicit gateway credentials before media-id validation.
+    monkeypatch.setenv("SUBSONIC_USER", "media_tester")
+    monkeypatch.setenv("SUBSONIC_PASSWORD", "media-test-password")
+    status, _, data = _json_request(
+        client,
+        "GET",
+        "/rest/stream.view?id=bad&u=media_tester&p=media-test-password&f=json",
+    )
+    assert data["subsonic-response"]["status"] == "failed"
+    assert data["subsonic-response"]["error"]["code"] == 10
 
     status, headers, _ = _request(client, "GET", "/rest/getCoverArt.view?id=4NRXx6U8ABQ")
     assert status == 307
@@ -241,12 +248,8 @@ def test_vercel_trusts_proxy_headers(monkeypatch):
 
 @pytest.mark.integration
 def test_production_requires_auth_on_private_get_routes(client, monkeypatch):
-    _enable_production(monkeypatch, require_auth="false")
+    _enable_production(monkeypatch)
     paths = [
-        "/api/user/playlists",
-        "/api/user/favorites",
-        "/api/user/history",
-        "/api/user/smart-playlists",
         "/api/social/buddy-feed",
         "/api/social/buddy-feed/stream",
         "/api/social/privacy",
@@ -264,13 +267,8 @@ def test_production_requires_auth_on_private_get_routes(client, monkeypatch):
 
 @pytest.mark.integration
 def test_production_requires_auth_on_private_write_routes(client, monkeypatch):
-    _enable_production(monkeypatch, require_auth="false")
+    _enable_production(monkeypatch)
     routes = [
-        ("POST", "/api/user/playlists", "{}"),
-        ("POST", "/api/user/playlists/delete", "{}"),
-        ("POST", "/api/user/playlists/toggle-taste-exclusion", "{}"),
-        ("POST", "/api/user/favorites", "{}"),
-        ("POST", "/api/user/history", "{}"),
         ("POST", "/api/import/playlist", "{}"),
         ("POST", "/api/cookies/rotate", "{}"),
         ("POST", "/api/jukebox/room", "{}"),
@@ -280,7 +278,6 @@ def test_production_requires_auth_on_private_write_routes(client, monkeypatch):
         ("POST", "/api/social/friends/unfollow", "{}"),
         ("POST", "/api/social/privacy", "{}"),
         ("POST", "/api/recommendations/feedback", "{}"),
-        ("DELETE", "/api/user/playlists", "{}"),
     ]
     for method, path, body in routes:
         status, headers, data = _json_request(client, method, path, body=body)
@@ -311,6 +308,33 @@ def test_production_public_routes_stay_anonymous(client, monkeypatch):
     assert status == 200
     assert isinstance(recs, list)
 
+    status, _, feedback = _json_request(
+        client,
+        "POST",
+        "/api/feedback",
+        body=json.dumps({"profile_id": "sec-check", "events": []}),
+    )
+    assert status == 200
+    assert feedback["accepted"] == 0
+
+    monkeypatch.setattr(
+        server,
+        "resolve_stream_url",
+        lambda vid, quality="high", **kwargs: {
+            "stream_url": "https://googlevideo.com/videoplayback?expire=9999999999",
+            "acodec": "opus",
+            "duration": 210,
+        },
+    )
+    status, _, refreshed = _json_request(
+        client,
+        "POST",
+        "/api/stream/refresh",
+        body=json.dumps({"id": "4NRXx6U8ABQ", "offset": 0}),
+    )
+    assert status == 200
+    assert refreshed["status"] == "success"
+
 
 @pytest.mark.integration
 def test_production_bearer_token_grants_access(client, monkeypatch):
@@ -318,7 +342,7 @@ def test_production_bearer_token_grants_access(client, monkeypatch):
     token = auth_manager.create_access_token(user_id="sec_tester", scopes=["read", "stream"])
     headers = {"Authorization": f"Bearer {token}"}
 
-    for path in ("/api/user/favorites", "/api/social/privacy", "/api/recommendations/daily-mixes"):
+    for path in ("/api/social/privacy", "/api/recommendations/daily-mixes"):
         status, _, data = _json_request(client, "GET", path, headers=headers)
         assert status == 200, path
         assert data is not None
@@ -326,8 +350,8 @@ def test_production_bearer_token_grants_access(client, monkeypatch):
     status, _, data = _json_request(
         client,
         "POST",
-        "/api/user/favorites",
-        body=json.dumps({"track": {"id": "4NRXx6U8ABQ", "title": "Blinding Lights"}}),
+        "/api/social/privacy",
+        body=json.dumps({"private_session": False}),
         headers=headers,
     )
     assert status == 200
@@ -335,17 +359,83 @@ def test_production_bearer_token_grants_access(client, monkeypatch):
 
 
 @pytest.mark.integration
-def test_test_mode_keeps_anonymous_access(client, monkeypatch):
+def test_test_mode_requires_auth_on_private_routes(client, monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "test")
+    # A stale REQUIRE_AUTH value must not re-open any auth bypass.
     monkeypatch.setenv("REQUIRE_AUTH", "false")
     for path in (
-        "/api/user/favorites",
         "/api/social/buddy-feed",
         "/api/recommendations/daily-mixes",
-        "/api/user/smart-playlists",
     ):
-        status, _, data = _json_request(client, "GET", path)
-        assert status == 200, path
+        status, headers, data = _json_request(client, "GET", path)
+        assert status == 401, path
+        assert data["error"] == "unauthorized"
+        assert headers.get("WWW-Authenticate", "").startswith("Bearer")
+
+    # OpenSubsonic without configured credentials fails auth cleanly even in test mode.
+    monkeypatch.delenv("SUBSONIC_USER", raising=False)
+    monkeypatch.delenv("SUBSONIC_PASSWORD", raising=False)
+    monkeypatch.delenv("SUBSONIC_API_KEY", raising=False)
+    status, _, ping = _json_request(client, "GET", "/rest/ping.view?f=json")
+    assert status == 200
+    assert ping["subsonic-response"]["status"] == "failed"
+    assert ping["subsonic-response"]["error"]["code"] == 40
+    assert ping["subsonic-response"]["error"]["message"] == "OpenSubsonic authentication is not configured"
+
+    status, _, data = _json_request(
+        client,
+        "POST",
+        "/api/social/privacy",
+        body=json.dumps({"private_session": True}),
+    )
+    assert status == 401
+    assert data["error"] == "unauthorized"
+
+
+@pytest.mark.integration
+def test_retired_user_routes_return_404_for_all_methods(client, monkeypatch):
+    _enable_production(monkeypatch)
+    token = auth_manager.create_access_token(user_id="sec_tester", scopes=["read", "stream"])
+    auth_headers = {"Authorization": f"Bearer {token}"}
+    paths = (
+        "/api/user",
+        "/api/user/playlists",
+        "/api/user/playlists/delete",
+        "/api/user/playlists/toggle-taste-exclusion",
+        "/api/user/favorites",
+        "/api/user/history",
+        "/api/user/smart-playlists",
+    )
+    methods = ("GET", "HEAD", "POST", "DELETE", "OPTIONS")
+    for path in paths:
+        for method in methods:
+            body = "{}" if method == "POST" else None
+            for headers in (None, auth_headers):
+                status, _, raw = _request(client, method, path, body=body, headers=headers)
+                assert status == 404, f"{method} {path} auth={bool(headers)}"
+                if method != "HEAD":
+                    assert b"Endpoint not found" in raw, f"{method} {path}"
+    # The retired namespace is rejected before auth, body parsing, or rate limiting.
+    assert len(server.RATE_LIMITER._requests) == 0
+
+
+@pytest.mark.integration
+def test_rate_limiting_is_enforced_in_test_environment(client, monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "test")
+
+    def deny(client_id, endpoint="default", user_id=None):
+        return False, {"error": "rate_limit_exceeded", "retry_after": 37}
+
+    monkeypatch.setattr(server.RATE_LIMITER, "is_allowed", deny)
+
+    for method, path, body in (
+        ("GET", "/api/search?q=test", None),
+        ("POST", "/api/feedback", json.dumps({"profile_id": "rl-check", "events": []})),
+        ("GET", "/rest/ping.view?f=json", None),
+    ):
+        status, headers, _ = _request(client, method, path, body=body)
+        assert status == 429, f"{method} {path}"
+        assert headers.get("Retry-After") == "37"
 
 
 # ---------------------------------------------------------------------------
@@ -533,14 +623,14 @@ def test_vercel_headers_match_server_csp():
 # ---------------------------------------------------------------------------
 
 @pytest.mark.integration
-def test_internal_errors_are_not_reflected(client, monkeypatch):
+def test_internal_errors_are_not_reflected(client, monkeypatch, auth_headers):
     marker = "SECRET_INTERNAL_MARKER_9f3a"
 
     def boom(*args, **kwargs):
         raise RuntimeError(f"database password {marker}")
 
     monkeypatch.setattr(server.recommendation_engine, "get_daily_mixes", boom)
-    status, _, raw = _request(client, "GET", "/api/recommendations/daily-mixes")
+    status, _, raw = _request(client, "GET", "/api/recommendations/daily-mixes", headers=auth_headers)
     assert status == 500
     assert marker not in raw.decode("utf-8")
     assert json.loads(raw.decode("utf-8")) == {"error": "Failed to generate daily mixes."}

@@ -16,7 +16,6 @@ services:
       - HOST=0.0.0.0
       - ENVIRONMENT=development
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - REQUIRE_AUTH=${REQUIRE_AUTH:-false}
     volumes:
       - ./downloads:/app/downloads
       - ./public:/app/public:ro

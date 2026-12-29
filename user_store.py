@@ -20,6 +20,7 @@ class UserStore:
         self._lock = threading.Lock()
         self._memory_cache: Dict[str, Dict[str, Any]] = {}
         self._initialized = False
+        self._demo_warning_logged = False
 
         # Upstash / Vercel KV REST configuration
         self.kv_url = os.getenv("KV_REST_API_URL") or os.getenv("UPSTASH_REDIS_REST_URL")
@@ -38,15 +39,19 @@ class UserStore:
             return "ephemeral_tmp"
         return "file"
 
+    def _demo_account_flag_set(self) -> bool:
+        flag = (os.getenv("ENABLE_DEMO_ACCOUNT") or "").strip().lower()
+        return flag in ("1", "true", "yes", "on")
+
     def is_demo_account_enabled(self) -> bool:
-        """Only enable demo accounts when explicitly configured or in development/testing."""
-        env = os.getenv("ENVIRONMENT", "development").lower()
-        is_prod = (env == "production") or bool(os.getenv("VERCEL"))
-        if is_prod:
-            # Production: strictly opt-in via ENABLE_DEMO_ACCOUNT=true
-            return os.getenv("ENABLE_DEMO_ACCOUNT", "false").lower() == "true"
-        # Development / test: enabled by default for developer convenience
-        return os.getenv("ENABLE_DEMO_ACCOUNT", "true").lower() == "true"
+        """Demo accounts are opt-in everywhere and never use a default password.
+
+        Both ENABLE_DEMO_ACCOUNT (truthy) and a non-empty DEMO_ACCOUNT_PASSWORD
+        must be set explicitly. Environment mode does not enable them.
+        """
+        if not self._demo_account_flag_set():
+            return False
+        return bool((os.getenv("DEMO_ACCOUNT_PASSWORD") or "").strip())
 
     def _load_from_kv(self) -> Optional[Dict[str, Dict[str, Any]]]:
         if not (self.kv_url and self.kv_token):
@@ -99,10 +104,10 @@ class UserStore:
                 except Exception as e:
                     logger.error(f"Error reading {self.file_path}: {e}")
 
-            # 3. Initialize default demo user ONLY if explicitly allowed
+            # 3. Seed the demo user ONLY when explicitly enabled with an explicit password.
             users: Dict[str, Dict[str, Any]] = {}
             if self.is_demo_account_enabled():
-                demo_pwd = os.getenv("DEMO_ACCOUNT_PASSWORD", "SongBuddy2026!")
+                demo_pwd = os.getenv("DEMO_ACCOUNT_PASSWORD", "")
                 from auth import auth_manager
                 users["dave"] = {
                     "password_hash": auth_manager.hash_password(demo_pwd),
@@ -111,7 +116,13 @@ class UserStore:
                     "created_at": datetime.now(timezone.utc).isoformat(),
                     "is_demo": True
                 }
-                logger.info("Demo user 'dave' initialized for non-production development.")
+                logger.info("Demo user 'dave' initialized because ENABLE_DEMO_ACCOUNT is explicitly enabled.")
+            elif self._demo_account_flag_set() and not self._demo_warning_logged:
+                logger.warning(
+                    "ENABLE_DEMO_ACCOUNT is set but DEMO_ACCOUNT_PASSWORD is empty; "
+                    "skipping demo user seeding."
+                )
+                self._demo_warning_logged = True
 
             self._memory_cache = users
             return self._memory_cache

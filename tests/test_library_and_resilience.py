@@ -97,3 +97,65 @@ def test_playlist_taste_exclusion_lifecycle():
     assert skip_res["status"] == "skipped"
     assert skip_res["reason"] == "taste_excluded"
 
+
+def test_playlist_ownership_isolated_on_id_collision():
+    import uuid
+
+    user_a = f"test_owner_a_{uuid.uuid4().hex[:8]}"
+    user_b = f"test_owner_b_{uuid.uuid4().hex[:8]}"
+    shared_id = f"pl_shared_{uuid.uuid4().hex[:10]}"
+    try:
+        created = library_store.save_user_playlist(user_a, {
+            "id": shared_id,
+            "name": "User A Playlist",
+            "tracks": [{"id": "t1", "title": "Song A", "artist": "Artist A"}],
+        })
+        assert created["id"] == shared_id
+        original_created_at = library_store.get_user_playlists(user_a)[0]["created_at"]
+
+        # The owner can update the same playlist id; created_at is preserved.
+        updated = library_store.save_user_playlist(user_a, {
+            "id": shared_id,
+            "name": "User A Renamed",
+            "tracks": [{"id": "t2", "title": "Song B", "artist": "Artist B"}],
+        })
+        assert updated["id"] == shared_id
+        a_rows = library_store.get_user_playlists(user_a)
+        assert len(a_rows) == 1
+        assert a_rows[0]["name"] == "User A Renamed"
+        assert a_rows[0]["created_at"] == original_created_at
+
+        # Another user supplying the same id must not overwrite A's playlist.
+        b_saved = library_store.save_user_playlist(user_b, {
+            "id": shared_id,
+            "name": "User B Own Copy",
+            "tracks": [{"id": "t3", "title": "Song C", "artist": "Artist C"}],
+        })
+        assert b_saved["id"] != shared_id
+        assert b_saved["name"] == "User B Own Copy"
+
+        # A's row is intact.
+        a_rows = library_store.get_user_playlists(user_a)
+        assert len(a_rows) == 1
+        assert a_rows[0]["id"] == shared_id
+        assert a_rows[0]["name"] == "User A Renamed"
+        assert a_rows[0]["created_at"] == original_created_at
+        assert [t["id"] for t in a_rows[0]["tracks"]] == ["t2"]
+
+        # B has only their own copy under the fresh id.
+        b_rows = library_store.get_user_playlists(user_b)
+        assert len(b_rows) == 1
+        assert b_rows[0]["id"] == b_saved["id"]
+        assert b_rows[0]["name"] == "User B Own Copy"
+
+        # B cannot delete or toggle A's playlist via the shared id.
+        assert library_store.delete_user_playlist(user_b, shared_id) is False
+        toggle = library_store.toggle_playlist_taste_exclusion(user_b, shared_id, True)
+        assert toggle["status"] == "error"
+        assert len(library_store.get_user_playlists(user_a)) == 1
+        assert library_store.get_user_playlists(user_a)[0]["name"] == "User A Renamed"
+    finally:
+        for uid in (user_a, user_b):
+            for row in library_store.get_user_playlists(uid):
+                library_store.delete_user_playlist(uid, row["id"])
+

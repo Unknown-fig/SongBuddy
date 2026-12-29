@@ -159,8 +159,8 @@ def test_mcp_social_jukebox_tools():
 
 
 @pytest.mark.integration
-def test_http_jukebox_endpoints(client):
-    headers = {"Content-Type": "application/json"}
+def test_http_jukebox_endpoints(client, auth_headers):
+    headers = {"Content-Type": "application/json", **auth_headers}
 
     # 1. Create Room via POST /api/jukebox/room
     room_payload = {"name": "VIP Neon Lounge", "max_guest_songs": 5}
@@ -233,8 +233,8 @@ def test_http_jukebox_endpoints(client):
 
 
 @pytest.mark.integration
-def test_http_share_link_endpoints(client):
-    headers = {"Content-Type": "application/json"}
+def test_http_share_link_endpoints(client, auth_headers):
+    headers = {"Content-Type": "application/json", **auth_headers}
 
     # 1. Mint Share Link via POST /api/share/mint
     mint_payload = {

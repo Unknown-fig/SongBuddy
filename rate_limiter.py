@@ -30,6 +30,7 @@ class AdvancedRateLimiter:
             "api_stream": {"requests": 150, "window": 60, "burst": 25},
             "api_radio": {"requests": 60, "window": 60, "burst": 15},
             "api_lyrics": {"requests": 60, "window": 60, "burst": 15},
+            "api_recommendations": {"requests": 60, "window": 60, "burst": 15},
             "rest_subsonic": {"requests": 300, "window": 60, "burst": 60},
             "api_feedback": {"requests": 240, "window": 60, "burst": 60},
             "default": {"requests": 120, "window": 60, "burst": 25}
@@ -43,12 +44,13 @@ class AdvancedRateLimiter:
         self._cleanup_thread = threading.Thread(target=self._periodic_cleanup, daemon=True)
         self._cleanup_thread.start()
 
+    def _resolve_limit_key(self, endpoint: str) -> str:
+        """Exact endpoint key lookup; unknown endpoints share the default quota."""
+        return endpoint if endpoint in self.LIMITS else "default"
+
     def _get_limit_config(self, endpoint: str) -> Dict[str, int]:
-        """Find matching endpoint rate limit configuration."""
-        for key, cfg in self.LIMITS.items():
-            if key in endpoint:
-                return cfg
-        return self.LIMITS["default"]
+        """Return the rate limit configuration for an endpoint key."""
+        return self.LIMITS[self._resolve_limit_key(endpoint)]
 
     def is_allowed(self, client_id: str, endpoint: str = "default", user_id: Optional[str] = None) -> Tuple[bool, Dict[str, Any]]:
         """
@@ -74,13 +76,15 @@ class AdvancedRateLimiter:
                     del self._banned[key]
                     self._violations[key] = 0
 
-            # 2. Retrieve limits configuration
-            cfg = self._get_limit_config(endpoint)
+            # 2. Retrieve limits configuration and select this endpoint's bucket
+            config_key = self._resolve_limit_key(endpoint)
+            cfg = self.LIMITS[config_key]
             max_requests = cfg["requests"]
             window = cfg["window"]
+            bucket_key = f"{key}|{config_key}"
 
             # 3. Purge timestamps outside sliding window
-            req_queue = self._requests[key]
+            req_queue = self._requests[bucket_key]
             cutoff = now - window
             while req_queue and req_queue[0] < cutoff:
                 req_queue.popleft()

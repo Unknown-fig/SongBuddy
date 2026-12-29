@@ -25,6 +25,7 @@ def test_vercel_config_validity():
     assert any("api" in r.get("source", "") for r in config["rewrites"])
     assert "functions" in config
     assert "api/index.py" in config["functions"]
+    assert config["functions"]["api/index.py"]["maxDuration"] == 30
 
 @pytest.mark.unit
 def test_vercel_path_normalization():
