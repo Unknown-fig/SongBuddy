@@ -88,8 +88,11 @@ def test_radio_endpoint_with_title(client):
 def test_thumb_color_endpoint(client, auth_headers):
     """Test /api/thumb_color endpoint extracting RGB accent color"""
     from server import THUMB_COLOR_CACHE
-    # Seed the per-video cache so the endpoint test never waits on i.ytimg.com.
-    THUMB_COLOR_CACHE.set("4NRXx6U8ABQ", {"r": 225, "g": 29, "b": 72, "hex": "#e11d48"})
+    # Seed the per-(video, URL) cache so the endpoint test never waits on i.ytimg.com.
+    THUMB_COLOR_CACHE.set(
+        ("4NRXx6U8ABQ", "https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg"),
+        {"r": 225, "g": 29, "b": 72, "hex": "#e11d48"},
+    )
     client.request("GET", "/api/thumb_color?id=4NRXx6U8ABQ", headers=auth_headers)
     response = client.getresponse()
     assert response.status == 200

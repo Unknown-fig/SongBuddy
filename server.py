@@ -125,6 +125,18 @@ def _int_env(name: str, default: int) -> int:
 MAX_JSON_BODY_BYTES = _int_env("MAX_JSON_BODY_BYTES", 1024 * 1024)
 MAX_QR_URL_LENGTH = 2048
 
+# Thumbnail color extraction policy: only YouTube artwork hosts that SongBuddy
+# actually renders, HTTPS only, bounded fetches, and bounded image dimensions.
+YOUTUBE_THUMBNAIL_HOSTS = frozenset({"i.ytimg.com"})
+MAX_THUMBNAIL_URL_LENGTH = 2048
+MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024
+MAX_THUMBNAIL_WIDTH = 4096
+MAX_THUMBNAIL_HEIGHT = 4096
+MAX_THUMBNAIL_PIXELS = 12_000_000
+THUMBNAIL_FETCH_TIMEOUT = (3.0, 5.0)
+MAX_THUMBNAIL_REDIRECTS = 3
+THUMBNAIL_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
 # Optional feature namespaces are closed unless their startup flag is enabled.
 FEATURE_ROUTES = (
     ("/rest", ENABLE_OPENSUBSONIC),
@@ -238,6 +250,35 @@ def _is_allowed_http_url(value: str, max_length: int = 2048) -> bool:
     if not parsed.hostname or parsed.username is not None or parsed.password is not None:
         return False
     return True
+
+
+def _is_allowed_thumbnail_url(value: str) -> bool:
+    """True only for HTTPS thumbnail URLs on the explicit YouTube host allow-list."""
+    if not isinstance(value, str):
+        return False
+    if not value or len(value) > MAX_THUMBNAIL_URL_LENGTH:
+        return False
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch == "\\" for ch in value):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        return False
+    if parsed.scheme.lower() != "https":
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if port not in (None, 443):
+        return False
+    if (parsed.hostname or "").lower() not in YOUTUBE_THUMBNAIL_HOSTS:
+        return False
+    return parsed.path.startswith("/")
+
+
+def _thumb_color_cache_key(video_id: str, url: str) -> Tuple[str, str]:
+    """Cache entries are scoped to both the video and the validated artwork URL."""
+    return (video_id, url)
 
 
 class RequestBodyError(Exception):
@@ -1661,73 +1702,154 @@ def analyze_karaoke_profile(track_title: str, artist_name: str, duration: Option
         "cues": cues[:15]
     }
 
+def _read_bounded_thumbnail(resp, max_bytes: Optional[int] = None) -> Optional[bytes]:
+    """Reads a streamed response, rejecting declared or actual bodies above the cap."""
+    limit = MAX_THUMBNAIL_BYTES if max_bytes is None else max_bytes
+    content_length = resp.headers.get("Content-Length")
+    if content_length is not None:
+        try:
+            declared = int(content_length)
+        except (TypeError, ValueError):
+            declared = None
+        if declared is not None and (declared < 0 or declared > limit):
+            return None
+    chunks = []
+    total = 0
+    for chunk in resp.iter_content(chunk_size=64 * 1024):
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > limit:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _fetch_thumbnail_bytes(url: str) -> Optional[bytes]:
+    """Fetches a thumbnail from an allow-listed host with manual, re-validated redirects."""
+    if not _is_allowed_thumbnail_url(url):
+        raise ValueError("Invalid thumbnail URL.")
+
+    current_url = url
+    for redirect_count in range(MAX_THUMBNAIL_REDIRECTS + 1):
+        resp = requests.get(
+            current_url,
+            headers={"User-Agent": USER_AGENT},
+            timeout=THUMBNAIL_FETCH_TIMEOUT,
+            stream=True,
+            allow_redirects=False,
+        )
+        try:
+            if resp.status_code in THUMBNAIL_REDIRECT_STATUSES:
+                if redirect_count >= MAX_THUMBNAIL_REDIRECTS:
+                    logger.warning("Thumbnail redirect limit exceeded.")
+                    return None
+                location = resp.headers.get("Location")
+                if not location:
+                    return None
+                next_url = urllib.parse.urljoin(current_url, location)
+                if not _is_allowed_thumbnail_url(next_url):
+                    logger.warning("Blocked thumbnail redirect to a disallowed host.")
+                    return None
+                current_url = next_url
+                continue
+            if resp.status_code != 200:
+                return None
+            return _read_bounded_thumbnail(resp)
+        finally:
+            resp.close()
+    return None
+
+
+def _extract_color_from_thumbnail_bytes(image_bytes: bytes) -> Dict[str, Any]:
+    """Validates image dimensions before decoding and extracts the dominant accent color."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(image_bytes)) as source:
+        width, height = source.size
+        if (
+            width <= 0
+            or height <= 0
+            or width > MAX_THUMBNAIL_WIDTH
+            or height > MAX_THUMBNAIL_HEIGHT
+            or width * height > MAX_THUMBNAIL_PIXELS
+        ):
+            raise ValueError(f"Thumbnail dimensions exceed policy: {width}x{height}")
+        img = source.convert("RGB")
+
+    w, h = img.size
+    # YouTube artwork is letterboxed; crop the top and bottom bands.
+    img = img.crop((0, int(h * 0.125), w, int(h * 0.875)))
+    img = img.resize((32, 32), Image.Resampling.LANCZOS)
+    pixels = [img.getpixel((x, y)) for y in range(32) for x in range(32)]
+
+    best = None
+    max_score = -1.0
+    r_sum = g_sum = b_sum = count = 0
+
+    for r, g, b in pixels:
+        delta = max(r, g, b) - min(r, g, b)
+        sum_val = r + g + b
+        r_sum += r
+        g_sum += g
+        b_sum += b
+        count += 1
+        if 40 < sum_val < 720 and delta > 18:
+            score = delta * (1.0 + max(r, g, b) / 255.0)
+            if score > max_score:
+                max_score = score
+                best = (r, g, b)
+
+    if not best and count > 0:
+        best = (int(r_sum / count), int(g_sum / count), int(b_sum / count))
+
+    if not best:
+        best = (255, 255, 255)
+
+    r, g, b = best
+    if (r + g + b) < 90:
+        boost = 110.0 / max(1.0, float(r + g + b))
+        r = min(255, int(r * boost))
+        g = min(255, int(g * boost))
+        b = min(255, int(b * boost))
+
+    return {
+        "r": r,
+        "g": g,
+        "b": b,
+        "hex": f"#{r:02x}{g:02x}{b:02x}"
+    }
+
+
 def extract_thumbnail_color(video_id: str, thumb_url: Optional[str] = None) -> Dict[str, Any]:
     """Extracts dominant vibrant accent RGB from track thumbnail using Pillow."""
-    cached = THUMB_COLOR_CACHE.get(video_id)
+    default_url = f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+    requested_url = thumb_url or default_url
+    if not _is_allowed_thumbnail_url(requested_url):
+        raise ValueError("Invalid thumbnail URL.")
+
+    cache_key = _thumb_color_cache_key(video_id, requested_url)
+    cached = THUMB_COLOR_CACHE.get(cache_key)
     if cached:
         return cached
 
-    url = thumb_url or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
-    try:
-        from PIL import Image
-        req_headers = {"User-Agent": USER_AGENT}
-        resp = requests.get(url, headers=req_headers, timeout=(3.0, 5.0))
-        if resp.status_code != 200 and "hqdefault" not in url:
-            url = f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
-            resp = requests.get(url, headers=req_headers, timeout=(3.0, 5.0))
+    urls_to_try = [requested_url]
+    if requested_url != default_url:
+        urls_to_try.append(default_url)
 
-        if resp.status_code == 200:
-            img = Image.open(io.BytesIO(resp.content)).convert("RGB")
-            w, h = img.size
-            if "ytimg.com" in url or "youtube.com" in url:
-                img = img.crop((0, int(h * 0.125), w, int(h * 0.875)))
-
-            img = img.resize((32, 32), Image.Resampling.LANCZOS)
-            pixels = [img.getpixel((x, y)) for y in range(32) for x in range(32)]
-
-            best = None
-            max_score = -1.0
-            r_sum = g_sum = b_sum = count = 0
-
-            for r, g, b in pixels:
-                delta = max(r, g, b) - min(r, g, b)
-                sum_val = r + g + b
-                r_sum += r
-                g_sum += g
-                b_sum += b
-                count += 1
-                if 40 < sum_val < 720 and delta > 18:
-                    score = delta * (1.0 + max(r, g, b) / 255.0)
-                    if score > max_score:
-                        max_score = score
-                        best = (r, g, b)
-
-            if not best and count > 0:
-                best = (int(r_sum / count), int(g_sum / count), int(b_sum / count))
-
-            if not best:
-                best = (255, 255, 255)
-
-            r, g, b = best
-            if (r + g + b) < 90:
-                boost = 110.0 / max(1.0, float(r + g + b))
-                r = min(255, int(r * boost))
-                g = min(255, int(g * boost))
-                b = min(255, int(b * boost))
-
-            result = {
-                "r": r,
-                "g": g,
-                "b": b,
-                "hex": f"#{r:02x}{g:02x}{b:02x}"
-            }
-            THUMB_COLOR_CACHE.set(video_id, result)
+    for url in urls_to_try:
+        try:
+            image_bytes = _fetch_thumbnail_bytes(url)
+            if not image_bytes:
+                continue
+            result = _extract_color_from_thumbnail_bytes(image_bytes)
+            THUMB_COLOR_CACHE.set(cache_key, result)
             return result
-    except Exception as e:
-        logger.warning(f"Thumbnail color extraction error for {video_id}: {e}")
+        except Exception as e:
+            logger.warning(f"Thumbnail color extraction error for {video_id}: {e}")
 
     default_color = {"r": 255, "g": 255, "b": 255, "hex": "#ffffff"}
-    THUMB_COLOR_CACHE.set(video_id, default_color)
+    THUMB_COLOR_CACHE.set(cache_key, default_color)
     return default_color
 
 # System Health & Metrics Collection (Phase 1, Step 1.2)
@@ -3338,10 +3460,15 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             thumb = params.get("url", [""])[0]
             try:
                 validator = VideoIDValidator(id=vid)
-                color = extract_thumbnail_color(validator.id, thumb or None)
-                self.send_json_response(color)
             except ValidationError:
                 self.send_json_error(400, "Invalid YouTube video ID parameter format.")
+                return
+            if thumb and not _is_allowed_thumbnail_url(thumb):
+                self.send_json_error(400, "Invalid thumbnail URL.")
+                return
+            try:
+                color = extract_thumbnail_color(validator.id, thumb or None)
+                self.send_json_response(color)
             except Exception as e:
                 logger.error(f"Thumb color failure for '{vid}': {e}")
                 self.send_json_error(500, "Color extraction error.")
