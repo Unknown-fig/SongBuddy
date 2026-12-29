@@ -179,8 +179,18 @@ def test_mcp_resilience_tools():
 
 
 @pytest.mark.integration
-def test_http_cookie_health_endpoint(client):
+def test_http_cookie_health_endpoint(client, monkeypatch):
+    secret = "cookie-health-operator-secret-0123456789"
+    monkeypatch.setenv("OPERATOR_SECRET", secret)
+
     client.request("GET", "/api/health/cookies")
+    resp = client.getresponse()
+    assert resp.status == 403
+    assert json.loads(resp.read().decode("utf-8")) == {
+        "error": "Operator authorization required."
+    }
+
+    client.request("GET", "/api/health/cookies", headers={"X-Operator-Secret": secret})
     resp = client.getresponse()
     assert resp.status == 200
     data = json.loads(resp.read().decode("utf-8"))
@@ -226,8 +236,20 @@ def test_http_stream_refresh_endpoint(client):
 
 
 @pytest.mark.integration
-def test_http_cookie_rotate_endpoint(client, auth_headers):
-    headers = {"Content-Type": "application/json", **auth_headers}
+def test_http_cookie_rotate_endpoint(client, auth_headers, monkeypatch):
+    secret = "cookie-rotate-operator-secret-0123456789"
+    monkeypatch.setenv("OPERATOR_SECRET", secret)
+
+    # A Bearer JWT is not accepted for operator-only cookie rotation.
+    jwt_headers = {"Content-Type": "application/json", **auth_headers}
+    client.request("POST", "/api/cookies/rotate", body=json.dumps({}), headers=jwt_headers)
+    resp = client.getresponse()
+    assert resp.status == 403
+    assert json.loads(resp.read().decode("utf-8")) == {
+        "error": "Operator authorization required."
+    }
+
+    headers = {"Content-Type": "application/json", "X-Operator-Secret": secret}
     client.request("POST", "/api/cookies/rotate", body=json.dumps({}), headers=headers)
     resp = client.getresponse()
     assert resp.status == 200

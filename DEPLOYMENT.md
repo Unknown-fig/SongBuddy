@@ -274,7 +274,7 @@ YouTube blocks unauthenticated requests from commercial cloud datacenter IP rang
 
 ## Observability & Health Monitoring
 
-SongBuddy exposes a dedicated observability endpoint at `/api/health`:
+SongBuddy exposes a minimal public liveness endpoint at `/api/health`:
 
 ```bash
 curl -f http://localhost:8000/api/health
@@ -285,25 +285,42 @@ Sample JSON response:
 ```json
 {
   "status": "healthy",
-  "uptime_seconds": 384.12,
-  "timestamp": "2026-09-21T15:30:00.000000+00:00",
-  "version": "1.0.0",
-  "environment": "production",
-  "cache": {
-    "stream_cache_size": 18,
-    "radio_cache_size": 4,
-    "search_cache_size": 22,
-    "lyrics_cache_size": 12
-  },
-  "active_locks": 0
+  "demo_account_enabled": false
 }
 ```
 
-Use this endpoint for:
+The public payload intentionally excludes uptime, memory/CPU, cache stats, rate
+limiter data, auth backend details, cookie health, environment, and version.
+
+Use `/api/health` for:
 - Docker `HEALTHCHECK`
 - Kubernetes `livenessProbe` and `readinessProbe`
 - AWS ALB / Cloudflare Health Monitors
 - Prometheus Blackbox Exporter or Uptime Kuma
+
+Detailed diagnostics and cookie controls are operator-only. Set
+`OPERATOR_SECRET` to a random value of at least 32 characters (for example,
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`); if it is unset
+or shorter than 32 characters, all operator requests are denied. Send it in the
+`X-Operator-Secret` header:
+
+```bash
+# Detailed metrics (uptime, memory/CPU, cache, environment, version)
+curl -f -H "X-Operator-Secret: $OPERATOR_SECRET" \
+  http://localhost:8000/api/health/detailed
+
+# Cookie pool health and expiry diagnostics
+curl -f -H "X-Operator-Secret: $OPERATOR_SECRET" \
+  http://localhost:8000/api/health/cookies
+
+# Manual cookie session rotation
+curl -f -X POST -H "X-Operator-Secret: $OPERATOR_SECRET" \
+  http://localhost:8000/api/cookies/rotate
+```
+
+Bearer JWTs are not accepted for these operator routes, and
+`X-Operator-Secret` is deliberately not a CORS-allowed header because these are
+server-to-operator controls.
 
 
 ## Testing Before Deployment

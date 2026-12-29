@@ -7867,7 +7867,8 @@ function setupEventListeners() {
   fetch(apiUrl('/api/health'))
     .then(r => r.json())
     .then(data => {
-      if (data?.auth_storage?.demo_account_enabled === false) {
+      const demoEnabled = data?.demo_account_enabled ?? data?.auth_storage?.demo_account_enabled;
+      if (demoEnabled === false) {
         const demoBox = document.querySelector('.quick-demo-box');
         if (demoBox) demoBox.style.display = 'none';
         const divider = document.querySelector('.auth-divider');

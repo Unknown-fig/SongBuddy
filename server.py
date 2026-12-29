@@ -4,6 +4,7 @@ import re
 import ssl
 import json
 import hashlib
+import secrets
 import time
 import io
 import shutil
@@ -40,12 +41,24 @@ from feature_flags import (
 )
 from auth import auth_manager, extract_bearer_token
 from validators import (
-    SearchQueryValidator,
-    VideoIDValidator,
+    FEEDBACK_ENDPOINT_ACTIONS,
+    STREAM_QUALITIES,
+    WEEKDAYS,
+    FeedbackRequestValidator,
+    InputValidationError,
+    LoginCredentialsValidator,
     LyricsQueryValidator,
-    UserCredentialsValidator,
     RecommendationProfileValidator,
-    FeedbackRequestValidator
+    SearchQueryValidator,
+    UserCredentialsValidator,
+    VideoIDValidator,
+    parse_json_enum,
+    parse_json_int,
+    parse_json_str,
+    parse_query_bool,
+    parse_query_enum,
+    parse_query_float,
+    parse_query_int,
 )
 from rate_limiter import AdvancedRateLimiter
 from library_store import library_store
@@ -145,6 +158,19 @@ FEATURE_ROUTES = (
     ("/api/share", ENABLE_SHARE_LINKS),
 )
 
+# TODO(validate-before-re-enable): the handlers below are disabled by default
+# and intentionally skipped by the strict input-validation pass. Add JSON 400
+# validation for them before enabling their feature flags:
+# - /api/social/* (buddy feed): limit query int; strict string/bool/int JSON
+#   fields (track, is_playing, progress, private_session, friend_id/name).
+# - /api/jukebox/*: strict room code, max_guest_songs/duration_hours ints,
+#   queue_id/direction enums, and object-shaped track payloads.
+# - /api/share/*: token/type enums, id/title/artist strings, duration_hours
+#   integer range, and allow_download boolean.
+# - /rest/* (OpenSubsonic): strict integer parsing (for example songCount and
+#   offsets), redirect booleans, and form/JSON payload field validation.
+# /api/user/* is retired and always returns 404 before parsing or auth.
+
 
 def _is_disabled_feature_path(path: str) -> bool:
     for prefix, enabled in FEATURE_ROUTES:
@@ -191,6 +217,15 @@ CORS_ALLOWED_HEADERS = (
     "X-Guest-ID",
     "X-Host-Token",
 )
+
+# Operator-only diagnostics/cookie controls. The operator secret is read from
+# the environment on every request and is deliberately NOT a CORS-allowed
+# header: these endpoints are server-to-operator controls, not browser APIs.
+OPERATOR_HEADER_NAME = "X-Operator-Secret"
+OPERATOR_AUTH_ERROR_MESSAGE = "Operator authorization required."
+OPERATOR_SECRET_MIN_LENGTH = 32
+OPERATOR_GET_ENDPOINTS = frozenset({"/api/health/detailed", "/api/health/cookies"})
+MAX_STREAM_OFFSET = 10 ** 12
 
 
 def _normalize_origin(value: str) -> str:
@@ -2071,6 +2106,28 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             return None
         return uid
 
+    def require_operator_auth(self) -> bool:
+        """Verifies X-Operator-Secret against OPERATOR_SECRET (minimum 32 chars).
+
+        Missing, unset/too-short, and mismatched secrets all receive the same
+        JSON 403 response. Bearer JWTs are never accepted as a fallback.
+        """
+        configured = (os.getenv("OPERATOR_SECRET") or "").strip()
+        provided = (self.headers.get(OPERATOR_HEADER_NAME) or "").strip()
+        if len(configured) < OPERATOR_SECRET_MIN_LENGTH or not provided:
+            self.send_json_error(403, OPERATOR_AUTH_ERROR_MESSAGE)
+            return False
+        try:
+            matched = secrets.compare_digest(configured, provided)
+        except TypeError:
+            matched = secrets.compare_digest(
+                configured.encode("utf-8"), provided.encode("utf-8")
+            )
+        if not matched:
+            self.send_json_error(403, OPERATOR_AUTH_ERROR_MESSAGE)
+            return False
+        return True
+
     def _enforce_rate_limit(self, client_ip: str, endpoint: str) -> bool:
         """Applies the shared rate limiter. Returns False after sending 429."""
         allowed, rate_info = RATE_LIMITER.is_allowed(client_ip, endpoint=endpoint)
@@ -2539,15 +2596,14 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             return
 
         elif path == "/api/auth/login":
-            username_raw = post_data.get("username", "")
-            password = post_data.get("password", "")
-            if not isinstance(username_raw, str) or not isinstance(password, str) or len(password) > 1024:
-                self.send_json_error(401, "Invalid username or password.")
+            try:
+                validator = LoginCredentialsValidator(**post_data)
+            except ValidationError as ve:
+                errors = [e["msg"] for e in ve.errors()]
+                self.send_json_error(400, f"Validation error: {'; '.join(errors)}")
                 return
-            username = username_raw.strip().lower()
-            if not username:
-                self.send_json_error(401, "Invalid username or password.")
-                return
+            username = validator.username
+            password = validator.password
 
             user = USERS_DB.get(username)
             if not user or not auth_manager.verify_password(password, user["password_hash"]):
@@ -2651,22 +2707,34 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 self.send_json_error(400, "Playlist import failure.")
             return
 
-        # 6. Anti-Bot: Dynamic Cookie Session Rotation
+        # 6. Anti-Bot: Dynamic Cookie Session Rotation (operator-only)
         elif path == "/api/cookies/rotate":
-            user = self.require_authenticated_user("Authentication required for cookie rotation.")
-            if not user:
+            if not self.require_operator_auth():
                 return
-            rotated = cookie_pool_manager.rotate_to_next(reason="api_manual_trigger")
-            self.send_json_response({"success": rotated, "metrics": cookie_pool_manager.get_health_metrics()})
+            try:
+                rotated = cookie_pool_manager.rotate_to_next(reason="api_manual_trigger")
+                metrics = cookie_pool_manager.get_health_metrics()
+            except Exception as e:
+                logger.error(f"Cookie rotation failed: {e}")
+                self.send_json_error(500, "Cookie rotation failed.")
+                return
+            self.send_json_response({"success": rotated, "metrics": metrics})
             return
 
         # 7. Smart Stream CDN Token Refresh
         elif path == "/api/stream/refresh":
             vid = post_data.get("id", "")
             try:
-                offset = int(post_data.get("offset", 0))
-            except (TypeError, ValueError):
-                offset = 0
+                offset = parse_json_int(
+                    post_data,
+                    "offset",
+                    default=0,
+                    min_value=0,
+                    max_value=MAX_STREAM_OFFSET,
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
             try:
                 VideoIDValidator(id=vid)
             except ValidationError:
@@ -2864,21 +2932,35 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             uid = self.require_authenticated_user_id("Authentication required to record recommendation feedback.")
             if not uid:
                 return
-            track_id = str(post_data.get("track_id", "") or "").strip()
-            action = str(post_data.get("action", "stream") or "stream").strip()
             try:
-                listen_seconds = int(post_data.get("listen_seconds", 0))
-            except (TypeError, ValueError):
-                listen_seconds = 0
-            if not track_id:
-                self.send_json_error(400, "Missing track_id.")
+                track_id = parse_json_str(post_data, "track_id", max_length=64)
+                action = parse_json_enum(
+                    post_data,
+                    "action",
+                    allowed=FEEDBACK_ENDPOINT_ACTIONS,
+                    default="stream",
+                )
+                listen_seconds = parse_json_int(
+                    post_data,
+                    "listen_seconds",
+                    default=0,
+                    min_value=0,
+                    max_value=86400,
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
                 return
-            result = recommendation_engine.record_feedback(
-                user_id=uid,
-                track_id=track_id,
-                action=action,
-                listen_seconds=listen_seconds
-            )
+            try:
+                result = recommendation_engine.record_feedback(
+                    user_id=uid,
+                    track_id=track_id,
+                    action=action,
+                    listen_seconds=listen_seconds
+                )
+            except Exception as e:
+                logger.error(f"Recommendation feedback failure: {e}")
+                self.send_json_error(500, "Recommendation feedback failure.")
+                return
             self.send_json_response({"status": "success", "feedback": result})
             return
 
@@ -2941,7 +3023,7 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-        params = urllib.parse.parse_qs(parsed.query)
+        params = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
         client_ip = self.get_client_ip()
         # OpenSubsonic API Gateway (/rest/<method> or /rest/<method>.view)
         if path.startswith("/rest/"):
@@ -2954,7 +3036,7 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         # party/share links. Everything else (user library, social graph, profile
         # recommendations, minting) requires a Bearer token in production.
         PUBLIC_ENDPOINTS = {
-            "/", "/api/trending", "/api/health", "/api/health/cookies", "/api/search", "/api/radio",
+            "/", "/api/trending", "/api/health", "/api/search", "/api/radio",
             "/api/lyrics", "/api/lyrics/sse", "/api/karaoke", "/api/stream", "/api/stream/refresh", "/api/stream/prewarm",
             "/api/sponsorblock",
             "/api/jukebox/room", "/api/jukebox/queue", "/api/jukebox/qr",
@@ -2966,7 +3048,13 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             if not self._enforce_rate_limit(client_ip, resolve_rate_limit_key("GET", path)):
                 return
 
-            if path not in PUBLIC_ENDPOINTS:
+            if path in OPERATOR_GET_ENDPOINTS:
+                # Operator GET routes authenticate with X-Operator-Secret before
+                # the generic JWT gate and never accept a JWT as a fallback.
+                if not self.require_operator_auth():
+                    return
+                self.current_user = None
+            elif path not in PUBLIC_ENDPOINTS:
                 user = self.authenticate_request()
                 if not user:
                     self.send_auth_error("Valid Bearer token required to access this endpoint.")
@@ -2975,20 +3063,35 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             else:
                 self.current_user = self.authenticate_request()
 
-        # 0. API: Health Check (Phase 1, Step 1.2)
+        # 0. API: Minimal Public Health Check
         if path == "/api/health":
             try:
-                metrics = get_system_metrics()
-                self.send_json_response(metrics)
-                logger.debug("Health check succeeded")
+                self.send_json_response({
+                    "status": "healthy",
+                    "demo_account_enabled": user_store.is_demo_account_enabled(),
+                })
             except Exception:
                 logger.error("Health check failed", exc_info=True)
                 self.send_json_error(503, "Health check unavailable.")
             return
 
-        # 0a. API: Cookie Pool Health Heartbeat
+        # 0a. API: Detailed System Metrics (operator-only)
+        elif path == "/api/health/detailed":
+            try:
+                metrics = get_system_metrics()
+                self.send_json_response(metrics)
+            except Exception:
+                logger.error("Detailed health check failed", exc_info=True)
+                self.send_json_error(503, "Health check unavailable.")
+            return
+
+        # 0aa. API: Cookie Pool Health Heartbeat (operator-only)
         elif path == "/api/health/cookies":
-            self.send_json_response(cookie_pool_manager.get_health_metrics())
+            try:
+                self.send_json_response(get_cookie_health_status())
+            except Exception:
+                logger.error("Cookie health check failed", exc_info=True)
+                self.send_json_error(503, "Cookie health unavailable.")
             return
 
         # 0b. API: SponsorBlock Auto-Skip Segments
@@ -3006,16 +3109,22 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         # 0c. API: Smart Stream Token Refresh & Byte Resumption
         elif path == "/api/stream/refresh":
             vid = params.get("id", [""])[0]
-            offset_str = params.get("offset", ["0"])[0]
             try:
                 VideoIDValidator(id=vid)
             except ValidationError:
                 self.send_json_error(400, "Invalid YouTube video ID parameter format.")
                 return
             try:
-                byte_offset = int(offset_str)
-            except (ValueError, TypeError):
-                byte_offset = 0
+                byte_offset = parse_query_int(
+                    params,
+                    "offset",
+                    default=0,
+                    min_value=0,
+                    max_value=MAX_STREAM_OFFSET,
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
             try:
                 refreshed = refresh_stream_token(vid, sys.modules[__name__], byte_offset=byte_offset)
                 self.send_json_response(refreshed)
@@ -3027,9 +3136,13 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         # 0d. API: Ultra-Low Latency Background Stream Pre-Warming
         elif path == "/api/stream/prewarm":
             vid = params.get("id", [""])[0]
-            quality = params.get("quality", ["high"])[0].lower()
-            if quality not in ("low", "high", "auto"):
-                quality = "high"
+            try:
+                quality = parse_query_enum(
+                    params, "quality", allowed=STREAM_QUALITIES, default="high"
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
             try:
                 VideoIDValidator(id=vid)
             except ValidationError:
@@ -3186,13 +3299,28 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         # 2. API: Search
         elif path == "/api/search":
             q = params.get("q", [""])[0]
-            limit_raw = params.get("limit", ["16"])[0]
-            structured = params.get("structured", ["0"])[0].lower() in ("1", "true") or params.get("format", [""])[0] == "spotify"
             try:
-                validator = SearchQueryValidator(q=q, limit=int(limit_raw))
+                limit_val = parse_query_int(
+                    params, "limit", default=16, min_value=1, max_value=50
+                )
+                structured_flag = parse_query_bool(params, "structured", default=False)
+                format_val = parse_query_enum(
+                    params, "format", allowed=("spotify",), default=None
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
+            structured = structured_flag or format_val == "spotify"
+            try:
+                validator = SearchQueryValidator(q=q, limit=limit_val)
                 user = getattr(self, "current_user", None)
                 user_id = user.get("sub") if user else None
-                results = search_tracks(validator.q, limit=validator.limit or 16, structured=structured, user_id=user_id)
+                results = search_tracks(
+                    validator.q,
+                    limit=validator.limit,
+                    structured=structured,
+                    user_id=user_id,
+                )
                 self.send_json_response(results)
             except ValidationError as ve:
                 self.send_json_error(400, f"Search validation error: {ve.errors()[0]['msg']}")
@@ -3226,19 +3354,22 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
         # 3b. API: Hybrid Recommendations (Spotify Acoustic + YouTube Fallback + Diversity Guard)
         elif path == "/api/recommendations":
-            title = params.get("title", [None])[0]
-            if not title:
+            try:
+                limit_val = parse_query_int(
+                    params, "limit", default=10, min_value=1, max_value=25
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
+            title_raw = params.get("title", [None])[0]
+            if title_raw is None or not title_raw.strip():
                 self.send_json_error(400, "Missing required title query parameter.")
                 return
+            title = title_raw.strip()
 
             artist = params.get("artist", [None])[0]
             exclude_param = params.get("exclude", [""])[0]
             exclude_ids = [e.strip() for e in exclude_param.split(",") if e.strip()]
-            try:
-                limit_val = int(params.get("limit", [10])[0])
-            except ValueError:
-                limit_val = 10
-            limit_val = max(1, min(25, limit_val))
 
             try:
                 tracks = recommendation_engine.get_recommendations(
@@ -3300,13 +3431,20 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             if not user_id:
                 self.send_auth_error("Authentication required for personalized mixes.")
                 return
-            hour_param = params.get("hour", [None])[0]
-            day_param = params.get("day", [None])[0]
             try:
-                hour_val = int(hour_param) if hour_param is not None and hour_param.isdigit() else None
-                if hour_val is not None and not 0 <= hour_val <= 23:
-                    hour_val = None
-                daylist_data = recommendation_engine.get_daylist(user_id=user_id, hour=hour_val, day_name=day_param)
+                hour_val = parse_query_int(
+                    params, "hour", default=None, min_value=0, max_value=23
+                )
+                day_val = parse_query_enum(
+                    params, "day", allowed=WEEKDAYS, default=None
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
+            try:
+                daylist_data = recommendation_engine.get_daylist(
+                    user_id=user_id, hour=hour_val, day_name=day_val
+                )
                 self.send_json_response({
                     "status": "success",
                     "user_id": user_id,
@@ -3341,8 +3479,13 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             title = params.get("track", params.get("title", [""]))[0]
             artist = params.get("artist", [""])[0]
             vid = params.get("id", [""])[0]
-            dur_str = params.get("duration", [""])[0]
-            duration = float(dur_str) if dur_str else None
+            try:
+                duration = parse_query_float(
+                    params, "duration", default=None, min_value=0, max_value=7200
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
 
             # Resolve artist if placeholder or generic
             if artist.lower().strip() in GENERIC_CHANNELS or not artist:
@@ -3378,8 +3521,13 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             title = params.get("track", params.get("title", [""]))[0]
             artist = params.get("artist", [""])[0]
             vid = params.get("id", [""])[0]
-            dur_str = params.get("duration", [""])[0]
-            duration = float(dur_str) if dur_str else None
+            try:
+                duration = parse_query_float(
+                    params, "duration", default=None, min_value=0, max_value=7200
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
 
             # Resolve artist if placeholder or generic
             if artist.lower().strip() in GENERIC_CHANNELS or not artist:
@@ -3440,8 +3588,13 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         elif path == "/api/karaoke":
             title = params.get("track", params.get("title", [""]))[0]
             artist = params.get("artist", [""])[0]
-            dur_str = params.get("duration", [""])[0]
-            duration = float(dur_str) if dur_str else None
+            try:
+                duration = parse_query_float(
+                    params, "duration", default=None, min_value=0, max_value=7200
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
 
             try:
                 validator = LyricsQueryValidator(title=title, artist=artist, duration=duration)
@@ -3477,9 +3630,16 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         # 5. API: Direct In-Memory Audio Streaming Proxy
         elif path == "/api/stream":
             vid = params.get("id", [""])[0]
-            quality = params.get("quality", ["high"])[0].lower()
-            if quality not in ("low", "high", "auto"):
-                quality = "high"
+            try:
+                quality = parse_query_enum(
+                    params, "quality", allowed=STREAM_QUALITIES, default="high"
+                )
+                redirect_flag = parse_query_bool(
+                    params, "redirect", default=bool(os.getenv("VERCEL"))
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
 
             try:
                 VideoIDValidator(id=vid)
@@ -3504,8 +3664,7 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
             # Direct 307 redirect to Google Edge CDN for millisecond playback start and zero buffering delay
             # Triggered automatically on Vercel or when redirect requested, or when proxy not forced:
-            redirect_param = params.get("redirect", ["false" if not os.getenv("VERCEL") else "true"])[0].lower()
-            if (os.getenv("VERCEL") and redirect_param != "false") or redirect_param == "true":
+            if redirect_flag:
                 if not _is_allowed_http_url(stream_url, max_length=4096):
                     self.send_json_error(502, "Audio stream extraction failed.")
                     return

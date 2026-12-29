@@ -270,7 +270,6 @@ def test_production_requires_auth_on_private_write_routes(client, monkeypatch):
     _enable_production(monkeypatch)
     routes = [
         ("POST", "/api/import/playlist", "{}"),
-        ("POST", "/api/cookies/rotate", "{}"),
         ("POST", "/api/jukebox/room", "{}"),
         ("POST", "/api/share/mint", "{}"),
         ("POST", "/api/social/activity", "{}"),

@@ -11,18 +11,16 @@ from http.server import ThreadingHTTPServer
 
 @pytest.mark.integration
 def test_health_endpoint(client):
-    """Test /api/health endpoint"""
+    """Test /api/health returns only the minimal public liveness payload."""
     client.request("GET", "/api/health")
     response = client.getresponse()
-    
+
     assert response.status == 200
     data = json.loads(response.read().decode("utf-8"))
-    
-    assert "status" in data
+
+    assert set(data.keys()) == {"status", "demo_account_enabled"}
     assert data["status"] == "healthy"
-    assert "uptime_seconds" in data
-    assert "memory" in data
-    assert "cache_stats" in data
+    assert isinstance(data["demo_account_enabled"], bool)
 
 @pytest.mark.integration
 def test_trending_endpoint(client):

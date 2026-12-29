@@ -191,7 +191,10 @@ Add this entry to your client configuration file (e.g. `claude_desktop_config.js
 | Endpoint | Method | Description | Auth Required |
 |---|---|---|---|
 | `/` | `GET` | Serves the SongBuddy web application. | No |
-| `/api/health` | `GET` | System health, uptime, and cache observability. | No |
+| `/api/health` | `GET` | Minimal liveness payload (`status` and `demo_account_enabled` only). | No |
+| `/api/health/detailed` | `GET` | System metrics, uptime, cache, and environment observability. | Operator (`X-Operator-Secret`) |
+| `/api/health/cookies` | `GET` | Cookie pool health, rotation, and expiry diagnostics. | Operator (`X-Operator-Secret`) |
+| `/api/cookies/rotate` | `POST` | Manually rotates the active YouTube cookie session. | Operator (`X-Operator-Secret`) |
 | `/api/trending` | `GET` | Featured and top chart tracks for discovery. | No |
 | `/api/search?q=<query>` | `GET` | Fast flat-extracted search results with sanitization. | Configurable |
 | `/api/stream?id=<videoId>` | `GET` | Direct in-memory byte-range streaming proxy (HTTP 206). | Configurable |
@@ -200,6 +203,12 @@ Add this entry to your client configuration file (e.g. `claude_desktop_config.js
 | `/api/auth/register` | `POST` | User registration with Argon2 password hashing. | No |
 | `/api/auth/login` | `POST` | User authentication returning signed JWT token. | No |
 | `/api/auth/logout` | `POST` | Revokes active JWT token session. | Yes (Bearer) |
+
+Operator endpoints require the `X-Operator-Secret` header matching the
+`OPERATOR_SECRET` environment variable (minimum 32 characters). Bearer JWTs are
+not accepted for these routes, and the header is intentionally excluded from
+CORS allow-lists. Missing, mismatched, unset, or too-short secrets all return
+the same JSON `403` response.
 
 ## Testing
 
