@@ -357,7 +357,8 @@ def test_valid_boundary_query_params_preserve_behavior(client, monkeypatch):
     monkeypatch.setattr(server, "search_tracks", fake_search)
     status, _, data = _json_request(client, "GET", "/api/search?q=test&limit=5&structured=TRUE")
     assert status == 200
-    assert data == [{"id": "s1"}]
+    # Search rows carry cache-only lyrics flags (never fetched on the search path).
+    assert data == [{"id": "s1", "hasSyncedLyrics": False, "lyricsStatus": None}]
     assert calls[-1][:3] == ("test", 5, True)
 
     status, _, _ = _json_request(client, "GET", "/api/search?q=test&format=Spotify")

@@ -18,9 +18,13 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     volumes:
       - ./downloads:/app/downloads
+      - songbuddy_data:/app/data
       - ./public:/app/public:ro
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/health', timeout=4).getcode() == 200 else 1)\" || curl -f http://localhost:8000/api/health || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
+
+volumes:
+  songbuddy_data:

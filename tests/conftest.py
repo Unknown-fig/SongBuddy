@@ -14,8 +14,28 @@ os.environ["ENABLE_OPENSUBSONIC"] = "true"
 os.environ["ENABLE_BUDDY_FEED"] = "true"
 os.environ["ENABLE_PARTY_JUKEBOX"] = "true"
 os.environ["ENABLE_SHARE_LINKS"] = "true"
+os.environ["ENABLE_SECONDARY_PLAYBACK"] = "true"
+# Tests always use the local SQLite queue with an isolated temp database;
+# test_vercel.py permanently sets VERCEL=1 during collection.
+os.environ["JOB_QUEUE_BACKEND"] = "sqlite"
 
 from server import BoundedLRUCache, SimpleRateLimiter, FEATURED_TRACKS, RATE_LIMITER, STREAM_RATE_LIMITER
+
+
+_QUEUE_ENV_VARS = (
+    "JOB_MAX_ATTEMPTS",
+    "JOB_RETRY_BASE_SECONDS",
+    "JOB_RETRY_MAX_SECONDS",
+    "JOB_LEASE_SECONDS",
+    "JOB_DEDUPE_WINDOW_SECONDS",
+    "JOB_COMPLETED_RETENTION_SECONDS",
+    "JOB_FAILED_RETENTION_SECONDS",
+    "JOB_PROCESS_BATCH",
+    "JOB_WORKER_BATCH",
+    "JOB_WORKER_POLL_SECONDS",
+    "JOB_LOCAL_WORKER",
+    "CRON_SECRET",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -26,6 +46,20 @@ def _reset_rate_limiters():
     RATE_LIMITER._violations.clear()
     STREAM_RATE_LIMITER._clients.clear()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _isolated_job_queue(tmp_path, monkeypatch):
+    """Give every test a fresh SQLite queue backend and reset queue config env."""
+    import job_queue
+
+    for name in _QUEUE_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("JOB_QUEUE_BACKEND", "sqlite")
+    monkeypatch.setenv("JOB_QUEUE_DB_PATH", str(tmp_path / "job_queue_test.db"))
+    job_queue.reset_job_queue()
+    yield
+    job_queue.reset_job_queue()
 
 
 @pytest.fixture

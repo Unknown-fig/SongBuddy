@@ -645,6 +645,9 @@ def test_internal_errors_are_not_reflected(client, monkeypatch, auth_headers):
 def test_stream_redirect_rejects_unsafe_resolved_url(client, monkeypatch):
     monkeypatch.setenv("VERCEL", "1")
     try:
+        # A warmed audio disk cache short-circuits /api/stream before the resolver;
+        # force the redirect path this test is about.
+        monkeypatch.setattr(server.audio_disk_cache, "find_cached_file", lambda *a, **k: None)
         monkeypatch.setattr(
             server,
             "resolve_stream_url",

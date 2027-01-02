@@ -6,21 +6,29 @@
  * bundled assets directly and unregister any older worker on startup.
  */
 
-const CACHE_NAME = 'songbuddy-app-v35';
+const CACHE_NAME = 'songbuddy-app-v43';
 
 // Core static assets to precache on install (query strings match index.html)
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
   '/styles.css',
-  '/styles.css?v=84',
+  '/styles.css?v=90',
+  '/soft-indigo.css',
+  '/soft-indigo.css?v=3',
   '/api-config.js',
-  '/api-config.js?v=84',
+  '/api-config.js?v=86',
   '/firebase-config.js',
   '/firebase-cloud.js',
+  '/direct-stream.js',
+  '/direct-stream.js?v=1',
+  '/secondary-playback.js',
+  '/secondary-playback.js?v=1',
   '/app.js',
-  '/app.js?v=84',
+  '/app.js?v=94',
   '/manifest.json',
+  '/fonts/manrope-latin-wght-normal-DJf-PKTH.woff2',
+  '/fonts/manrope-latin-ext-wght-normal-pZew50i2.woff2',
   '/assets/avatar-guest.svg',
   '/assets/icons/icon-192.png',
   '/assets/icons/icon-512.png',

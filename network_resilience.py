@@ -533,8 +533,20 @@ class AudioDiskCacheManager:
     - Verifies local disk cache (.audio_cache, downloads/) before initiating remote network calls.
     - Serves sub-millisecond local Range (206) requests directly from disk without external buffering.
     - Pre-caches first 256 KiB 'Track Head' chunks to achieve instant cold-start playback.
-    - Asynchronously stores streaming segments with bounded LRU eviction limits.
+    - Stores only COMPLETE, validated full-track audio files (atomic temp -> final rename + JSON
+      sidecar metadata carrying size/content-type/quality). Partial/truncated/legacy meta-less
+      files are rejected and purged so a bounded Range response can never poison the cache.
+    - Bounded LRU eviction limit.
+
+    Cache file naming:
+      quality in (None, "", "high") -> "{vid}.{ext}"      (default / lossless-best bucket)
+      any other quality             -> "{vid}_{quality}.{ext}"
+    Metadata sidecar: "{audio_file_name}.meta.json"
     """
+    AUDIO_EXTS = ("webm", "m4a", "mp3")
+    MIN_VALID_BYTES = 4096
+    MIN_FINALIZE_BYTES = 32768
+
     def __init__(self, cache_dir: Optional[Path] = None, max_cache_bytes: int = 500 * 1024 * 1024):
         self.cache_dir = cache_dir or (BASE_DIR / "downloads" / ".audio_cache")
         self.max_cache_bytes = max_cache_bytes
@@ -543,31 +555,156 @@ class AudioDiskCacheManager:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
         except Exception as e:
             logger.warning(f"Could not create audio cache directory {self.cache_dir}: {e}")
+        try:
+            self.purge_invalid_cache()
+        except Exception as e:
+            logger.debug(f"Initial audio cache purge skipped: {e}")
 
     @staticmethod
     def _sanitize(name: str) -> str:
         return re.sub(r'[\\/*?:"<>|]', "", str(name)).strip()
 
-    def find_cached_file(self, video_id: str) -> Optional[Tuple[Path, str]]:
+    @staticmethod
+    def content_type_for_ext(ext: str) -> str:
+        e = (ext or "").lower().lstrip(".")
+        if e in ("webm", "weba"):
+            return "audio/webm; codecs=opus"
+        if e in ("m4a", "mp4", "aac"):
+            return "audio/mp4"
+        if e == "mp3":
+            return "audio/mpeg"
+        if e == "ogg":
+            return "audio/ogg"
+        return "application/octet-stream"
+
+    @staticmethod
+    def ext_for_content_type(content_type: str, default: str = "webm") -> str:
+        ct = (content_type or "").lower()
+        if "webm" in ct:
+            return "webm"
+        if "mp4" in ct or "m4a" in ct or "aac" in ct:
+            return "m4a"
+        if "mpeg" in ct or "mp3" in ct:
+            return "mp3"
+        if "ogg" in ct or "opus" in ct:
+            return "webm"
+        return default
+
+    @staticmethod
+    def _stem(video_id: str, quality: Optional[str] = None) -> str:
+        vid = AudioDiskCacheManager._sanitize(video_id)
+        q = (quality or "").strip().lower()
+        if not q or q == "high":
+            return vid
+        return f"{vid}_{AudioDiskCacheManager._sanitize(q)}"
+
+    @staticmethod
+    def _meta_path(audio_path: Path) -> Path:
+        return audio_path.with_name(audio_path.name + ".meta.json")
+
+    def _read_meta(self, audio_path: Path) -> Optional[Dict[str, Any]]:
+        meta_path = self._meta_path(audio_path)
+        if not meta_path.exists():
+            return None
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            return meta if isinstance(meta, dict) else None
+        except Exception:
+            return None
+
+    def _is_valid_cached_entry(self, audio_path: Path) -> Optional[Dict[str, Any]]:
+        """Returns sidecar metadata only when the file is a complete, size-verified audio cache entry."""
+        if not audio_path.exists():
+            return None
+        meta = self._read_meta(audio_path)
+        if not meta or meta.get("complete") is not True:
+            return None
+        try:
+            actual_size = audio_path.stat().st_size
+            declared_size = int(meta.get("size", -1))
+        except Exception:
+            return None
+        if actual_size <= self.MIN_VALID_BYTES or declared_size != actual_size:
+            return None
+        return meta
+
+    def _purge_entry(self, audio_path: Path):
+        try:
+            audio_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        try:
+            self._meta_path(audio_path).unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    def purge_invalid_cache(self, stale_tmp_seconds: float = 600.0):
+        """Removes legacy/truncated cache files without valid metadata and stale partial temp files."""
+        if not self.cache_dir.exists():
+            return
+        now = time.time()
+        for p in list(self.cache_dir.iterdir()):
+            if not p.is_file():
+                continue
+            name = p.name
+            try:
+                if name.endswith(".tmp"):
+                    if now - p.stat().st_mtime > stale_tmp_seconds:
+                        p.unlink(missing_ok=True)
+                    continue
+                if name.endswith(".meta.json"):
+                    audio_p = p.with_name(name[: -len(".meta.json")])
+                    if not audio_p.exists():
+                        p.unlink(missing_ok=True)
+                    continue
+                suffix = p.suffix.lower().lstrip(".")
+                if suffix in self.AUDIO_EXTS:
+                    if self._is_valid_cached_entry(p) is None:
+                        self._purge_entry(p)
+                elif suffix == "head":
+                    # Heads are only an optimization; drop empty/corrupt ones.
+                    if p.stat().st_size <= 0:
+                        p.unlink(missing_ok=True)
+            except Exception:
+                continue
+
+    def find_cached_file(self, video_id: str, quality: Optional[str] = None) -> Optional[Tuple[Path, str]]:
         """
-        Searches local downloads directory and .audio_cache for an existing audio file.
+        Searches .audio_cache (validated complete entries) and downloads/ for an existing audio file.
         Returns (path, content_type) if found.
         """
         vid = self._sanitize(video_id)
         if not vid:
             return None
 
-        # 1. Check in .audio_cache
-        for ext, ctype in [("webm", "audio/webm; codecs=opus"), ("mp3", "audio/mpeg"), ("m4a", "audio/mp4")]:
-            p = self.cache_dir / f"{vid}.{ext}"
-            if p.exists() and p.stat().st_size > 1024:
-                return (p, ctype)
+        if quality:
+            stems = [self._stem(vid, quality)]
+        else:
+            stems = [vid, f"{vid}_auto", f"{vid}_medium", f"{vid}_low"]
+
+        # 1. Check in .audio_cache (only complete, size-verified entries with sidecar metadata)
+        for stem in stems:
+            for ext in self.AUDIO_EXTS:
+                p = self.cache_dir / f"{stem}.{ext}"
+                if not p.exists():
+                    continue
+                meta = self._is_valid_cached_entry(p)
+                if meta is not None:
+                    ctype = meta.get("content_type") or self.content_type_for_ext(ext)
+                    if not isinstance(ctype, str) or "/" not in ctype:
+                        ctype = self.content_type_for_ext(ext)
+                    return (p, ctype)
+                # Reject and purge meta-less / truncated / corrupt legacy entries.
+                logger.info(f"Purged invalid audio cache entry: {p.name} ({p.stat().st_size} bytes)")
+                self._purge_entry(p)
 
         # 2. Check in main DOWNLOAD_DIR for finished user downloads
         try:
             download_dir = BASE_DIR / "downloads"
             if download_dir.exists():
                 for p in download_dir.glob(f"*{vid}*.*"):
+                    if p.parent == self.cache_dir:
+                        continue
                     if p.suffix.lower() == ".mp3" and p.stat().st_size > 1024:
                         return (p, "audio/mpeg")
                     elif p.suffix.lower() == ".webm" and p.stat().st_size > 1024:
@@ -597,26 +734,70 @@ class AudioDiskCacheManager:
         if not vid or not data:
             return
         p = self.cache_dir / f"{vid}.head"
+        tmp_p = self.cache_dir / f"{vid}.head.{os.getpid()}.{threading.get_ident()}.tmp"
         try:
-            with open(p, "wb") as f:
+            with open(tmp_p, "wb") as f:
                 f.write(data)
+            os.replace(tmp_p, p)
         except Exception as e:
             logger.debug(f"Failed to write audio head chunk for {vid}: {e}")
+            try:
+                tmp_p.unlink(missing_ok=True)
+            except Exception:
+                pass
 
-    def get_cache_writer(self, video_id: str, ext: str = "webm") -> Tuple[Path, Path]:
-        """Returns temporary and final file paths for streaming cache writes."""
+    def get_cache_writer(self, video_id: str, ext: str = "webm", quality: Optional[str] = None) -> Tuple[Path, Path]:
+        """Returns unique temporary and final file paths for streaming cache writes."""
         vid = self._sanitize(video_id)
-        temp_p = self.cache_dir / f"{vid}.{ext}.tmp"
-        final_p = self.cache_dir / f"{vid}.{ext}"
+        ext = (ext or "webm").lower().lstrip(".")
+        if ext not in ("webm", "m4a", "mp3"):
+            ext = "webm"
+        stem = self._stem(vid, quality)
+        # Unique temp name so concurrent streams for the same track never clobber each other.
+        temp_p = self.cache_dir / f"{stem}.{ext}.{os.getpid()}.{threading.get_ident()}.tmp"
+        final_p = self.cache_dir / f"{stem}.{ext}"
         return temp_p, final_p
 
-    def finalize_cache_file(self, temp_p: Path, final_p: Path):
+    def discard_cache_file(self, temp_p: Optional[Path]):
+        if not temp_p:
+            return
         try:
-            if temp_p.exists() and temp_p.stat().st_size > 32768:
+            temp_p.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    def finalize_cache_file(self, temp_p: Path, final_p: Path, meta: Optional[Dict[str, Any]] = None):
+        """Atomically promotes a COMPLETE downloaded temp file to the cache and writes its sidecar metadata."""
+        try:
+            if not temp_p.exists():
+                return
+            size = temp_p.stat().st_size
+            if size <= self.MIN_FINALIZE_BYTES:
+                temp_p.unlink(missing_ok=True)
+                return
+            ext = final_p.suffix.lower().lstrip(".") or "webm"
+            try:
+                os.replace(temp_p, final_p)
+            except Exception:
                 if final_p.exists():
                     final_p.unlink(missing_ok=True)
-                temp_p.rename(final_p)
-                self._prune_lru()
+                temp_p.replace(final_p)
+            info: Dict[str, Any] = {
+                "complete": True,
+                "size": size,
+                "content_type": self.content_type_for_ext(ext),
+                "ext": ext,
+                "created_at": time.time(),
+            }
+            if meta:
+                info.update(meta)
+            info["complete"] = True
+            info["size"] = size
+            meta_path = self._meta_path(final_p)
+            meta_tmp = self.cache_dir / f"{final_p.name}.meta.{os.getpid()}.{threading.get_ident()}.tmp"
+            meta_tmp.write_text(json.dumps(info), encoding="utf-8")
+            os.replace(meta_tmp, meta_path)
+            self._prune_lru()
         except Exception as e:
             logger.debug(f"Failed to finalize audio cache file: {e}")
             try:
@@ -628,7 +809,10 @@ class AudioDiskCacheManager:
         """Prunes oldest cache files if exceeding max_cache_bytes."""
         with self._lock:
             try:
-                files = list(self.cache_dir.glob("*.*"))
+                files = [
+                    f for f in self.cache_dir.iterdir()
+                    if f.is_file() and (f.suffix.lower().lstrip(".") in self.AUDIO_EXTS or f.suffix.lower() == ".head")
+                ]
                 total_size = sum(f.stat().st_size for f in files if f.is_file())
                 if total_size <= self.max_cache_bytes:
                     return
@@ -636,8 +820,14 @@ class AudioDiskCacheManager:
                 for f in files:
                     if total_size <= self.max_cache_bytes * 0.8:
                         break
-                    sz = f.stat().st_size
-                    f.unlink(missing_ok=True)
+                    try:
+                        sz = f.stat().st_size
+                    except Exception:
+                        continue
+                    if f.suffix.lower() == ".head":
+                        f.unlink(missing_ok=True)
+                    else:
+                        self._purge_entry(f)
                     total_size -= sz
             except Exception as e:
                 logger.debug(f"Audio cache pruning error: {e}")

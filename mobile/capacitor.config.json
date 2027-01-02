@@ -8,18 +8,21 @@
   },
   "android": {
     "allowMixedContent": false,
-    "backgroundColor": "#F6F1E6"
+    "backgroundColor": "#F7F7FC"
   },
   "plugins": {
+    "CapacitorHttp": {
+      "enabled": false
+    },
     "StatusBar": {
       "overlaysWebView": false,
       "style": "LIGHT",
-      "backgroundColor": "#F6F1E6"
+      "backgroundColor": "#F7F7FC"
     },
     "SplashScreen": {
       "launchShowDuration": 600,
       "launchAutoHide": true,
-      "backgroundColor": "#F6F1E6",
+      "backgroundColor": "#F7F7FC",
       "androidScaleType": "CENTER_CROP",
       "showSpinner": false
     }

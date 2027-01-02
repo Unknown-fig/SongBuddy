@@ -40,7 +40,7 @@ Version 1.4.1 fixes **Explore → Genres & Moods** on phones so the lower cards 
 
 ## Optional backend features (off by default)
 
-OpenSubsonic, Buddy Feed, Party Jukebox, and share links remain in the codebase behind independent environment flags. Flags are read once when the server or MCP process starts, so restart the process after changing them. Truthy values are `1`, `true`, `yes`, or `on` (case-insensitive); unset or any other value is off.
+OpenSubsonic, Buddy Feed, Party Jukebox, share links, and secondary playback fallback remain in the codebase behind independent environment flags. Flags are read once when the server or MCP process starts, so restart the process after changing them. Truthy values are `1`, `true`, `yes`, or `on` (case-insensitive); unset or any other value is off.
 
 | Flag | Feature | Routes gated | MCP tools gated |
 |---|---|---|---|
@@ -48,8 +48,11 @@ OpenSubsonic, Buddy Feed, Party Jukebox, and share links remain in the codebase 
 | `ENABLE_BUDDY_FEED` | Buddy Feed | `/api/social`, `/api/social/*` (including the SSE stream) | `get_buddy_activity_feed`, `broadcast_listening_activity`, `sync_listen_along` |
 | `ENABLE_PARTY_JUKEBOX` | Party Jukebox | `/api/jukebox`, `/api/jukebox/*` | `create_jukebox_party`, `get_jukebox_queue`, `enqueue_jukebox_track`, `vote_jukebox_track` |
 | `ENABLE_SHARE_LINKS` | Share links | `/api/share`, `/api/share/*` | `mint_expirable_share_link` |
+| `ENABLE_SECONDARY_PLAYBACK` | Secondary playback fallback (experimental) | `/api/secondary`, `/api/secondary/*` | none |
 
 When a flag is off, every route in its namespace returns `404` for every HTTP method and its MCP tools are not registered. The dead Buddy Feed/comments button in the web utility bar is hidden.
+
+`ENABLE_SECONDARY_PLAYBACK` is a fallback-only safety net: the server's `/api/stream` backend and the existing native direct VISIONOS path stay primary, and the web/native clients consult `/api/secondary/*` only after both primary transports fail (or on a qualifying timeout/media error). The secondary resolver is a clean-room, multi-client implementation that talks to unofficial YouTube InnerTube endpoints directly. Using those endpoints may conflict with YouTube's Terms of Service; leave the flag off unless you accept that risk. When off, the routes return `404` and clients fail open with their existing behavior.
 
 OpenSubsonic has no default credentials: when `ENABLE_OPENSUBSONIC=true`, set `SUBSONIC_USER` and `SUBSONIC_PASSWORD` (and/or `SUBSONIC_API_KEY`) explicitly, otherwise every authenticated `/rest/*` request is rejected while extension discovery stays public. Demo account seeding is off in every environment and requires both `ENABLE_DEMO_ACCOUNT=true` and a non-empty `DEMO_ACCOUNT_PASSWORD`. Existing persisted users are never deleted.
 

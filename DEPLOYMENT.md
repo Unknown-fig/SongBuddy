@@ -209,6 +209,11 @@ Serverless functions on Vercel are ephemeral and recycle containers regularly. T
    - OpenSubsonic has no default username, password, or API key. Set `SUBSONIC_USER` and `SUBSONIC_PASSWORD` (and/or `SUBSONIC_API_KEY`) explicitly.
    - When no `SUBSONIC_*` values are configured, every authenticated `/rest/*` request is rejected with an authentication error while the public extension-discovery endpoint keeps working.
 
+6. Background job queue on Vercel:
+   - `JOB_QUEUE_BACKEND=auto` selects the Upstash/Vercel KV REST backend whenever `VERCEL` is set. Reuse the KV database created above (`KV_REST_API_URL` / `KV_REST_API_TOKEN`, or `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`).
+   - Serverless functions cannot run a background thread, so schedule a minute-by-minute request to `GET` (or `POST`) `https://<your-app>/api/jobs/process` with header `Authorization: Bearer <CRON_SECRET>` (set `CRON_SECRET` to a random value of at least 32 characters). Vercel Cron sends this header automatically when the `CRON_SECRET` environment variable exists; external schedulers such as cron-job.org, GitHub Actions, or Upstash QStash work the same way. `X-Operator-Secret: $OPERATOR_SECRET` is also accepted for this endpoint.
+   - Do not use the `sqlite` backend on Vercel: the serverless filesystem is ephemeral, so queued jobs would disappear between invocations.
+
 
 ## SSL / TLS Certificate Setup with Let's Encrypt
 
@@ -247,6 +252,21 @@ Certbot automatically handles certificate generation and sets up renewal cron ti
 | `YOUTUBE_COOKIES` | `None` | Raw Netscape cookie format string to authenticate with YouTube on cloud IPs. |
 | `YOUTUBE_COOKIES_B64` | `None` | Base64-encoded Netscape cookie string (prevents newline/tab mangling). |
 | `YOUTUBE_PROXY` | `None` | HTTP/HTTPS residential/datacenter proxy URL for YouTube extraction. |
+| `JOB_QUEUE_BACKEND` | `auto` | `auto`, `sqlite`, or `upstash`. `auto` uses SQLite locally/Docker and Upstash on Vercel. |
+| `JOB_QUEUE_DB_PATH` | `./job_queue.db` | SQLite queue file (Docker image sets `/app/data/job_queue.db` on the `songbuddy_data` volume). |
+| `JOB_MAX_ATTEMPTS` | `3` | Attempts per job before it is logged as failed. |
+| `JOB_RETRY_BASE_SECONDS` | `30` | First retry backoff delay (doubles per attempt). |
+| `JOB_RETRY_MAX_SECONDS` | `3600` | Maximum retry backoff delay. |
+| `JOB_LEASE_SECONDS` | `300` | Lease duration for a running job; expired leases are reclaimed safely. |
+| `JOB_DEDUPE_WINDOW_SECONDS` | `600` | Window after completion during which duplicate submissions are rejected. |
+| `JOB_LOCAL_WORKER` | *(auto)* | Blank enables the local worker for SQLite only; `true`/`false` overrides. |
+| `JOB_WORKER_POLL_SECONDS` | `2` | Local worker idle poll interval. |
+| `JOB_WORKER_BATCH` / `JOB_PROCESS_BATCH` | `5` | Jobs processed per local worker cycle / per `/api/jobs/process` call. |
+| `CRON_SECRET` | *(empty)* | At least 32 chars; Bearer secret for `/api/jobs/process`. |
+| `KV_REST_API_URL` / `KV_REST_API_TOKEN` | *(empty)* | Upstash/Vercel KV REST credentials used by the `upstash` queue backend. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | *(empty / 587)* | SMTP settings for the `email.send` job handler. |
+| `SMTP_USE_TLS` / `SMTP_USE_SSL` | `true` / `false` | STARTTLS (port 587) or implicit TLS (port 465) for SMTP. |
+| `AI_API_KEY`, `AI_API_BASE_URL`, `AI_MODEL` | *(empty)* / `https://api.openai.com/v1` / `gpt-4o-mini` | OpenAI-compatible chat completions settings for the `ai.generate` handler. |
 
 
 ### Configuring YouTube Cookies for Vercel / Cloud Datacenters
@@ -316,11 +336,67 @@ curl -f -H "X-Operator-Secret: $OPERATOR_SECRET" \
 # Manual cookie session rotation
 curl -f -X POST -H "X-Operator-Secret: $OPERATOR_SECRET" \
   http://localhost:8000/api/cookies/rotate
+
+# Persistent failed background jobs (last 30 days, newest first, no payloads)
+curl -f -H "X-Operator-Secret: $OPERATOR_SECRET" \
+  "http://localhost:8000/api/jobs/failed?limit=50"
 ```
 
 Bearer JWTs are not accepted for these operator routes, and
 `X-Operator-Secret` is deliberately not a CORS-allowed header because these are
 server-to-operator controls.
+
+## Background Job Queue
+
+Slow work runs asynchronously with persistent retries, an operator-visible
+failed-job log, duplicate-submission protection, and a UI status pill in the top
+bar (polling `/api/jobs/summary` every 15 seconds).
+
+### Backends
+
+| Deployment | Backend | Processing |
+|---|---|---|
+| Local / Docker / systemd | `sqlite` (`JOB_QUEUE_DB_PATH`, default `./job_queue.db`) | In-process worker thread starts with `server.py` (`JOB_LOCAL_WORKER` override). Docker persists `/app/data/job_queue.db` on the `songbuddy_data` volume. |
+| Vercel serverless | `upstash` (Vercel KV / Upstash REST via `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | Schedule `GET`/`POST /api/jobs/process` with `Authorization: Bearer $CRON_SECRET` (or `X-Operator-Secret`). |
+
+### API
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `GET /api/jobs/summary` | Public | Aggregate counts only (`status`, `backend`, `queued`, `running`, `retrying`, `completed`, `failed`, `active`, `updated_at`) for the UI indicator. |
+| `GET /api/jobs/<job_id>` | Bearer JWT (owner only) | Job status and result; other users' jobs return 404. |
+| `POST /api/import/playlist` | Bearer JWT | Validates the URL and enqueues a `playlist.import` job, returning HTTP 202 with `job_id`, `status`, `duplicate`, `status_url`, and `summary_url`. Duplicate active/recently completed submissions return the existing job (`duplicate: true`). |
+| `GET`/`POST /api/jobs/process` | `X-Operator-Secret` or `Authorization: Bearer $CRON_SECRET` (min 32 chars) | Claims and processes up to `limit` (1–20, default `JOB_PROCESS_BATCH`) due jobs and returns a report plus queue summary. JWTs are rejected with 403. |
+| `GET /api/jobs/failed` | `X-Operator-Secret` | Operator-only failed-job log (`limit` 1–200, default 50), newest first, excluding payloads and owner ids. |
+
+Retries use exponential backoff (`JOB_RETRY_BASE_SECONDS`, capped by
+`JOB_RETRY_MAX_SECONDS`). Permanent errors (invalid input, bad credentials,
+malformed documents) fail immediately; transient errors retry until
+`JOB_MAX_ATTEMPTS` is exhausted. A running job holds a lease; expired leases are
+reclaimed without allowing a stale worker to overwrite the newer result.
+Failed jobs can be resubmitted immediately (dedupe does not block them).
+
+### Built-in job handlers
+
+| Type | Payload | Notes |
+|---|---|---|
+| `playlist.import` | `{"url": "https://open.spotify.com/..."}` | Used by `POST /api/import/playlist`; only allow-listed Spotify/YouTube/Apple Music hosts. |
+| `email.send` | `{"to", "subject", "body", "html"?, "reply_to"?}` | SMTP via `SMTP_*` env vars (STARTTLS by default, `SMTP_USE_SSL=true` for port 465). |
+| `pdf.parse` | `{"pdf_base64", "max_pages"?, "max_chars"?, "password"?}` | Uses `pypdf`; returns `pages`, `extracted_pages`, `text`, `truncated`. Max 10 MB PDF, 500 pages, 500k chars. |
+| `ai.generate` | `{"prompt", "system"?, "messages"?, "model"?, "max_tokens"?, "temperature"?, "json_mode"?}` | OpenAI-compatible `/chat/completions` via `AI_API_KEY`, `AI_API_BASE_URL`, `AI_MODEL`. |
+
+### Scheduling the processor
+
+```bash
+# Any external scheduler (cron-job.org, GitHub Actions, QStash, systemd timer):
+curl -f -H "Authorization: Bearer $CRON_SECRET" \
+  "https://your-domain.example/api/jobs/process?limit=5"
+```
+
+Vercel Cron automatically sends `Authorization: Bearer $CRON_SECRET` when a
+`CRON_SECRET` environment variable is configured. Cron frequency limits depend
+on the Vercel plan (Hobby plans allow only daily crons), so an external
+minute-level scheduler is recommended on Hobby.
 
 
 ## Testing Before Deployment

@@ -1,0 +1,23 @@
+{
+  "name": "songbuddy-web",
+  "private": true,
+  "version": "2.0.0-preview.1",
+  "type": "module",
+  "description": "SongBuddy v2 frontend — expressive, streaming-first music client",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^6.0.0",
+    "lucide-solid": "^1.97.0",
+    "solid-js": "^1.9.21"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-solid": "^2.11.17"
+  }
+}

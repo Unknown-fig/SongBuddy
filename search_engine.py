@@ -34,6 +34,31 @@ except ImportError:
 
 logger = logging.getLogger("songbuddy.search_engine")
 
+# Variant demotion rules (search-feed ranking heuristics):
+# slowed/reverb, nightcore, karaoke, covers, remixes, live cuts, hour-long loops
+# and reactions are pushed down unless the user explicitly asked for them.
+# Each entry is (candidate marker regex, user-request regex, penalty).
+VARIANT_DEMOTION_RULES = (
+    (r"\b(?:slowed(?:\s*\+\s*reverb)?|reverb|nightcore|bass\s*boosted|8d\s+audio)\b",
+     r"\b(?:slowed|reverb|nightcore|bass\s*boosted|8d)\b", 28.0),
+    (r"\b(?:sped\s*up|speed\s*up|spedup|speedup)\b",
+     r"\b(?:sped\s*up|speed\s*up|spedup|speedup)\b", 28.0),
+    (r"\b(?:karaoke|instrumental|backing\s+track|minus\s+one)\b",
+     r"\b(?:karaoke|instrumental|backing\s+track|minus\s+one)\b", 30.0),
+    (r"\b(?:cover|tribute|lullaby|bossa\s+nova|piano\s+version|guitar\s+version|country\s+version)\b",
+     r"\b(?:cover|tribute|lullaby|bossa\s+nova|piano\s+version|country\s+version)\b", 18.0),
+    (r"\b(?:remix|mashup|mash-up|bootleg)\b",
+     r"\b(?:remix|mashup|mash-up|bootleg)\b", 16.0),
+    (r"\b(?:live|concert)\b", r"\b(?:live|concert)\b", 10.0),
+    (r"\b(?:1\s*hour|one\s*hour|10\s*hours|\d+\s*hours?|loop)\b",
+     r"\b(?:hour|hours|loop)\b", 25.0),
+    (r"\b(?:reaction|reacts?|review)\b", r"\b(?:reaction|reacts?|review)\b", 20.0),
+)
+_VARIANT_DEMOTION_RULES_COMPILED = tuple(
+    (re.compile(candidate_re, re.IGNORECASE), re.compile(request_re, re.IGNORECASE), penalty)
+    for candidate_re, request_re, penalty in VARIANT_DEMOTION_RULES
+)
+
 
 def format_duration(seconds: Optional[int]) -> str:
     """Formats numeric seconds into mm:ss display string."""
@@ -481,6 +506,12 @@ class SpotifySearchEngine:
         if track_id in user_history_ids:
             score += 25.0
 
+        # Demote alternate/derivative versions unless the query asked for them.
+        title_artist_norm = f"{title_norm} {artist_norm}"
+        for candidate_re, request_re, penalty in _VARIANT_DEMOTION_RULES_COMPILED:
+            if candidate_re.search(title_artist_norm) and not request_re.search(q_norm):
+                score -= penalty
+
         return score
 
     def search(
@@ -559,9 +590,11 @@ class SpotifySearchEngine:
         # 3. Rights & Quality Gating
         valid_candidates = []
         seen_identities = set()
+        seen_video_ids = set()
         for c in candidates:
             # Enforce that every candidate track has a valid playable stream ID
-            if not c.get("id") or not str(c.get("id")).strip():
+            vid = str(c.get("id") or "").strip()
+            if not vid:
                 continue
             dur = c.get("duration")
             if dur and dur < 35 and "teaser" not in q_clean.lower() and "short" not in q_clean.lower():
@@ -570,6 +603,11 @@ class SpotifySearchEngine:
             a_name = (c.get("artist") or "").strip()
             if not t_name:
                 continue
+            # Deduplicate by video ID first: the same stream must never be ranked
+            # twice under slightly different cleaned titles.
+            if vid in seen_video_ids:
+                continue
+            seen_video_ids.add(vid)
             key = f"{t_name.lower()}||{a_name.lower()}"
             if key in seen_identities:
                 continue
@@ -583,6 +621,10 @@ class SpotifySearchEngine:
             # Give natural +12 boost to clean studio audio recordings over live/cinematic videos
             if c.get("is_official_audio"):
                 s += 12.0
+            # Canonical YouTube Music entries (clean artist/album/duration metadata)
+            # get a small tie-break edge over raw video search rows.
+            if c.get("provider") == "youtube_music":
+                s += 8.0
             scored_candidates.append((s, c))
 
         scored_candidates.sort(key=lambda x: x[0], reverse=True)

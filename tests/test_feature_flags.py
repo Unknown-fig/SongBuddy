@@ -20,6 +20,7 @@ FEATURE_FLAGS = (
     "ENABLE_BUDDY_FEED",
     "ENABLE_PARTY_JUKEBOX",
     "ENABLE_SHARE_LINKS",
+    "ENABLE_SECONDARY_PLAYBACK",
 )
 
 FEATURE_TOOLS = {
@@ -67,6 +68,9 @@ DISABLED_PATHS = (
     "/api/social/buddy-feed",
     "/api/jukebox/room",
     "/api/share/resolve?token=invalid",
+    "/api/secondary/status",
+    "/api/secondary/resolve?id=4NRXx6U8ABQ",
+    "/api/secondary/stream?id=4NRXx6U8ABQ",
 )
 ALL_METHODS = ("GET", "POST", "DELETE", "OPTIONS", "HEAD", "PUT", "PATCH")
 

@@ -6,12 +6,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>SongBuddy — Premium Music Streaming & Automix Studio</title>
   <meta name="description" content="Stream high-fidelity music ad-free with direct in-memory audio buffering, YouTube Music Automix continuous queue, and synchronized lyrics.">
-  <link rel="stylesheet" href="styles.css?v=84">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fa2d48'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css?v=90">
+ <link rel="stylesheet" href="soft-indigo.css?v=3">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2342557b'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E">
 
   <!-- Progressive Web App (PWA) Manifest & Meta Tags -->
   <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#f6f1e6">
+  <meta name="theme-color" content="#f7f7fc">
   <meta name="color-scheme" content="dark light">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -254,6 +255,13 @@
 
         <!-- Right User Actions -->
         <div class="top-user-actions">
+          <button class="queue-status-pill" id="queue-status-pill" type="button" data-state="idle" title="Background job queue status" aria-label="Background job queue status: checking">
+            <span class="queue-status-dot" aria-hidden="true"></span>
+            <span class="queue-status-text" role="status" aria-live="polite">
+              <span class="queue-status-label" id="queue-status-label">Queue idle</span>
+              <span class="queue-status-detail" id="queue-status-detail">Checking status…</span>
+            </span>
+          </button>
           <button class="action-btn labeled-action-btn tv-mode-trigger-btn" id="btn-cinema-top" title="TV Mode — Fullscreen Ambilight (Press 'C' or tap here)" aria-label="Enter TV Mode" aria-keyshortcuts="C">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
               <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
@@ -297,6 +305,13 @@
               </p>
               <div class="dropdown-divider"></div>
               <div class="dropdown-menu-list">
+                <button class="dropdown-item" id="btn-menu-settings" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                  </svg>
+                  <span>Settings</span>
+                </button>
                 <button class="dropdown-item hidden" id="btn-sync-cloud" type="button">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
                     <polyline points="23 4 23 10 17 10"></polyline>
@@ -388,10 +403,10 @@
 
       <!-- VIEW CONTAINER: HOME / SPOTIFY FEED -->
       <div id="view-home" class="view-panel active spotify-feed-container">
-        <!-- Mobile Editorial Masthead (phones only) -->
+        <!-- Mobile Masthead (phones only) -->
         <div class="sb-mobile-masthead" id="sb-mobile-masthead">
           <div class="sb-masthead-copy">
-            <span class="sb-masthead-kicker">SongBuddy &middot; Editorial Hi-Fi</span>
+            <span class="sb-masthead-kicker">SongBuddy &middot; Soft Indigo</span>
             <h1 class="sb-masthead-title"><span id="sb-masthead-greeting">Good evening</span><span class="sb-masthead-dot" aria-hidden="true">.</span></h1>
           </div>
           <span class="sb-masthead-chip" id="sb-masthead-chip">Guest</span>
@@ -927,6 +942,22 @@
         </div>
       </div>
 
+      <!-- Step C: Mobile swipeable player pages (hidden on desktop) -->
+      <div class="sb-mp-tabs" role="tablist" aria-label="Player pages">
+        <button type="button" class="sb-mp-tab active" data-mp-page="now" role="tab" aria-selected="true" aria-controls="sb-mp-page-now">Now playing</button>
+        <button type="button" class="sb-mp-tab" data-mp-page="queue" role="tab" aria-selected="false" aria-controls="sb-mp-page-queue">Queue</button>
+        <button type="button" class="sb-mp-tab" data-mp-page="lyrics" role="tab" aria-selected="false" aria-controls="sb-mp-page-lyrics">Lyrics</button>
+      </div>
+
+      <div class="sb-mp-pager" id="sb-mp-pager" data-page="now">
+        <div class="sb-mp-track" id="sb-mp-track">
+          <section class="sb-mp-page sb-mp-page-now" id="sb-mp-page-now" data-mp-page="now" role="tabpanel" aria-label="Now playing">
+            <div class="sb-mp-cover-full" id="sb-mp-cover-full" aria-hidden="true">
+              <img id="sb-mp-cover-full-img" src="/assets/artists/travis_scott.jpg" alt="" data-fallback-src="/assets/artists/travis_scott.jpg">
+              <div class="sb-mp-cover-full-fade"></div>
+            </div>
+            <div class="sb-mp-now-body">
+
       <!-- Turntable Deck (1:1 Winter Bear Vinyl Record Player Aesthetic) -->
       <div class="neu-artwork-stage turntable-stage">
         <div class="turntable-deck" id="turntable-deck">
@@ -1017,6 +1048,7 @@
             <span class="track-badge-pill" id="track-quality-badge">Lossless</span>
             <span class="track-subtitle-info" id="player-track-submeta">Master Audio</span>
           </div>
+          <button type="button" class="player-current-lyric hidden" id="player-current-lyric" title="Open synced lyrics"></button>
         </div>
         <button class="neu-sub-btn pinterest-heart-btn" id="btn-neu-heart" title="Save to Favourites" aria-label="Favourite">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="heart-icon-outline" width="24" height="24">
@@ -1072,7 +1104,7 @@
         </button>
 
         <!-- 5. More Options / Settings -->
-        <button class="pinterest-util-btn" id="btn-sleep-timer" title="Sleep Timer (Off / 15m / 30m / 60m)" aria-label="Sleep Timer">
+        <button class="pinterest-util-btn" id="btn-sleep-timer" title="Sleep timer" aria-label="Sleep timer">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
           </svg>
@@ -1173,6 +1205,18 @@
           </svg>
         </button>
       </div>
+            </div>
+          </section>
+
+          <section class="sb-mp-page sb-mp-page-queue" id="sb-mp-page-queue" data-mp-page="queue" role="tabpanel" aria-label="Queue">
+            <div class="sb-mp-page-mount" id="sb-mp-queue-mount"></div>
+          </section>
+
+          <section class="sb-mp-page sb-mp-page-lyrics" id="sb-mp-page-lyrics" data-mp-page="lyrics" role="tabpanel" aria-label="Lyrics">
+            <div class="sb-mp-page-mount" id="sb-mp-lyrics-mount"></div>
+          </section>
+        </div>
+      </div>
 
       <!-- Floating Bottom Clay Navigation Dock -->
       <div class="neu-dock-container">
@@ -1187,6 +1231,13 @@
           </div>
           <div class="dock-popover-divider"></div>
           <div class="dock-popover-actions">
+            <button class="dock-popover-item dock-popover-item-primary" id="dock-action-settings" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              </svg>
+              <span>Settings</span>
+            </button>
             <button class="dock-popover-item" id="dock-action-favs" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
               <span>My Favourites</span>
@@ -1439,11 +1490,193 @@
           <h3 class="lyrics-track-title" id="lyrics-track-title">Way Down We Go</h3>
           <p class="lyrics-track-artist" id="lyrics-track-artist">KALEO</p>
         </div>
-        <button type="button" class="close-overlay-btn" id="btn-close-lyrics-overlay" aria-label="Close Lyrics">&times;</button>
+        <div class="lyrics-header-actions">
+          <button type="button" class="lyrics-header-settings-btn" id="btn-lyrics-settings-shortcut" title="Lyrics settings" aria-label="Open lyrics settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="18" height="18" aria-hidden="true">
+              <line x1="4" y1="6" x2="20" y2="6"></line>
+              <circle cx="9" cy="6" r="2.2" fill="currentColor" stroke="none"></circle>
+              <line x1="4" y1="12" x2="20" y2="12"></line>
+              <circle cx="15" cy="12" r="2.2" fill="currentColor" stroke="none"></circle>
+              <line x1="4" y1="18" x2="20" y2="18"></line>
+              <circle cx="10" cy="18" r="2.2" fill="currentColor" stroke="none"></circle>
+            </svg>
+          </button>
+          <button type="button" class="close-overlay-btn" id="btn-close-lyrics-overlay" aria-label="Close Lyrics">&times;</button>
+        </div>
       </div>
-      <div class="lyrics-scroll-body" id="lyrics-scroll-body">
-        <div class="lyrics-lines-wrapper" id="lyrics-lines-wrapper">
-          <p class="lyrics-line-placeholder">Loading synced lyrics from LRCLIB...</p>
+
+      <div class="lyrics-preview-card" id="lyrics-preview-card">
+        <img class="lyrics-preview-art" id="lyrics-preview-art" src="/assets/artists/travis_scott.jpg" alt="" data-fallback-src="/assets/artists/travis_scott.jpg">
+        <div class="lyrics-preview-text">
+          <p class="lyrics-preview-current" id="lyrics-preview-current">Tap a lyric line to jump to that moment</p>
+          <p class="lyrics-preview-next" id="lyrics-preview-next"></p>
+        </div>
+        <span class="lyrics-preview-offset" id="lyrics-preview-offset" title="Lyrics timing offset">In sync</span>
+      </div>
+
+      <div class="lyrics-tabs" role="tablist" aria-label="Lyrics views">
+        <button type="button" class="lyrics-tab active" id="lyrics-tab-btn-read" data-lyrics-tab="read" role="tab" aria-selected="true" aria-controls="lyrics-panel-read">Lyrics</button>
+        <button type="button" class="lyrics-tab" id="lyrics-tab-btn-reading" data-lyrics-tab="reading" role="tab" aria-selected="false" aria-controls="lyrics-panel-reading">Reading</button>
+        <button type="button" class="lyrics-tab" id="lyrics-tab-btn-sources" data-lyrics-tab="sources" role="tab" aria-selected="false" aria-controls="lyrics-panel-sources">Sources</button>
+        <button type="button" class="lyrics-tab" id="lyrics-tab-btn-language" data-lyrics-tab="language" role="tab" aria-selected="false" aria-controls="lyrics-panel-language">Language</button>
+      </div>
+
+      <div class="lyrics-panel" id="lyrics-panel-read" data-lyrics-panel="read" role="tabpanel" aria-labelledby="lyrics-tab-btn-read">
+        <div class="lyrics-offset-bar" id="lyrics-offset-bar" role="group" aria-label="Lyrics timing offset">
+          <span class="lyrics-offset-label">Lyrics timing</span>
+          <button type="button" class="lyrics-offset-btn" id="btn-lyrics-offset-minus" aria-label="Show lyrics 0.25 seconds earlier" title="Show lyrics earlier">&minus;0.25s</button>
+          <span class="lyrics-offset-value" id="lyrics-offset-value" aria-live="polite">0.00s</span>
+          <button type="button" class="lyrics-offset-btn" id="btn-lyrics-offset-plus" aria-label="Show lyrics 0.25 seconds later" title="Show lyrics later">+0.25s</button>
+          <button type="button" class="lyrics-offset-reset" id="btn-lyrics-offset-reset" title="Reset lyrics timing offset">Reset</button>
+        </div>
+        <div class="sb-lyrics-side-art" id="sb-lyrics-side-art" aria-hidden="true">
+          <img id="sb-lyrics-side-art-img" src="/assets/artists/travis_scott.jpg" alt="" data-fallback-src="/assets/artists/travis_scott.jpg">
+        </div>
+        <div class="lyrics-scroll-body" id="lyrics-scroll-body">
+          <div class="lyrics-lines-wrapper" id="lyrics-lines-wrapper">
+            <p class="lyrics-line-placeholder">Loading synced lyrics from LRCLIB...</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="lyrics-panel hidden" id="lyrics-panel-reading" data-lyrics-panel="reading" role="tabpanel" aria-labelledby="lyrics-tab-btn-reading">
+        <div class="lyrics-settings-scroll">
+          <section class="lyrics-setting-card">
+            <div class="lyrics-setting-head">
+              <div class="lyrics-setting-copy">
+                <h4 class="lyrics-setting-title">Lyrics text size</h4>
+                <p class="lyrics-setting-desc">Scale the lines while reading lyrics.</p>
+              </div>
+              <span class="lyrics-setting-pill" id="lyrics-font-scale-value">100%</span>
+              <button type="button" class="lyrics-reset-btn" id="btn-lyrics-font-reset" title="Reset lyrics text size" aria-label="Reset lyrics text size">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"></path><polyline points="3 4 3 9 8 9"></polyline></svg>
+              </button>
+            </div>
+            <div class="lyrics-slider-wrap">
+              <input type="range" id="lyrics-font-scale-slider" class="lyrics-slider" min="70" max="200" step="5" value="100" aria-label="Lyrics text size">
+            </div>
+            <div class="lyrics-slider-scale"><span>70%</span><span>100%</span><span>200%</span></div>
+          </section>
+
+          <section class="lyrics-setting-card lyrics-setting-row">
+            <span class="lyrics-setting-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="20" height="20"><circle cx="12" cy="12" r="4"></circle><line x1="12" y1="2" x2="12" y2="4"></line><line x1="12" y1="20" x2="12" y2="22"></line><line x1="4.9" y1="4.9" x2="6.3" y2="6.3"></line><line x1="17.7" y1="17.7" x2="19.1" y2="19.1"></line><line x1="2" y1="12" x2="4" y2="12"></line><line x1="20" y1="12" x2="22" y2="12"></line><line x1="4.9" y1="19.1" x2="6.3" y2="17.7"></line><line x1="17.7" y1="6.3" x2="19.1" y2="4.9"></line></svg>
+            </span>
+            <div class="lyrics-setting-copy">
+              <h4 class="lyrics-setting-title">Keep screen on while viewing lyrics</h4>
+              <p class="lyrics-setting-desc">Also while the song is paused</p>
+            </div>
+            <button type="button" class="sb-switch" id="toggle-lyrics-keep-screen" role="switch" aria-checked="false" aria-label="Keep screen on while viewing lyrics"><span class="sb-switch-thumb"></span></button>
+          </section>
+
+          <section class="lyrics-setting-card">
+            <div class="lyrics-setting-head">
+              <div class="lyrics-setting-copy">
+                <h4 class="lyrics-setting-title">Lyrics timing</h4>
+                <p class="lyrics-setting-desc">Show synced lyrics later or earlier — for example when Bluetooth audio arrives late.</p>
+              </div>
+              <span class="lyrics-setting-pill" id="lyrics-timing-state">In sync</span>
+              <button type="button" class="lyrics-reset-btn" id="btn-lyrics-timing-reset" title="Reset this song's timing" aria-label="Reset this song's timing">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"></path><polyline points="3 4 3 9 8 9"></polyline></svg>
+              </button>
+            </div>
+            <div class="lyrics-slider-wrap">
+              <input type="range" id="lyrics-timing-slider" class="lyrics-slider" min="-30000" max="30000" step="250" value="0" aria-label="Lyrics timing for this song">
+            </div>
+            <div class="lyrics-slider-scale"><span>Earlier</span><span>In sync</span><span>Later</span></div>
+            <p class="lyrics-setting-footnote" id="lyrics-timing-scope-note">Applies to the current song only.</p>
+          </section>
+
+          <section class="lyrics-setting-card">
+            <div class="lyrics-setting-head">
+              <div class="lyrics-setting-copy">
+                <h4 class="lyrics-setting-title">Default for all songs</h4>
+                <p class="lyrics-setting-desc">Starting timing for songs that have no adjustment of their own.</p>
+              </div>
+              <span class="lyrics-setting-pill" id="lyrics-global-offset-value">0.00s</span>
+              <button type="button" class="lyrics-reset-btn" id="btn-lyrics-global-offset-reset" title="Reset default timing" aria-label="Reset default timing">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"></path><polyline points="3 4 3 9 8 9"></polyline></svg>
+              </button>
+            </div>
+            <div class="lyrics-slider-wrap">
+              <input type="range" id="lyrics-global-offset-slider" class="lyrics-slider" min="-30000" max="30000" step="250" value="0" aria-label="Default lyrics timing for all songs">
+            </div>
+            <div class="lyrics-slider-scale"><span>Earlier</span><span>In sync</span><span>Later</span></div>
+          </section>
+
+          <p class="lyrics-settings-section-label">Player</p>
+          <section class="lyrics-setting-card lyrics-setting-row">
+            <span class="lyrics-setting-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M4 6h10M4 11h6M4 16h8"></path><path d="M17 9v9.5a2 2 0 1 1-2-2h2"></path><path d="M17 9l3-1"></path></svg>
+            </span>
+            <div class="lyrics-setting-copy">
+              <h4 class="lyrics-setting-title">Lyric line in player</h4>
+              <p class="lyrics-setting-desc">Under the title; tap it for the full lyrics</p>
+            </div>
+            <button type="button" class="sb-switch" id="toggle-lyrics-line-in-player" role="switch" aria-checked="false" aria-label="Show lyric line in player"><span class="sb-switch-thumb"></span></button>
+          </section>
+        </div>
+      </div>
+
+      <div class="lyrics-panel hidden" id="lyrics-panel-language" data-lyrics-panel="language" role="tabpanel" aria-labelledby="lyrics-tab-btn-language">
+        <div class="lyrics-settings-scroll">
+          <p class="lyrics-settings-section-label">Language</p>
+          <section class="lyrics-setting-card lyrics-setting-row">
+            <span class="lyrics-setting-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+            </span>
+            <div class="lyrics-setting-copy">
+              <h4 class="lyrics-setting-title">Multiple singers</h4>
+              <p class="lyrics-setting-desc">Label each line with who sings it when a song has more than one voice</p>
+            </div>
+            <button type="button" class="sb-switch" id="toggle-lyrics-multi-person" role="switch" aria-checked="true" aria-label="Show speaker labels"><span class="sb-switch-thumb"></span></button>
+          </section>
+
+          <section class="lyrics-setting-card lyrics-setting-row">
+            <span class="lyrics-setting-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M5 8l6 6"></path><path d="M4 14l6-6 2-3"></path><path d="M2 5h12"></path><path d="M7 2h1"></path><path d="M22 22l-5-10-5 10"></path><path d="M14 18h6"></path></svg>
+            </span>
+            <div class="lyrics-setting-copy">
+              <h4 class="lyrics-setting-title">Show translation</h4>
+              <p class="lyrics-setting-desc">Show translated lines when the lyrics source provides them</p>
+            </div>
+            <button type="button" class="sb-switch" id="toggle-lyrics-show-translation" role="switch" aria-checked="false" aria-label="Show translation"><span class="sb-switch-thumb"></span></button>
+          </section>
+
+          <section class="lyrics-setting-card lyrics-setting-row">
+            <span class="lyrics-setting-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M4 7V4h16v3"></path><path d="M9 20h6"></path><path d="M12 4v16"></path></svg>
+            </span>
+            <div class="lyrics-setting-copy">
+              <h4 class="lyrics-setting-title">Show transliteration</h4>
+              <p class="lyrics-setting-desc">Show romanized lines when the lyrics source provides them</p>
+            </div>
+            <button type="button" class="sb-switch" id="toggle-lyrics-show-transliteration" role="switch" aria-checked="false" aria-label="Show transliteration"><span class="sb-switch-thumb"></span></button>
+          </section>
+
+          <p class="lyrics-setting-footnote">Speaker labels only appear when a song has more than one voice. Translation and transliteration come from the lyrics source.</p>
+        </div>
+      </div>
+
+      <div class="lyrics-panel hidden" id="lyrics-panel-sources" data-lyrics-panel="sources" role="tabpanel" aria-labelledby="lyrics-tab-btn-sources">
+        <div class="lyrics-settings-scroll">
+          <section class="lyrics-setting-card lyrics-setting-row">
+            <span class="lyrics-setting-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="20" height="20"><circle cx="12" cy="13" r="8"></circle><polyline points="12 9 12 13 15 15"></polyline><line x1="9" y1="2" x2="15" y2="2"></line></svg>
+            </span>
+            <div class="lyrics-setting-copy">
+              <h4 class="lyrics-setting-title">Best timing first</h4>
+              <p class="lyrics-setting-desc" id="lyrics-timing-mode-desc">Best timing from any provider; may ask more of them</p>
+            </div>
+            <button type="button" class="sb-switch" id="toggle-lyrics-best-timing" role="switch" aria-checked="true" aria-label="Best timing first"><span class="sb-switch-thumb"></span></button>
+          </section>
+
+          <p class="lyrics-settings-section-label">Lyrics provider priority</p>
+          <p class="lyrics-sources-hint">Sources are tried from top to bottom. Turn off a source to skip it — at least one stays on.</p>
+          <div class="lyrics-providers-list" id="lyrics-providers-list">
+            <p class="lyrics-providers-empty">Loading lyrics sources…</p>
+          </div>
+          <p class="lyrics-sources-stats" id="lyrics-sources-stats"></p>
         </div>
       </div>
     </div>
@@ -1456,15 +1689,33 @@
     <div class="mobile-search-backdrop" id="mobile-search-backdrop"></div>
     <div class="mobile-search-card">
       <div class="mobile-search-header">
+        <div class="sb-search-heading-row">
+          <h2 class="sb-search-title">Search</h2>
+          <button type="button" class="mobile-search-close-btn" id="btn-close-mobile-search" aria-label="Close Search">Cancel</button>
+        </div>
         <div class="mobile-search-input-wrapper">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" class="mobile-search-icon">
             <circle cx="11" cy="11" r="8"></circle>
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
-          <input type="search" id="mobile-search-input" class="mobile-search-input" placeholder="Search any song, artist, album..." autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" inputmode="search" aria-label="Search songs, artists, albums">
+          <input type="search" id="mobile-search-input" class="mobile-search-input" placeholder="Search or paste a link..." autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" inputmode="search" aria-label="Search songs, artists, albums or paste a music link">
           <button type="button" id="mobile-search-clear" class="mobile-search-clear hidden" aria-label="Clear Search">&times;</button>
+          <button type="button" id="mobile-search-paste-btn" class="mobile-search-paste-btn" aria-label="Paste a music link from clipboard" title="Paste a link">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true">
+              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+              <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
+            </svg>
+            <span>Paste</span>
+          </button>
         </div>
-        <button type="button" class="mobile-search-close-btn" id="btn-close-mobile-search" aria-label="Cancel Search">Cancel</button>
+      </div>
+
+      <div class="sb-search-recents hidden" id="mobile-search-recents">
+        <div class="sb-search-recents-head">
+          <span class="sb-search-recents-title">Recent searches</span>
+          <button type="button" class="sb-search-recents-clear" id="mobile-search-recents-clear">Clear</button>
+        </div>
+        <div class="sb-search-recents-list" id="mobile-search-recents-list"></div>
       </div>
 
       <div class="mobile-search-tags" id="mobile-search-tags">
@@ -1480,7 +1731,7 @@
       </div>
 
       <div class="mobile-search-body">
-        <div class="mobile-search-status" id="mobile-search-status">Popular Hits & Recommendations:</div>
+        <div class="mobile-search-status" id="mobile-search-status">Popular right now</div>
         <div class="mobile-search-results" id="mobile-search-results">
           <!-- Populated dynamically via JavaScript -->
         </div>
@@ -1747,6 +1998,7 @@
     <div class="mobile-mini-info" id="mobile-mini-info-tap">
       <span class="mobile-mini-title" id="mobile-mini-title">Select a song</span>
       <span class="mobile-mini-artist" id="mobile-mini-artist">SongBuddy Studio</span>
+      <button type="button" class="mobile-mini-lyric hidden" id="mobile-mini-lyric" title="Open lyrics"></button>
     </div>
     <div class="mobile-mini-controls">
       <button class="mobile-mini-btn" id="mobile-mini-play" title="Play / Pause" aria-label="Play or Pause">
@@ -1999,6 +2251,938 @@
     </div>
   </div>
 
+  <!-- ====================================================================
+       SETTINGS HUB (Step D): bento home, sub-screens and in-app search
+       ==================================================================== -->
+  <div class="sb-sheet-overlay sb-hub-overlay hidden" id="settings-hub" role="dialog" aria-modal="true" aria-labelledby="sb-hub-title" aria-hidden="true" data-hub-screen="home">
+    <div class="sb-sheet-backdrop" id="settings-hub-backdrop"></div>
+    <div class="sb-sheet-card sb-hub-dialog" role="document">
+      <header class="sb-hub-header" id="sb-hub-header">
+        <button type="button" class="sb-hub-icon-btn sb-hub-back" id="sb-hub-back" aria-label="Back" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
+        </button>
+        <div class="sb-hub-header-copy" id="sb-hub-header-copy">
+          <span class="sb-hub-kicker" id="sb-hub-kicker">SETTINGS</span>
+          <h2 class="sb-hub-title" id="sb-hub-title">SongBuddy</h2>
+        </div>
+        <div class="sb-hub-searchbar hidden" id="sb-hub-searchbar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          <input type="search" id="sb-hub-search-input" class="sb-hub-search-input" placeholder="Search settings" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search settings">
+          <button type="button" class="sb-hub-search-clear hidden" id="sb-hub-search-clear" aria-label="Clear search">&times;</button>
+          <button type="button" class="sb-hub-search-cancel" id="sb-hub-search-cancel">Cancel</button>
+        </div>
+        <button type="button" class="sb-hub-icon-btn sb-hub-search-toggle" id="sb-hub-search-toggle" aria-label="Search settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="19" height="19" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        </button>
+        <button type="button" class="sb-sheet-close sb-hub-close" id="sb-hub-close" aria-label="Close Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" width="20" height="20" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </header>
+
+      <div class="sb-hub-body" id="sb-hub-body">
+        <!-- ==================== HOME ==================== -->
+        <section class="sb-hub-screen" data-hub-screen="home" aria-label="Settings home">
+          <button type="button" class="sb-hub-profile" id="sb-hub-profile" data-hub-go="account">
+            <img src="/assets/avatar-guest.svg" data-fallback-src="/assets/avatar-guest.svg" alt="" class="sb-hub-profile-avatar" id="sb-hub-profile-avatar">
+            <span class="sb-hub-profile-copy">
+              <span class="sb-hub-profile-name" id="sb-hub-profile-name">Guest Listener</span>
+              <span class="sb-hub-profile-sub" id="sb-hub-profile-sub">Local Only · Sign in for cloud backup</span>
+            </span>
+            <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+          </button>
+
+          <button type="button" class="sb-hub-hero" id="sb-hub-hero-appearance" data-hub-go="appearance" aria-label="Appearance: Light">
+            <span class="sb-hub-hero-copy">
+              <span class="sb-hub-card-kicker">APPEARANCE</span>
+              <span class="sb-hub-hero-title">Light</span>
+              <span class="sb-hub-hero-sub" id="sb-hub-hero-sub">Soft indigo daylight, pastel surfaces and rounded cards.</span>
+              <span class="sb-hub-hero-link">Customize
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" width="13" height="13" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+              </span>
+            </span>
+            <span class="sb-hub-hero-art" aria-hidden="true">
+              <span class="sb-hub-mock">
+                <span class="sb-hub-mock-top"><i></i><i></i><i></i></span>
+                <span class="sb-hub-mock-cover"><i class="sb-hub-mock-disc"></i></span>
+                <span class="sb-hub-mock-lines"><i></i><i></i></span>
+                <span class="sb-hub-mock-controls"><i></i><i class="is-play"></i><i></i></span>
+              </span>
+            </span>
+          </button>
+
+          <div class="sb-hub-grid">
+            <button type="button" class="sb-hub-card" data-hub-go="layout" id="sb-hub-card-layout">
+              <span class="sb-hub-card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>
+              </span>
+              <span class="sb-hub-card-title">Layout</span>
+              <span class="sb-hub-card-sub" id="sb-hub-card-sub-layout">Full mini-player · One-column lyrics</span>
+            </button>
+            <button type="button" class="sb-hub-card" data-hub-go="player" id="sb-hub-card-player">
+              <span class="sb-hub-card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><circle cx="12" cy="12" r="9"></circle><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"></polygon></svg>
+              </span>
+              <span class="sb-hub-card-title">Player</span>
+              <span class="sb-hub-card-sub" id="sb-hub-card-sub-player">Card cover · Fade medium</span>
+            </button>
+            <button type="button" class="sb-hub-card sb-hub-card-wide sb-hub-card-playback" data-hub-go="playback" id="sb-hub-card-playback">
+              <span class="sb-hub-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+              <span class="sb-hub-card-body">
+                <span class="sb-hub-card-title">Playback</span>
+                <span class="sb-hub-card-sub" id="sb-hub-card-sub-playback">Autoplay on · Screen-off off · Sleep off</span>
+              </span>
+              <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+            </button>
+            <button type="button" class="sb-hub-card" data-hub-go="lyrics" id="sb-hub-card-lyrics">
+              <span class="sb-hub-card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
+              </span>
+              <span class="sb-hub-card-title">Lyrics</span>
+              <span class="sb-hub-card-sub" id="sb-hub-card-sub-lyrics">Text 100% · Best timing first</span>
+            </button>
+            <button type="button" class="sb-hub-card" data-hub-go="search" id="sb-hub-card-search">
+              <span class="sb-hub-card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              </span>
+              <span class="sb-hub-card-title">Search</span>
+              <span class="sb-hub-card-sub" id="sb-hub-card-sub-search">No recent searches</span>
+            </button>
+            <button type="button" class="sb-hub-card sb-hub-card-wide" data-hub-go="about" id="sb-hub-card-about">
+              <span class="sb-hub-card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+              </span>
+              <span class="sb-hub-card-body">
+                <span class="sb-hub-card-title">About</span>
+                <span class="sb-hub-card-sub" id="sb-hub-card-sub-about">Version 1.4.2</span>
+              </span>
+              <span class="sb-update-dot hidden" id="sb-hub-about-card-dot" aria-hidden="true"></span>
+              <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+            </button>
+
+            <div class="sb-hub-section-head">
+              <span class="sb-hub-section-title">Account &amp; device</span>
+            </div>
+            <div class="sb-hub-list">
+              <button type="button" class="sb-hub-row" data-hub-action="favs" id="sb-hub-row-favs">
+                <span class="sb-hub-row-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
+                </span>
+                <span class="sb-hub-row-copy">
+                  <span class="sb-hub-row-title">My Favourites</span>
+                  <span class="sb-hub-row-sub" id="sb-hub-row-sub-favs">0 saved songs</span>
+                </span>
+                <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+              </button>
+              <button type="button" class="sb-hub-row" data-hub-action="stats" id="sb-hub-row-stats">
+                <span class="sb-hub-row-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="17" height="17"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+                </span>
+                <span class="sb-hub-row-copy">
+                  <span class="sb-hub-row-title">Stats</span>
+                  <span class="sb-hub-row-sub">Listening time, top artists and tracks</span>
+                </span>
+                <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+              </button>
+              <button type="button" class="sb-hub-row" data-hub-action="bluetooth" id="sb-hub-row-bluetooth">
+                <span class="sb-hub-row-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"></polyline></svg>
+                </span>
+                <span class="sb-hub-row-copy">
+                  <span class="sb-hub-row-title">Device Control</span>
+                  <span class="sb-hub-row-sub">Bluetooth players and this phone</span>
+                </span>
+                <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+              </button>
+              <button type="button" class="sb-hub-row" data-hub-action="cinema" id="sb-hub-row-cinema">
+                <span class="sb-hub-row-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+                </span>
+                <span class="sb-hub-row-copy">
+                  <span class="sb-hub-row-title">TV Mode (F)</span>
+                  <span class="sb-hub-row-sub">Full-screen ambilight player</span>
+                </span>
+                <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+              </button>
+              <button type="button" class="sb-hub-row" data-hub-action="updates" id="sb-hub-row-updates">
+                <span class="sb-hub-row-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                </span>
+                <span class="sb-hub-row-copy">
+                  <span class="sb-hub-row-title">Check for Updates</span>
+                  <span class="sb-hub-row-sub" id="sb-hub-row-sub-updates">Version 1.4.2</span>
+                </span>
+                <span class="sb-update-dot hidden" id="sb-hub-home-update-dot" aria-hidden="true"></span>
+                <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+              </button>
+              <button type="button" class="sb-hub-row" data-hub-action="install" id="sb-hub-row-install">
+                <span class="sb-hub-row-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><rect x="5" y="2" width="14" height="20" rx="2.5"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
+                </span>
+                <span class="sb-hub-row-copy">
+                  <span class="sb-hub-row-title">Install App</span>
+                  <span class="sb-hub-row-sub">Add SongBuddy to your home screen</span>
+                </span>
+                <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+              </button>
+            </div>
+          </div>
+
+          <p class="sb-hub-footer">SongBuddy 1.4.2</p>
+        </section>
+
+        <!-- ==================== SEARCH RESULTS ==================== -->
+        <section class="sb-hub-screen hidden" data-hub-screen="search-results" aria-label="Settings search results">
+          <p class="sb-hub-search-summary" id="sb-hub-search-summary"></p>
+          <div class="sb-hub-results" id="sb-hub-search-results"></div>
+        </section>
+
+        <!-- ==================== APPEARANCE ==================== -->
+        <section class="sb-hub-screen hidden" data-hub-screen="appearance" aria-label="Appearance settings">
+          <div class="sb-hub-group" id="sb-hub-appearance-theme">
+            <p class="sb-hub-group-label">Theme</p>
+            <div class="sb-hub-choice" role="radio" aria-checked="true" aria-label="Light">
+              <span class="sb-hub-choice-swatch" aria-hidden="true">
+                <i style="background:#f7f7fc"></i><i style="background:#ececf3"></i><i style="background:#42557b"></i><i style="background:#cdd6f3"></i>
+              </span>
+              <span class="sb-hub-choice-copy">
+                <span class="sb-hub-choice-title">Light</span>
+                <span class="sb-hub-choice-desc">Soft indigo daylight with pastel surfaces, rounded cards and an indigo accent. The look SongBuddy ships with.</span>
+              </span>
+              <span class="sb-hub-choice-check" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              </span>
+            </div>
+          </div>
+
+          <div class="sb-hub-group">
+            <p class="sb-hub-group-label">Palette</p>
+            <div class="sb-hub-swatches">
+              <div class="sb-hub-swatch"><i style="background:#f7f7fc"></i><span class="sb-hub-swatch-name">Mist</span><code>#f7f7fc</code></div>
+              <div class="sb-hub-swatch"><i style="background:#ececf3"></i><span class="sb-hub-swatch-name">Cloud</span><code>#ececf3</code></div>
+              <div class="sb-hub-swatch"><i style="background:#42557b"></i><span class="sb-hub-swatch-name">Indigo</span><code>#42557b</code></div>
+              <div class="sb-hub-swatch"><i style="background:#cdd6f3"></i><span class="sb-hub-swatch-name">Periwinkle</span><code>#cdd6f3</code></div>
+            </div>
+          </div>
+
+          <section class="sb-player-setting-row" id="sb-hub-vinyl-spin-row">
+            <div class="sb-player-setting-copy">
+              <p class="sb-player-setting-title">Spinning vinyl</p>
+              <p class="sb-player-setting-desc">Rotate the record while a song plays. Turn off to keep the artwork still.</p>
+            </div>
+            <button type="button" class="sb-switch" id="sb-hub-toggle-vinyl-spin" data-hub-toggle="vinyl-spin" role="switch" aria-checked="true" aria-label="Spinning vinyl"><span class="sb-switch-thumb"></span></button>
+          </section>
+        </section>
+
+        <!-- ==================== LAYOUT ==================== -->
+        <section class="sb-hub-screen hidden" data-hub-screen="layout" aria-label="Layout settings">
+          <div class="sb-hub-mini-preview" id="sb-hub-mini-preview" aria-hidden="true">
+            <span class="sb-hub-mini-preview-art"></span>
+            <span class="sb-hub-mini-preview-copy">
+              <span class="sb-hub-mini-preview-title">Current song</span>
+              <span class="sb-hub-mini-preview-artist">Artist name</span>
+            </span>
+            <span class="sb-hub-mini-preview-play">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><polygon points="7 4 20 12 7 20 7 4"></polygon></svg>
+            </span>
+          </div>
+
+          <section class="sb-player-setting-group" id="sb-hub-row-layout-mini">
+            <p class="sb-player-setting-label" id="sb-hub-layout-mini-label">Mini-player</p>
+            <div class="sb-segmented" id="sb-hub-layout-mini-style" role="radiogroup" aria-labelledby="sb-hub-layout-mini-label">
+              <button type="button" class="sb-segmented-btn" data-hub-mini-style="full" role="radio" aria-checked="true">Full</button>
+              <button type="button" class="sb-segmented-btn" data-hub-mini-style="compact" role="radio" aria-checked="false">Compact</button>
+            </div>
+            <p class="sb-player-setting-hint" id="sb-hub-layout-mini-desc">Cover, title, artist and lyric line while browsing.</p>
+          </section>
+
+          <section class="sb-player-setting-row" id="sb-hub-row-layout-lyrics-art">
+            <div class="sb-player-setting-copy">
+              <p class="sb-player-setting-title">Album art beside lyrics</p>
+              <p class="sb-player-setting-desc">Show the cover next to the lines while reading lyrics.</p>
+            </div>
+            <button type="button" class="sb-switch" id="sb-hub-layout-toggle-lyrics-art" data-hub-toggle="lyrics-art" role="switch" aria-checked="false" aria-label="Album art beside lyrics"><span class="sb-switch-thumb"></span></button>
+          </section>
+
+          <button type="button" class="sb-hub-list sb-hub-list-button" data-hub-go="player" id="sb-hub-layout-player-link">
+            <span class="sb-hub-row">
+              <span class="sb-hub-row-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><circle cx="12" cy="12" r="9"></circle><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"></polygon></svg>
+              </span>
+              <span class="sb-hub-row-copy">
+                <span class="sb-hub-row-title">Player look</span>
+                <span class="sb-hub-row-sub" id="sb-hub-layout-player-sub">Cover style, fade and controls</span>
+              </span>
+              <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+            </span>
+          </button>
+        </section>
+
+        <!-- ==================== PLAYER ==================== -->
+        <section class="sb-hub-screen hidden" data-hub-screen="player" aria-label="Player settings">
+          <div class="sb-player-preview" aria-hidden="true">
+            <div class="sb-player-preview-frame" id="sb-hub-preview-frame">
+              <img id="sb-hub-preview-art" src="/assets/artists/travis_scott.jpg" alt="">
+              <span class="sb-player-preview-fade"></span>
+            </div>
+            <div class="sb-player-preview-copy">
+              <span class="sb-player-preview-kicker">LIVE PREVIEW</span>
+              <p class="sb-player-preview-desc" id="sb-hub-preview-desc">Artwork as a card above the controls.</p>
+            </div>
+          </div>
+
+          <section class="sb-player-setting-group" id="sb-hub-row-cover-style">
+            <p class="sb-player-setting-label" id="sb-hub-cover-label">Cover style</p>
+            <div class="sb-segmented" id="sb-hub-cover-style" role="radiogroup" aria-labelledby="sb-hub-cover-label">
+              <button type="button" class="sb-segmented-btn" data-hub-cover-style="card" role="radio" aria-checked="true">Card</button>
+              <button type="button" class="sb-segmented-btn" data-hub-cover-style="full" role="radio" aria-checked="false">Full screen</button>
+            </div>
+            <p class="sb-player-setting-hint" id="sb-hub-cover-hint">Artwork as a card above the controls.</p>
+          </section>
+
+          <section class="sb-player-setting-group" id="sb-hub-fade-row">
+            <p class="sb-player-setting-label">Fade into the page</p>
+            <div class="sb-segmented" id="sb-hub-cover-fade" role="radiogroup" aria-label="Cover fade length">
+              <button type="button" class="sb-segmented-btn" data-hub-cover-fade="short" role="radio" aria-checked="false">Short</button>
+              <button type="button" class="sb-segmented-btn" data-hub-cover-fade="medium" role="radio" aria-checked="true">Medium</button>
+              <button type="button" class="sb-segmented-btn" data-hub-cover-fade="long" role="radio" aria-checked="false">Long</button>
+            </div>
+            <p class="sb-player-setting-hint">How far up the full screen cover the fade reaches.</p>
+          </section>
+
+          <section class="sb-player-setting-row" id="sb-hub-row-whole-cover">
+            <div class="sb-player-setting-copy">
+              <p class="sb-player-setting-title">Keep the whole cover</p>
+              <p class="sb-player-setting-desc">Keep the sides of a full screen cover. It then ends above the title.</p>
+            </div>
+            <button type="button" class="sb-switch" id="sb-hub-toggle-whole-cover" data-hub-toggle="whole-cover" role="switch" aria-checked="false" aria-label="Keep the whole cover"><span class="sb-switch-thumb"></span></button>
+          </section>
+
+          <section class="sb-player-setting-row" id="sb-hub-row-lyrics-art">
+            <div class="sb-player-setting-copy">
+              <p class="sb-player-setting-title">Album art beside lyrics</p>
+              <p class="sb-player-setting-desc">Show the cover next to the lines while reading lyrics.</p>
+            </div>
+            <button type="button" class="sb-switch" id="sb-hub-player-toggle-lyrics-art" data-hub-toggle="lyrics-art" role="switch" aria-checked="false" aria-label="Album art beside lyrics"><span class="sb-switch-thumb"></span></button>
+          </section>
+
+          <section class="sb-player-setting-group" id="sb-hub-row-mini-style">
+            <p class="sb-player-setting-label" id="sb-hub-mini-label">Mini-player</p>
+            <div class="sb-segmented" id="sb-hub-mini-style" role="radiogroup" aria-labelledby="sb-hub-mini-label">
+              <button type="button" class="sb-segmented-btn" data-hub-mini-style="full" role="radio" aria-checked="true">Full</button>
+              <button type="button" class="sb-segmented-btn" data-hub-mini-style="compact" role="radio" aria-checked="false">Compact</button>
+            </div>
+            <p class="sb-player-setting-hint" id="sb-hub-mini-desc">Cover, title, artist and lyric line while browsing.</p>
+          </section>
+
+          <section class="sb-player-setting-row" id="sb-hub-row-autohide">
+            <div class="sb-player-setting-copy">
+              <p class="sb-player-setting-title">Hide the controls after 5 seconds</p>
+              <p class="sb-player-setting-desc">While a song plays on Now playing or Lyrics, the buttons fade away; tap anywhere to bring them back.</p>
+            </div>
+            <button type="button" class="sb-switch" id="sb-hub-toggle-autohide-controls" data-hub-toggle="autohide-controls" role="switch" aria-checked="false" aria-label="Hide the controls after 5 seconds"><span class="sb-switch-thumb"></span></button>
+          </section>
+        </section>
+
+        <!-- ==================== PLAYBACK ==================== -->
+        <section class="sb-hub-screen hidden" data-hub-screen="playback" aria-label="Playback settings">
+          <section class="sb-player-setting-row" id="sb-hub-row-autoplay">
+            <div class="sb-player-setting-copy">
+              <p class="sb-player-setting-title">Autoplay</p>
+              <p class="sb-player-setting-desc">Keep similar songs playing when the queue runs out.</p>
+            </div>
+            <button type="button" class="sb-switch" id="sb-hub-toggle-autoplay" data-hub-toggle="autoplay" role="switch" aria-checked="true" aria-label="Autoplay"><span class="sb-switch-thumb"></span></button>
+          </section>
+
+          <section class="sb-player-setting-row" id="sb-hub-row-screenoff">
+            <div class="sb-player-setting-copy">
+              <p class="sb-player-setting-title">Screen-Off Audio</p>
+              <p class="sb-player-setting-desc">Keep audio playing when the display turns off or the app goes to the background.</p>
+            </div>
+            <button type="button" class="sb-switch" id="sb-hub-toggle-screenoff" data-hub-toggle="screenoff" role="switch" aria-checked="false" aria-label="Screen-Off Audio"><span class="sb-switch-thumb"></span></button>
+          </section>
+
+          <section class="sb-player-setting-row" id="sb-hub-row-keepawake">
+            <div class="sb-player-setting-copy">
+              <p class="sb-player-setting-title">Keep screen on while playing</p>
+              <p class="sb-player-setting-desc">Stop the display from sleeping during playback.</p>
+            </div>
+            <button type="button" class="sb-switch" id="sb-hub-toggle-keepawake" data-hub-toggle="keepawake" role="switch" aria-checked="false" aria-label="Keep screen on while playing"><span class="sb-switch-thumb"></span></button>
+          </section>
+
+          <button type="button" class="sb-player-setting-row sb-hub-row-btn" id="sb-hub-row-sleep-timer" data-hub-action="sleep-timer">
+            <span class="sb-hub-row-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+            </span>
+            <span class="sb-player-setting-copy">
+              <span class="sb-player-setting-title">Sleep timer</span>
+              <span class="sb-player-setting-desc" id="sb-hub-sleep-status">Off — playback continues until you pause.</span>
+            </span>
+            <span class="sb-hub-pill" id="sb-hub-sleep-badge">Off</span>
+            <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+          </button>
+        </section>
+
+        <!-- ==================== LYRICS ==================== -->
+        <section class="sb-hub-screen hidden" data-hub-screen="lyrics" aria-label="Lyrics settings">
+          <div class="sb-segmented sb-hub-tabs" id="sb-hub-lyrics-tabs" role="tablist" aria-label="Lyrics settings sections">
+            <button type="button" class="sb-segmented-btn" data-hub-lyrics-tab="reading" role="tab" aria-selected="true" aria-checked="true">Reading</button>
+            <button type="button" class="sb-segmented-btn" data-hub-lyrics-tab="sources" role="tab" aria-selected="false" aria-checked="false">Sources</button>
+            <button type="button" class="sb-segmented-btn" data-hub-lyrics-tab="language" role="tab" aria-selected="false" aria-checked="false">Language</button>
+          </div>
+
+          <div class="sb-hub-lyrics-panel" id="sb-hub-lyrics-panel-reading" data-hub-lyrics-panel="reading" role="tabpanel">
+            <section class="lyrics-setting-card" id="sb-hub-row-lyrics-font">
+              <div class="lyrics-setting-head">
+                <div class="lyrics-setting-copy">
+                  <h4 class="lyrics-setting-title">Lyrics text size</h4>
+                  <p class="lyrics-setting-desc">Scale the lines while reading lyrics.</p>
+                </div>
+                <span class="lyrics-setting-pill" id="sb-hub-lyrics-font-value">100%</span>
+                <button type="button" class="lyrics-reset-btn" id="sb-hub-btn-lyrics-font-reset" data-hub-reset="lyrics-font" title="Reset lyrics text size" aria-label="Reset lyrics text size">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"></path><polyline points="3 4 3 9 8 9"></polyline></svg>
+                </button>
+              </div>
+              <div class="lyrics-slider-wrap">
+                <input type="range" id="sb-hub-lyrics-font-slider" class="lyrics-slider" min="70" max="200" step="5" value="100" aria-label="Lyrics text size">
+              </div>
+              <div class="lyrics-slider-scale"><span>70%</span><span>100%</span><span>200%</span></div>
+            </section>
+
+            <section class="lyrics-setting-card lyrics-setting-row" id="sb-hub-row-lyrics-keep-screen">
+              <span class="lyrics-setting-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="20" height="20"><circle cx="12" cy="12" r="4"></circle><line x1="12" y1="2" x2="12" y2="4"></line><line x1="12" y1="20" x2="12" y2="22"></line><line x1="4.9" y1="4.9" x2="6.3" y2="6.3"></line><line x1="17.7" y1="17.7" x2="19.1" y2="19.1"></line><line x1="2" y1="12" x2="4" y2="12"></line><line x1="20" y1="12" x2="22" y2="12"></line><line x1="4.9" y1="19.1" x2="6.3" y2="17.7"></line><line x1="17.7" y1="6.3" x2="19.1" y2="4.9"></line></svg>
+              </span>
+              <div class="lyrics-setting-copy">
+                <h4 class="lyrics-setting-title">Keep screen on while viewing lyrics</h4>
+                <p class="lyrics-setting-desc">Also while the song is paused</p>
+              </div>
+              <button type="button" class="sb-switch" id="sb-hub-toggle-lyrics-keep-screen" data-hub-toggle="lyrics-keep-screen" role="switch" aria-checked="false" aria-label="Keep screen on while viewing lyrics"><span class="sb-switch-thumb"></span></button>
+            </section>
+
+            <section class="lyrics-setting-card" id="sb-hub-row-lyrics-timing">
+              <div class="lyrics-setting-head">
+                <div class="lyrics-setting-copy">
+                  <h4 class="lyrics-setting-title">Lyrics timing</h4>
+                  <p class="lyrics-setting-desc">Show synced lyrics later or earlier — for example when Bluetooth audio arrives late.</p>
+                </div>
+                <span class="lyrics-setting-pill" id="sb-hub-lyrics-timing-state">In sync</span>
+                <button type="button" class="lyrics-reset-btn" id="sb-hub-btn-lyrics-timing-reset" data-hub-reset="lyrics-timing" title="Reset this song's timing" aria-label="Reset this song's timing">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"></path><polyline points="3 4 3 9 8 9"></polyline></svg>
+                </button>
+              </div>
+              <div class="lyrics-slider-wrap">
+                <input type="range" id="sb-hub-lyrics-timing-slider" class="lyrics-slider" min="-30000" max="30000" step="250" value="0" aria-label="Lyrics timing for this song">
+              </div>
+              <div class="lyrics-slider-scale"><span>Earlier</span><span>In sync</span><span>Later</span></div>
+              <p class="lyrics-setting-footnote" id="sb-hub-lyrics-timing-scope-note">Applies to the current song only.</p>
+            </section>
+
+            <section class="lyrics-setting-card" id="sb-hub-row-lyrics-global">
+              <div class="lyrics-setting-head">
+                <div class="lyrics-setting-copy">
+                  <h4 class="lyrics-setting-title">Default for all songs</h4>
+                  <p class="lyrics-setting-desc">Starting timing for songs that have no adjustment of their own.</p>
+                </div>
+                <span class="lyrics-setting-pill" id="sb-hub-lyrics-global-value">0.00s</span>
+                <button type="button" class="lyrics-reset-btn" id="sb-hub-btn-lyrics-global-reset" data-hub-reset="lyrics-global" title="Reset default timing" aria-label="Reset default timing">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"></path><polyline points="3 4 3 9 8 9"></polyline></svg>
+                </button>
+              </div>
+              <div class="lyrics-slider-wrap">
+                <input type="range" id="sb-hub-lyrics-global-slider" class="lyrics-slider" min="-30000" max="30000" step="250" value="0" aria-label="Default lyrics timing for all songs">
+              </div>
+              <div class="lyrics-slider-scale"><span>Earlier</span><span>In sync</span><span>Later</span></div>
+            </section>
+
+            <p class="lyrics-settings-section-label">Player</p>
+            <section class="lyrics-setting-card lyrics-setting-row" id="sb-hub-row-lyrics-line-in-player">
+              <span class="lyrics-setting-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M4 6h10M4 11h6M4 16h8"></path><path d="M17 9v9.5a2 2 0 1 1-2-2h2"></path><path d="M17 9l3-1"></path></svg>
+              </span>
+              <div class="lyrics-setting-copy">
+                <h4 class="lyrics-setting-title">Lyric line in player</h4>
+                <p class="lyrics-setting-desc">Under the title; tap it for the full lyrics</p>
+              </div>
+              <button type="button" class="sb-switch" id="sb-hub-toggle-lyrics-line-in-player" data-hub-toggle="lyrics-line-in-player" role="switch" aria-checked="false" aria-label="Show lyric line in player"><span class="sb-switch-thumb"></span></button>
+            </section>
+          </div>
+
+          <div class="sb-hub-lyrics-panel hidden" id="sb-hub-lyrics-panel-sources" data-hub-lyrics-panel="sources" role="tabpanel">
+            <section class="lyrics-setting-card lyrics-setting-row" id="sb-hub-row-lyrics-best-timing">
+              <span class="lyrics-setting-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="20" height="20"><circle cx="12" cy="13" r="8"></circle><polyline points="12 9 12 13 15 15"></polyline><line x1="9" y1="2" x2="15" y2="2"></line></svg>
+              </span>
+              <div class="lyrics-setting-copy">
+                <h4 class="lyrics-setting-title">Best timing first</h4>
+                <p class="lyrics-setting-desc" id="sb-hub-lyrics-timing-mode-desc">Best timing from any provider; may ask more of them.</p>
+              </div>
+              <button type="button" class="sb-switch" id="sb-hub-toggle-lyrics-best-timing" data-hub-toggle="lyrics-best-timing" role="switch" aria-checked="true" aria-label="Best timing first"><span class="sb-switch-thumb"></span></button>
+            </section>
+
+            <p class="lyrics-settings-section-label">Lyrics provider priority</p>
+            <p class="lyrics-sources-hint">Sources are tried from top to bottom. Turn off a source to skip it — at least one stays on.</p>
+            <div class="lyrics-providers-list" id="sb-hub-lyrics-providers-list">
+              <p class="lyrics-providers-empty">Loading lyrics sources…</p>
+            </div>
+            <p class="lyrics-sources-stats" id="sb-hub-lyrics-sources-stats"></p>
+          </div>
+
+          <div class="sb-hub-lyrics-panel hidden" id="sb-hub-lyrics-panel-language" data-hub-lyrics-panel="language" role="tabpanel">
+            <p class="lyrics-settings-section-label">Language</p>
+            <section class="lyrics-setting-card lyrics-setting-row" id="sb-hub-row-lyrics-multi-person">
+              <span class="lyrics-setting-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+              </span>
+              <div class="lyrics-setting-copy">
+                <h4 class="lyrics-setting-title">Multiple singers</h4>
+                <p class="lyrics-setting-desc">Label each line with who sings it when a song has more than one voice</p>
+              </div>
+              <button type="button" class="sb-switch" id="sb-hub-toggle-lyrics-multi-person" data-hub-toggle="lyrics-multi-person" role="switch" aria-checked="true" aria-label="Show speaker labels"><span class="sb-switch-thumb"></span></button>
+            </section>
+
+            <section class="lyrics-setting-card lyrics-setting-row" id="sb-hub-row-lyrics-translation">
+              <span class="lyrics-setting-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M5 8l6 6"></path><path d="M4 14l6-6 2-3"></path><path d="M2 5h12"></path><path d="M7 2h1"></path><path d="M22 22l-5-10-5 10"></path><path d="M14 18h6"></path></svg>
+              </span>
+              <div class="lyrics-setting-copy">
+                <h4 class="lyrics-setting-title">Show translation</h4>
+                <p class="lyrics-setting-desc">Show translated lines when the lyrics source provides them</p>
+              </div>
+              <button type="button" class="sb-switch" id="sb-hub-toggle-lyrics-show-translation" data-hub-toggle="lyrics-translation" role="switch" aria-checked="false" aria-label="Show translation"><span class="sb-switch-thumb"></span></button>
+            </section>
+
+            <section class="lyrics-setting-card lyrics-setting-row" id="sb-hub-row-lyrics-transliteration">
+              <span class="lyrics-setting-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M4 7V4h16v3"></path><path d="M9 20h6"></path><path d="M12 4v16"></path></svg>
+              </span>
+              <div class="lyrics-setting-copy">
+                <h4 class="lyrics-setting-title">Show transliteration</h4>
+                <p class="lyrics-setting-desc">Show romanized lines when the lyrics source provides them</p>
+              </div>
+              <button type="button" class="sb-switch" id="sb-hub-toggle-lyrics-show-transliteration" data-hub-toggle="lyrics-transliteration" role="switch" aria-checked="false" aria-label="Show transliteration"><span class="sb-switch-thumb"></span></button>
+            </section>
+
+            <p class="lyrics-setting-footnote">Speaker labels only appear when a song has more than one voice. Translation and transliteration come from the lyrics source.</p>
+          </div>
+        </section>
+
+        <!-- ==================== SEARCH SETTINGS ==================== -->
+        <section class="sb-hub-screen hidden" data-hub-screen="search" aria-label="Search settings">
+          <div class="sb-hub-group" id="sb-hub-row-recents">
+            <div class="sb-hub-group-head">
+              <p class="sb-hub-group-label">Recent searches</p>
+              <button type="button" class="sb-hub-text-btn" id="sb-hub-clear-recents" data-hub-action="clear-recents">Clear all</button>
+            </div>
+            <p class="sb-hub-hint">Searches you run are kept on this device so you can pick them up again quickly.</p>
+            <div class="sb-hub-chip-list" id="sb-hub-recents-list"></div>
+            <p class="sb-hub-hint" id="sb-hub-recents-empty">No recent searches yet.</p>
+          </div>
+
+          <div class="sb-hub-group" id="sb-hub-row-search-cache">
+            <div class="sb-hub-group-head">
+              <p class="sb-hub-group-label">Offline search cache</p>
+              <button type="button" class="sb-hub-text-btn" id="sb-hub-clear-search-cache" data-hub-action="clear-search-cache">Clear cache</button>
+            </div>
+            <p class="sb-hub-hint">Recent results are stored on this device so repeat searches answer instantly. <span id="sb-hub-cache-summary">0 searches cached.</span></p>
+          </div>
+        </section>
+
+        <!-- ==================== ABOUT ==================== -->
+        <section class="sb-hub-screen hidden" data-hub-screen="about" aria-label="About SongBuddy">
+          <div class="sb-hub-about-hero">
+            <div class="sb-hub-about-logo" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="30" height="30"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+            </div>
+            <h3 class="sb-hub-about-name">SongBuddy</h3>
+            <p class="sb-hub-about-ver" id="sb-hub-about-version">Version 1.4.2</p>
+            <p class="sb-hub-about-tag">Lossless Hi-Fi audio, synced lyrics and automix radio in one player.</p>
+          </div>
+
+          <div class="sb-hub-list">
+            <div class="sb-hub-info-row"><span>App build</span><span id="sb-hub-about-build">1.4.2</span></div>
+            <div class="sb-hub-info-row"><span>Platform</span><span id="sb-hub-about-platform">Web</span></div>
+            <button type="button" class="sb-hub-row" data-hub-action="updates" id="sb-hub-row-about-updates">
+              <span class="sb-hub-row-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+              </span>
+              <span class="sb-hub-row-copy">
+                <span class="sb-hub-row-title">Check for Updates</span>
+                <span class="sb-hub-row-sub" id="sb-hub-about-update-sub">See if a newer build is available</span>
+              </span>
+              <span class="sb-update-dot hidden" id="sb-hub-about-update-dot" aria-hidden="true"></span>
+              <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+            </button>
+            <button type="button" class="sb-hub-row" data-hub-action="install" id="sb-hub-row-about-install">
+              <span class="sb-hub-row-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><rect x="5" y="2" width="14" height="20" rx="2.5"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
+              </span>
+              <span class="sb-hub-row-copy">
+                <span class="sb-hub-row-title">Install App</span>
+                <span class="sb-hub-row-sub">Add SongBuddy to your home screen</span>
+              </span>
+              <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+            </button>
+          </div>
+          <p class="sb-hub-footer">SongBuddy 1.4.2 · Light</p>
+        </section>
+
+        <!-- ==================== PROFILE (account) ==================== -->
+        <section class="sb-hub-screen hidden" data-hub-screen="account" aria-label="Profile">
+          <div class="sb-prof-hero">
+            <div class="sb-prof-ring-wrap">
+              <svg class="sb-prof-ring" id="sb-prof-ring" viewBox="0 0 120 120" role="img" aria-label="Listening ring">
+                <g id="sb-prof-ring-dots" class="sb-prof-ring-dots"></g>
+              </svg>
+              <span class="sb-prof-avatar-frame">
+                <img src="/assets/avatar-guest.svg" data-fallback-src="/assets/avatar-guest.svg" alt="" class="sb-prof-avatar" id="sb-hub-account-avatar">
+              </span>
+            </div>
+            <p class="sb-prof-name" id="sb-hub-account-name">Set up your profile</p>
+            <p class="sb-prof-greeting">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"></path></svg>
+              <span>Nice to meet you</span>
+            </p>
+            <p class="sb-prof-caption">Your ring grows as you listen</p>
+            <button type="button" class="sb-prof-edit-btn" data-hub-action="profile-edit" id="sb-prof-edit-btn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path><path d="m15 5 4 4"></path></svg>
+              <span>Edit profile</span>
+            </button>
+          </div>
+
+          <div class="sb-prof-steps">
+            <h3 class="sb-prof-steps-title" id="sb-prof-steps-title">Your first steps</h3>
+            <div class="sb-prof-badges" id="sb-prof-badges">
+              <div class="sb-prof-badge-item">
+                <span class="sb-prof-badge" data-profile-badge="listening">
+                  <svg class="sb-prof-badge-shape" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><path d="M 60.0 11.0 C 66.5 11.0 72.4 22.1 79.5 26.2 C 86.6 30.3 99.2 29.9 102.4 35.5 C 105.7 41.1 99.0 51.8 99.0 60.0 C 99.0 68.2 105.7 78.9 102.4 84.5 C 99.2 90.1 86.6 89.7 79.5 93.8 C 72.4 97.9 66.5 109.0 60.0 109.0 C 53.5 109.0 47.6 97.9 40.5 93.8 C 33.4 89.7 20.8 90.1 17.6 84.5 C 14.3 78.9 21.0 68.2 21.0 60.0 C 21.0 51.8 14.3 41.1 17.6 35.5 C 20.8 29.9 33.4 30.3 40.5 26.2 C 47.6 22.1 53.5 11.0 60.0 11.0 Z"></path></svg>
+                  <span class="sb-prof-badge-value" data-profile-value="listening">0m</span>
+                </span>
+                <span class="sb-prof-badge-label">Listening time</span>
+              </div>
+              <div class="sb-prof-badge-item">
+                <span class="sb-prof-badge" data-profile-badge="songs">
+                  <svg class="sb-prof-badge-shape" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><path d="M 60.0 9.0 C 68.5 9.0 77.0 26.0 85.5 34.5 C 94.0 43.0 111.0 51.5 111.0 60.0 C 111.0 68.5 94.0 77.0 85.5 85.5 C 77.0 94.0 68.5 111.0 60.0 111.0 C 51.5 111.0 43.0 94.0 34.5 85.5 C 26.0 77.0 9.0 68.5 9.0 60.0 C 9.0 51.5 26.0 43.0 34.5 34.5 C 43.0 26.0 51.5 9.0 60.0 9.0 Z"></path></svg>
+                  <span class="sb-prof-badge-value" data-profile-value="songs">0</span>
+                </span>
+                <span class="sb-prof-badge-label">Songs played</span>
+              </div>
+              <div class="sb-prof-badge-item">
+                <span class="sb-prof-badge" data-profile-badge="artists">
+                  <svg class="sb-prof-badge-shape" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><path d="M 60.0 11.0 C 65.8 11.0 71.0 20.9 77.4 24.0 C 83.7 27.0 94.7 24.9 98.3 29.4 C 101.9 34.0 97.4 44.2 99.0 51.1 C 100.6 58.0 109.1 65.3 107.8 70.9 C 106.5 76.5 95.7 79.4 91.3 84.9 C 86.9 90.5 86.5 101.6 81.3 104.1 C 76.0 106.7 67.1 100.0 60.0 100.0 C 52.9 100.0 44.0 106.7 38.7 104.1 C 33.5 101.6 33.1 90.5 28.7 84.9 C 24.3 79.4 13.5 76.5 12.2 70.9 C 10.9 65.3 19.4 58.0 21.0 51.1 C 22.6 44.2 18.1 34.0 21.7 29.4 C 25.3 24.9 36.3 27.0 42.6 24.0 C 49.0 20.9 54.2 11.0 60.0 11.0 Z"></path></svg>
+                  <span class="sb-prof-badge-value" data-profile-value="artists">0</span>
+                </span>
+                <span class="sb-prof-badge-label">Artists played</span>
+              </div>
+              <div class="sb-prof-badge-item">
+                <span class="sb-prof-badge" data-profile-badge="days">
+                  <svg class="sb-prof-badge-shape" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><path d="M 60.0 12.0 C 65.2 12.0 70.0 19.8 75.7 22.1 C 81.3 24.5 90.2 22.4 93.9 26.1 C 97.6 29.8 95.5 38.7 97.9 44.3 C 100.2 50.0 108.0 54.8 108.0 60.0 C 108.0 65.2 100.2 70.0 97.9 75.7 C 95.5 81.3 97.6 90.2 93.9 93.9 C 90.2 97.6 81.3 95.5 75.7 97.9 C 70.0 100.2 65.2 108.0 60.0 108.0 C 54.8 108.0 50.0 100.2 44.3 97.9 C 38.7 95.5 29.8 97.6 26.1 93.9 C 22.4 90.2 24.5 81.3 22.1 75.7 C 19.8 70.0 12.0 65.2 12.0 60.0 C 12.0 54.8 19.8 50.0 22.1 44.3 C 24.5 38.7 22.4 29.8 26.1 26.1 C 29.8 22.4 38.7 24.5 44.3 22.1 C 50.0 19.8 54.8 12.0 60.0 12.0 Z"></path></svg>
+                  <span class="sb-prof-badge-value" data-profile-value="days">0</span>
+                </span>
+                <span class="sb-prof-badge-label">Listening days</span>
+              </div>
+              <div class="sb-prof-badge-item">
+                <span class="sb-prof-badge" data-profile-badge="currentStreak">
+                  <svg class="sb-prof-badge-shape" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><path d="M 60.0 10.0 C 67.2 10.0 73.8 24.3 81.7 30.1 C 89.7 35.8 105.3 37.7 107.6 44.5 C 109.8 51.4 98.2 62.1 95.2 71.4 C 92.2 80.8 95.3 96.2 89.4 100.5 C 83.5 104.7 69.8 97.0 60.0 97.0 C 50.2 97.0 36.5 104.7 30.6 100.5 C 24.7 96.2 27.8 80.8 24.8 71.4 C 21.8 62.1 10.2 51.4 12.4 44.5 C 14.7 37.7 30.3 35.8 38.3 30.1 C 46.2 24.3 52.8 10.0 60.0 10.0 Z"></path></svg>
+                  <span class="sb-prof-badge-value" data-profile-value="currentStreak">0</span>
+                </span>
+                <span class="sb-prof-badge-label">Current streak</span>
+              </div>
+              <div class="sb-prof-badge-item">
+                <span class="sb-prof-badge" data-profile-badge="longestStreak">
+                  <svg class="sb-prof-badge-shape" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><path d="M 84.0 18.4 C 90.2 22.0 93.2 31.6 97.2 38.5 C 101.2 45.4 108.0 52.8 108.0 60.0 C 108.0 67.2 101.2 74.6 97.2 81.5 C 93.2 88.4 90.2 98.0 84.0 101.6 C 77.8 105.2 68.0 103.0 60.0 103.0 C 52.0 103.0 42.2 105.2 36.0 101.6 C 29.8 98.0 26.8 88.4 22.8 81.5 C 18.8 74.6 12.0 67.2 12.0 60.0 C 12.0 52.8 18.8 45.4 22.8 38.5 C 26.8 31.6 29.8 22.0 36.0 18.4 C 42.2 14.8 52.0 17.0 60.0 17.0 C 68.0 17.0 77.8 14.8 84.0 18.4 Z"></path></svg>
+                  <span class="sb-prof-badge-value" data-profile-value="longestStreak">0</span>
+                </span>
+                <span class="sb-prof-badge-label">Longest streak</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="sb-prof-account-card">
+            <div class="sb-prof-account-head">
+              <div class="sb-prof-account-copy">
+                <p class="sb-prof-account-kicker">SongBuddy account</p>
+                <p class="sb-hub-account-email" id="sb-hub-account-email">Sign in for cloud backup</p>
+              </div>
+              <span class="sb-hub-account-badge" id="sb-hub-account-badge">Local Only</span>
+            </div>
+
+          <div class="sb-hub-list">
+            <button type="button" class="sb-hub-row" data-hub-action="account-sync" id="sb-hub-account-sync">
+              <span class="sb-hub-row-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+              </span>
+              <span class="sb-hub-row-copy">
+                <span class="sb-hub-row-title">Sync Cloud Library</span>
+                <span class="sb-hub-row-sub">Push this device's playlists, favourites and history</span>
+              </span>
+              <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+            </button>
+            <button type="button" class="sb-hub-row" data-hub-action="account-auth" id="sb-hub-account-auth">
+              <span class="sb-hub-row-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="20" y1="8" x2="20" y2="14"></line><line x1="23" y1="11" x2="17" y2="11"></line></svg>
+              </span>
+              <span class="sb-hub-row-copy">
+                <span class="sb-hub-row-title" id="sb-hub-account-auth-label">Sign In / Cloud Sync</span>
+                <span class="sb-hub-row-sub" id="sb-hub-account-auth-sub">Sign in with email or Google</span>
+              </span>
+              <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+            </button>
+            <button type="button" class="sb-hub-row" data-hub-action="account-export" id="sb-hub-account-export">
+              <span class="sb-hub-row-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+              </span>
+              <span class="sb-hub-row-copy">
+                <span class="sb-hub-row-title">Export Library</span>
+                <span class="sb-hub-row-sub">Download playlists, favourites and history as JSON</span>
+              </span>
+              <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+            </button>
+            <button type="button" class="sb-hub-row" data-hub-action="account-server" id="sb-hub-account-server">
+              <span class="sb-hub-row-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect><rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
+              </span>
+              <span class="sb-hub-row-copy">
+                <span class="sb-hub-row-title">Server Connection</span>
+                <span class="sb-hub-row-sub">Choose the backend this device talks to</span>
+              </span>
+              <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+            </button>
+            <button type="button" class="sb-hub-row sb-hub-row-danger" data-hub-action="account-logout" id="sb-hub-account-logout">
+              <span class="sb-hub-row-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+              </span>
+              <span class="sb-hub-row-copy">
+                <span class="sb-hub-row-title">Log Out</span>
+                <span class="sb-hub-row-sub">Sign out of cloud sync on this device</span>
+              </span>
+              <svg class="sb-hub-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+            </button>
+          </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       EDIT PROFILE SHEET (profile flow, SongBuddy styling)
+       ==================================================================== -->
+  <div class="sb-sheet-overlay sb-profile-edit-overlay hidden" id="profile-edit-sheet" role="dialog" aria-modal="true" aria-labelledby="sb-prof-edit-title" aria-hidden="true">
+    <div class="sb-sheet-backdrop" data-profile-edit-dismiss></div>
+    <div class="sb-sheet-card sb-profile-edit-card" role="document">
+      <div class="sb-sheet-header">
+        <div class="sb-sheet-header-copy">
+          <span class="sb-sheet-kicker">PROFILE</span>
+          <h2 class="sb-sheet-heading" id="sb-prof-edit-title">Edit profile</h2>
+          <p class="sb-sheet-copy">Your name and photo stay on this device.</p>
+        </div>
+        <button type="button" class="sb-sheet-close" id="sb-prof-edit-close" data-profile-edit-dismiss aria-label="Close Edit profile">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" width="20" height="20" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="sb-sheet-body sb-profile-edit-body">
+        <div class="sb-profile-edit-photo-row">
+          <span class="sb-profile-edit-photo-frame">
+            <img src="/assets/avatar-guest.svg" data-fallback-src="/assets/avatar-guest.svg" alt="" class="sb-profile-edit-preview" id="sb-prof-edit-preview">
+          </span>
+          <div class="sb-profile-edit-photo-copy">
+            <p class="sb-profile-edit-photo-title">Name and photo</p>
+            <p class="sb-profile-edit-photo-sub">Shown on your profile and around SongBuddy.</p>
+            <div class="sb-profile-edit-photo-actions">
+              <button type="button" class="sb-btn sb-btn-outline" id="sb-prof-edit-choose-photo">Choose photo</button>
+              <button type="button" class="sb-btn sb-btn-outline" id="sb-prof-edit-remove-photo" disabled>Remove photo</button>
+            </div>
+            <input type="file" id="sb-prof-edit-photo-input" accept="image/*" hidden>
+          </div>
+        </div>
+        <label class="sb-profile-edit-label" for="sb-prof-edit-name">Your name</label>
+        <input type="text" class="sb-profile-edit-input" id="sb-prof-edit-name" maxlength="40" placeholder="What should we call you?" autocomplete="name" spellcheck="false">
+        <p class="sb-profile-edit-error hidden" id="sb-prof-edit-error" role="alert"></p>
+      </div>
+      <div class="sb-profile-edit-footer">
+        <button type="button" class="sb-btn sb-btn-outline" id="sb-prof-edit-cancel" data-profile-edit-dismiss>Cancel</button>
+        <button type="button" class="sb-btn sb-btn-primary" id="sb-prof-edit-save">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       PLAYER LOOK & SLEEP TIMER SHEETS (Step C)
+       ==================================================================== -->
+  <div class="sb-sheet-overlay sb-player-sheet hidden" id="player-options-sheet" role="dialog" aria-modal="true" aria-labelledby="player-options-title" aria-hidden="true">
+    <div class="sb-sheet-backdrop" id="player-options-backdrop"></div>
+    <div class="sb-sheet-card" role="document">
+      <div class="sb-sheet-header">
+        <div class="sb-sheet-header-copy">
+          <span class="sb-sheet-kicker">PLAYER LOOK</span>
+          <h2 class="sb-sheet-heading" id="player-options-title">Player</h2>
+          <p class="sb-sheet-copy">Cover, controls and mini-player on this device.</p>
+        </div>
+        <button type="button" class="sb-sheet-close" id="btn-close-player-options" aria-label="Close Player settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" width="20" height="20" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="sb-sheet-body sb-player-sheet-body">
+        <div class="sb-player-preview" aria-hidden="true">
+          <div class="sb-player-preview-frame" id="sb-player-preview-frame">
+            <img id="sb-player-preview-art" src="/assets/artists/travis_scott.jpg" alt="">
+            <span class="sb-player-preview-fade"></span>
+          </div>
+          <div class="sb-player-preview-copy">
+            <span class="sb-player-preview-kicker">LIVE PREVIEW</span>
+            <p class="sb-player-preview-desc" id="sb-player-preview-desc">Artwork as a card above the controls.</p>
+          </div>
+        </div>
+
+        <section class="sb-player-setting-group">
+          <p class="sb-player-setting-label" id="sb-player-cover-label">Cover style</p>
+          <div class="sb-segmented" id="sb-player-cover-style" role="radiogroup" aria-labelledby="sb-player-cover-label">
+            <button type="button" class="sb-segmented-btn" data-cover-style="card" role="radio" aria-checked="true">Card</button>
+            <button type="button" class="sb-segmented-btn" data-cover-style="full" role="radio" aria-checked="false">Full screen</button>
+          </div>
+          <p class="sb-player-setting-hint" id="sb-player-cover-hint">Artwork as a card above the controls.</p>
+        </section>
+
+        <section class="sb-player-setting-group" id="sb-player-fade-row">
+          <p class="sb-player-setting-label">Fade into the page</p>
+          <div class="sb-segmented" id="sb-player-cover-fade" role="radiogroup" aria-label="Cover fade length">
+            <button type="button" class="sb-segmented-btn" data-cover-fade="short" role="radio" aria-checked="false">Short</button>
+            <button type="button" class="sb-segmented-btn" data-cover-fade="medium" role="radio" aria-checked="true">Medium</button>
+            <button type="button" class="sb-segmented-btn" data-cover-fade="long" role="radio" aria-checked="false">Long</button>
+          </div>
+          <p class="sb-player-setting-hint">How far up the full screen cover the fade reaches.</p>
+        </section>
+
+        <section class="sb-player-setting-row">
+          <div class="sb-player-setting-copy">
+            <p class="sb-player-setting-title">Keep the whole cover</p>
+            <p class="sb-player-setting-desc">Keep the sides of a full screen cover. It then ends above the title.</p>
+          </div>
+          <button type="button" class="sb-switch" id="sb-toggle-whole-cover" role="switch" aria-checked="false" aria-label="Keep the whole cover"><span class="sb-switch-thumb"></span></button>
+        </section>
+
+        <section class="sb-player-setting-row">
+          <div class="sb-player-setting-copy">
+            <p class="sb-player-setting-title">Album art beside lyrics</p>
+            <p class="sb-player-setting-desc">Show the cover next to the lines while reading lyrics.</p>
+          </div>
+          <button type="button" class="sb-switch" id="sb-toggle-lyrics-art" role="switch" aria-checked="false" aria-label="Album art beside lyrics"><span class="sb-switch-thumb"></span></button>
+        </section>
+
+        <section class="sb-player-setting-group">
+          <p class="sb-player-setting-label" id="sb-player-mini-label">Mini-player</p>
+          <div class="sb-segmented" id="sb-player-mini-style" role="radiogroup" aria-labelledby="sb-player-mini-label">
+            <button type="button" class="sb-segmented-btn" data-mini-style="full" role="radio" aria-checked="true">Full</button>
+            <button type="button" class="sb-segmented-btn" data-mini-style="compact" role="radio" aria-checked="false">Compact</button>
+          </div>
+          <p class="sb-player-setting-hint" id="sb-player-mini-desc">Cover, title, artist and lyric line while browsing.</p>
+        </section>
+
+        <section class="sb-player-setting-row">
+          <div class="sb-player-setting-copy">
+            <p class="sb-player-setting-title">Hide the controls after 5 seconds</p>
+            <p class="sb-player-setting-desc">While a song plays on Now playing or Lyrics, the buttons fade away; tap anywhere to bring them back.</p>
+          </div>
+          <button type="button" class="sb-switch" id="sb-toggle-autohide-controls" role="switch" aria-checked="false" aria-label="Hide the controls after 5 seconds"><span class="sb-switch-thumb"></span></button>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div class="sb-sheet-overlay sb-sleep-sheet hidden" id="sleep-timer-sheet" role="dialog" aria-modal="true" aria-labelledby="sleep-timer-title" aria-hidden="true">
+    <div class="sb-sheet-backdrop" id="sleep-timer-backdrop"></div>
+    <div class="sb-sheet-card" role="document">
+      <div class="sb-sheet-header">
+        <div class="sb-sheet-header-copy">
+          <span class="sb-sheet-kicker">FALL ASLEEP TO MUSIC</span>
+          <h2 class="sb-sheet-heading" id="sleep-timer-title">Sleep timer</h2>
+          <p class="sb-sheet-copy" id="sleep-timer-state">Off — playback continues until you pause.</p>
+        </div>
+        <button type="button" class="sb-sheet-close" id="btn-close-sleep-timer" aria-label="Close Sleep timer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" width="20" height="20" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="sb-sheet-body">
+        <div class="sb-sleep-options" id="sleep-timer-options" role="radiogroup" aria-label="Sleep timer length">
+          <button type="button" class="sb-sleep-option" data-sleep-option="0" role="radio" aria-checked="true">
+            <span class="sb-sleep-option-icon" aria-hidden="true">OFF</span>
+            <span class="sb-sleep-option-copy">
+              <span class="sb-sleep-option-title">Off</span>
+              <span class="sb-sleep-option-desc">Playback keeps going until you pause.</span>
+            </span>
+            <span class="sb-sleep-option-check" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </span>
+          </button>
+          <button type="button" class="sb-sleep-option" data-sleep-option="15" role="radio" aria-checked="false">
+            <span class="sb-sleep-option-icon" aria-hidden="true">15<span class="sb-sleep-unit">m</span></span>
+            <span class="sb-sleep-option-copy">
+              <span class="sb-sleep-option-title">15 minutes</span>
+              <span class="sb-sleep-option-desc">Pauses playback after 15 minutes.</span>
+            </span>
+            <span class="sb-sleep-option-check" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </span>
+          </button>
+          <button type="button" class="sb-sleep-option" data-sleep-option="30" role="radio" aria-checked="false">
+            <span class="sb-sleep-option-icon" aria-hidden="true">30<span class="sb-sleep-unit">m</span></span>
+            <span class="sb-sleep-option-copy">
+              <span class="sb-sleep-option-title">30 minutes</span>
+              <span class="sb-sleep-option-desc">Pauses playback after 30 minutes.</span>
+            </span>
+            <span class="sb-sleep-option-check" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </span>
+          </button>
+          <button type="button" class="sb-sleep-option" data-sleep-option="45" role="radio" aria-checked="false">
+            <span class="sb-sleep-option-icon" aria-hidden="true">45<span class="sb-sleep-unit">m</span></span>
+            <span class="sb-sleep-option-copy">
+              <span class="sb-sleep-option-title">45 minutes</span>
+              <span class="sb-sleep-option-desc">Pauses playback after 45 minutes.</span>
+            </span>
+            <span class="sb-sleep-option-check" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </span>
+          </button>
+          <button type="button" class="sb-sleep-option" data-sleep-option="60" role="radio" aria-checked="false">
+            <span class="sb-sleep-option-icon" aria-hidden="true">60<span class="sb-sleep-unit">m</span></span>
+            <span class="sb-sleep-option-copy">
+              <span class="sb-sleep-option-title">60 minutes</span>
+              <span class="sb-sleep-option-desc">Pauses playback after one hour.</span>
+            </span>
+            <span class="sb-sleep-option-check" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </span>
+          </button>
+          <button type="button" class="sb-sleep-option" data-sleep-option="end" role="radio" aria-checked="false">
+            <span class="sb-sleep-option-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="15" height="15"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+            </span>
+            <span class="sb-sleep-option-copy">
+              <span class="sb-sleep-option-title">End of track</span>
+              <span class="sb-sleep-option-desc">Stops after this song ends instead of playing the next one.</span>
+            </span>
+            <span class="sb-sleep-option-check" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="sb-sheet-overlay hidden" id="stats-modal" role="dialog" aria-modal="true" aria-labelledby="stats-modal-title" aria-hidden="true">
     <div class="sb-sheet-backdrop" id="stats-modal-backdrop"></div>
     <div class="sb-sheet-card" role="document">
@@ -2059,6 +3243,274 @@
     </div>
   </div>
 
+  <!-- ====================================================================
+       ONBOARDING (Step E) — first-run web flow after the native welcome screen
+       ==================================================================== -->
+  <div class="sb-onboard-overlay hidden" id="onboarding-overlay" role="dialog" aria-modal="true" aria-labelledby="sb-onboard-title-0" aria-describedby="sb-onboard-desc-0" aria-hidden="true">
+    <div class="sb-onboard-shell">
+      <header class="sb-onboard-top">
+        <div class="sb-onboard-top-left">
+          <button type="button" class="sb-onboard-back hidden" id="sb-onboard-back" aria-label="Previous page">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+          </button>
+          <span class="sb-onboard-brand" aria-hidden="true">
+            <span class="sb-onboard-brand-mark">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+            </span>
+            <span>SongBuddy</span>
+          </span>
+        </div>
+        <div class="sb-onboard-top-right">
+          <span class="sb-onboard-count" id="sb-onboard-count" aria-hidden="true">1 / 4</span>
+          <button type="button" class="sb-onboard-skip" id="sb-onboard-skip">Skip</button>
+        </div>
+      </header>
+
+      <div class="sb-onboard-stage" id="sb-onboard-stage">
+        <!-- Page 0: Welcome -->
+        <section class="sb-onboard-step" data-onboard-step="0" aria-labelledby="sb-onboard-title-0" aria-describedby="sb-onboard-desc-0">
+          <div class="sb-onboard-copy">
+            <p class="sb-onboard-eyebrow">Welcome to SongBuddy</p>
+            <h2 class="sb-onboard-title" id="sb-onboard-title-0">Your music, with a buddy who knows every word.</h2>
+            <p class="sb-onboard-desc" id="sb-onboard-desc-0">Search a song, paste a link or explore the feed — SongBuddy queues the rest, keeps lyrics in time and mixes what comes next.</p>
+          </div>
+          <div class="sb-onboard-visual">
+            <div class="sb-onboard-hero" aria-hidden="true">
+              <div class="sb-onboard-hero-glow"></div>
+              <div class="sb-onboard-hero-card">
+                <div class="sb-onboard-hero-art">
+                  <span class="sb-onboard-hero-note">
+                    <svg viewBox="0 0 24 24" fill="currentColor" width="28" height="28"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                  </span>
+                  <span class="sb-onboard-hero-bars"><i></i><i></i><i></i><i></i><i></i></span>
+                </div>
+                <div class="sb-onboard-hero-meta">
+                  <span class="sb-onboard-hero-kicker">Now playing</span>
+                  <strong>SongBuddy Radio</strong>
+                  <span>Up next · AutoMix queued</span>
+                </div>
+                <div class="sb-onboard-hero-progress"><span></span></div>
+                <div class="sb-onboard-hero-controls">
+                  <span class="sb-onboard-hero-ctrl"><svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></line></svg></span>
+                  <span class="sb-onboard-hero-ctrl sb-onboard-hero-ctrl-main"><svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg></span>
+                  <span class="sb-onboard-hero-ctrl"><svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></line></svg></span>
+                </div>
+              </div>
+              <span class="sb-onboard-float sb-onboard-float-a">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" width="12" height="12"><line x1="4" y1="9" x2="4" y2="15"></line><line x1="8" y1="5" x2="8" y2="19"></line><line x1="12" y1="3" x2="12" y2="21"></line><line x1="16" y1="7" x2="16" y2="17"></line><line x1="20" y1="10" x2="20" y2="14"></line></svg>
+                Synced lyrics
+              </span>
+              <span class="sb-onboard-float sb-onboard-float-b">
+                <svg viewBox="0 0 24 24" fill="currentColor" width="12" height="12"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+                AutoMix
+              </span>
+              <span class="sb-onboard-float sb-onboard-float-c">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" width="12" height="12"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+                Queue ready
+              </span>
+            </div>
+          </div>
+          <ul class="sb-onboard-points">
+            <li class="sb-onboard-point">
+              <span class="sb-onboard-point-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg></span>
+              <span class="sb-onboard-point-copy">
+                <strong>Find it your way</strong>
+                <span>Search by name, paste a link, or start from the Home feed.</span>
+              </span>
+            </li>
+            <li class="sb-onboard-point">
+              <span class="sb-onboard-point-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></span>
+              <span class="sb-onboard-point-copy">
+                <strong>Built for long sessions</strong>
+                <span>Queue, Save, Share and AutoMix stay one tap away.</span>
+              </span>
+            </li>
+          </ul>
+        </section>
+
+        <!-- Page 1: Notifications -->
+        <section class="sb-onboard-step hidden" data-onboard-step="1" aria-labelledby="sb-onboard-title-1" aria-describedby="sb-onboard-desc-1" aria-hidden="true">
+          <div class="sb-onboard-copy">
+            <p class="sb-onboard-eyebrow">Stay in the loop</p>
+            <h2 class="sb-onboard-title" id="sb-onboard-title-1">Let the music keep playing in the background.</h2>
+            <p class="sb-onboard-desc" id="sb-onboard-desc-1">Allow notifications so SongBuddy can show playback controls on your lock screen and in your notification shade.</p>
+          </div>
+          <div class="sb-onboard-visual">
+            <div class="sb-onboard-perm-card" id="sb-onboard-perm-card" data-notify-state="off">
+              <div class="sb-onboard-perm-top">
+                <span class="sb-onboard-perm-bell" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+                </span>
+                <span class="sb-onboard-perm-copy">
+                  <strong class="sb-onboard-perm-title">SongBuddy notifications</strong>
+                  <span class="sb-onboard-perm-sub">Playback controls · Lock screen &amp; shade</span>
+                </span>
+              </div>
+              <div class="sb-onboard-perm-preview" aria-hidden="true">
+                <span class="sb-onboard-perm-art">
+                  <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                </span>
+                <span class="sb-onboard-perm-lines"><i></i><i></i></span>
+                <span class="sb-onboard-perm-play">
+                  <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>
+                </span>
+              </div>
+              <p class="sb-onboard-perm-status" id="sb-onboard-notify-status" aria-live="polite">Notifications are off. Turn them on to see what's playing.</p>
+              <div class="sb-onboard-perm-actions">
+                <button type="button" class="sb-onboard-notify-btn" id="sb-onboard-notify-btn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+                  <span id="sb-onboard-notify-btn-label">Allow notifications</span>
+                </button>
+                <span class="sb-onboard-notify-done hidden" id="sb-onboard-notify-done" role="status">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                  Notifications on
+                </span>
+              </div>
+              <p class="sb-onboard-perm-foot">Skip for now if you'd rather not — you can turn this on later in your device settings.</p>
+            </div>
+          </div>
+          <ul class="sb-onboard-points">
+            <li class="sb-onboard-point">
+              <span class="sb-onboard-point-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></span>
+              <span class="sb-onboard-point-copy">
+                <strong>Lock-screen &amp; shade controls</strong>
+                <span>Play, pause and skip without reopening SongBuddy.</span>
+              </span>
+            </li>
+            <li class="sb-onboard-point">
+              <span class="sb-onboard-point-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg></span>
+              <span class="sb-onboard-point-copy">
+                <strong>Now-playing at a glance</strong>
+                <span>See the current track and artwork while you use other apps.</span>
+              </span>
+            </li>
+          </ul>
+        </section>
+
+        <!-- Page 2: How playback works -->
+        <section class="sb-onboard-step hidden" data-onboard-step="2" aria-labelledby="sb-onboard-title-2" aria-describedby="sb-onboard-desc-2" aria-hidden="true">
+          <div class="sb-onboard-copy">
+            <p class="sb-onboard-eyebrow">How playback works</p>
+            <h2 class="sb-onboard-title" id="sb-onboard-title-2">Tap a song. Your queue does the rest.</h2>
+            <p class="sb-onboard-desc" id="sb-onboard-desc-2">Playback starts right away and keeps rolling with a radio queue built around what you're listening to.</p>
+          </div>
+          <div class="sb-onboard-visual">
+            <div class="sb-onboard-player" aria-hidden="true">
+              <div class="sb-onboard-player-head">
+                <div class="sb-onboard-player-art">
+                  <svg viewBox="0 0 24 24" fill="currentColor" width="24" height="24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                </div>
+                <div class="sb-onboard-player-meta">
+                  <span class="sb-onboard-player-kicker">Now playing</span>
+                  <strong>SongBuddy Radio</strong>
+                  <span>Up next · AutoMix queued</span>
+                </div>
+                <div class="sb-onboard-eq"><i></i><i></i><i></i><i></i></div>
+              </div>
+              <div class="sb-onboard-player-track"><span></span></div>
+              <div class="sb-onboard-player-controls">
+                <span class="sb-onboard-ctrl"><svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></line></svg></span>
+                <span class="sb-onboard-ctrl sb-onboard-ctrl-main"><svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg></span>
+                <span class="sb-onboard-ctrl"><svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></line></svg></span>
+                <span class="sb-onboard-player-chip">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+                  Queue
+                </span>
+              </div>
+            </div>
+          </div>
+          <ul class="sb-onboard-points">
+            <li class="sb-onboard-point">
+              <span class="sb-onboard-point-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><circle cx="12" cy="12" r="9"></circle><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"></polygon></svg></span>
+              <span class="sb-onboard-point-copy">
+                <strong>Stream instantly</strong>
+                <span>Pick a song and it starts playing right in the app.</span>
+              </span>
+            </li>
+            <li class="sb-onboard-point">
+              <span class="sb-onboard-point-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg></span>
+              <span class="sb-onboard-point-copy">
+                <strong>Controls everywhere</strong>
+                <span>Mini-player, notification and lock-screen controls stay in sync.</span>
+              </span>
+            </li>
+            <li class="sb-onboard-point">
+              <span class="sb-onboard-point-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg></span>
+              <span class="sb-onboard-point-copy">
+                <strong>Queue, Save, Share, AutoMix</strong>
+                <span>Line up what's next, keep favourites and blend tracks seamlessly.</span>
+              </span>
+            </li>
+          </ul>
+        </section>
+
+        <!-- Page 3: Lyrics -->
+        <section class="sb-onboard-step hidden" data-onboard-step="3" aria-labelledby="sb-onboard-title-3" aria-describedby="sb-onboard-desc-3" aria-hidden="true">
+          <div class="sb-onboard-copy">
+            <p class="sb-onboard-eyebrow">Lyrics that keep up</p>
+            <h2 class="sb-onboard-title" id="sb-onboard-title-3">Every word, right on time.</h2>
+            <p class="sb-onboard-desc" id="sb-onboard-desc-3">SongBuddy finds synced lyrics for the track that's playing, highlights each line as it lands, and lets you nudge timing whenever a song drifts.</p>
+          </div>
+          <div class="sb-onboard-visual">
+            <div class="sb-onboard-lyrics" aria-hidden="true">
+              <div class="sb-onboard-lyrics-top">
+                <span class="sb-onboard-lyrics-pill">Synced lyrics</span>
+                <span class="sb-onboard-lyrics-time">0:42</span>
+              </div>
+              <div class="sb-onboard-lyrics-lines">
+                <p class="sb-onboard-lyric-line is-past">Lights are low, the city hums along</p>
+                <p class="sb-onboard-lyric-line is-active">Every beat lands right where it <mark>belongs</mark></p>
+                <p class="sb-onboard-lyric-line is-next">Hold the moment, let the chorus rise</p>
+                <p class="sb-onboard-lyric-line is-far">We can take our time tonight</p>
+              </div>
+              <div class="sb-onboard-lyrics-tools">
+                <span class="sb-onboard-lyric-chip">Tap a line to jump</span>
+                <span class="sb-onboard-lyric-chip sb-onboard-lyric-chip-ink">+0.5s timing</span>
+              </div>
+            </div>
+          </div>
+          <ul class="sb-onboard-points">
+            <li class="sb-onboard-point">
+              <span class="sb-onboard-point-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><line x1="4" y1="9" x2="4" y2="15"></line><line x1="8" y1="5" x2="8" y2="19"></line><line x1="12" y1="3" x2="12" y2="21"></line><line x1="16" y1="7" x2="16" y2="17"></line><line x1="20" y1="10" x2="20" y2="14"></line></svg></span>
+              <span class="sb-onboard-point-copy">
+                <strong>Word-by-word sync</strong>
+                <span>Line and word highlights move with the vocal, not just the clock.</span>
+              </span>
+            </li>
+            <li class="sb-onboard-point">
+              <span class="sb-onboard-point-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></line></svg></span>
+              <span class="sb-onboard-point-copy">
+                <strong>Tap a line to jump</strong>
+                <span>Tap any lyric to move playback straight to that moment.</span>
+              </span>
+            </li>
+            <li class="sb-onboard-point">
+              <span class="sb-onboard-point-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg></span>
+              <span class="sb-onboard-point-copy">
+                <strong>Your timing &amp; sources</strong>
+                <span>Adjust offset, text size and lyric providers in Settings → Lyrics.</span>
+              </span>
+            </li>
+          </ul>
+        </section>
+      </div>
+
+      <footer class="sb-onboard-footer">
+        <div class="sb-onboard-dots" id="sb-onboard-dots" role="progressbar" aria-label="Onboarding progress" aria-valuemin="1" aria-valuemax="4" aria-valuenow="1">
+          <span class="sb-onboard-dot is-active" aria-hidden="true"></span>
+          <span class="sb-onboard-dot" aria-hidden="true"></span>
+          <span class="sb-onboard-dot" aria-hidden="true"></span>
+          <span class="sb-onboard-dot" aria-hidden="true"></span>
+        </div>
+        <button type="button" class="sb-onboard-next" id="sb-onboard-next" aria-label="Next page">
+          <span id="sb-onboard-next-label">Next</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+        </button>
+      </footer>
+      <div class="sb-onboard-live" id="sb-onboard-live" aria-live="polite" aria-atomic="true"></div>
+    </div>
+  </div>
+
   <input type="file" id="drop-notepad-input" accept=".txt,.text,.list,.m3u,.m3u8,.csv" style="display:none;">
   <input type="file" id="drop-file-input" accept="audio/*,.m3u,.m3u8,.pls,.txt,.json,.csv" multiple style="display:none;">
   <input type="file" id="drop-folder-input" webkitdirectory directory multiple style="display:none;">
@@ -2066,13 +3518,15 @@
   <!-- YouTube IFrame API loads on demand from app.js (ensureYouTubeDriver) so it never blocks startup -->
 
   <!-- Cross-Platform Native API Bridge -->
-  <script src="api-config.js?v=84"></script>
+  <script src="api-config.js?v=86"></script>
 
   <!-- Firebase Auth & Cloud Firestore Sync -->
   <script src="firebase-config.js"></script>
   <script type="module" src="firebase-cloud.js"></script>
 
   <!-- Application Logic -->
-  <script src="app.js?v=84"></script>
+  <script src="direct-stream.js?v=1"></script>
+  <script src="secondary-playback.js?v=1"></script>
+  <script src="app.js?v=94"></script>
 </body>
 </html>

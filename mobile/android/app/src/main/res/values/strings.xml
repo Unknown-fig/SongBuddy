@@ -4,4 +4,8 @@
     <string name="title_activity_main">SongBuddy</string>
     <string name="package_name">com.songbuddy.app</string>
     <string name="custom_url_scheme">com.songbuddy.app</string>
+    <string name="welcome_title">Welcome to\nSongBuddy</string>
+    <string name="welcome_subtitle">Let’s get your music ready.</string>
+    <string name="welcome_signin">Already use SongBuddy? Sign in</string>
+    <string name="welcome_cta">Get Started</string>
 </resources>

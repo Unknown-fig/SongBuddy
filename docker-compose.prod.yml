@@ -24,6 +24,7 @@ services:
       - YOUTUBE_COOKIES_B64=${YOUTUBE_COOKIES_B64:-}
     volumes:
       - songbuddy_downloads:/app/downloads
+      - songbuddy_data:/app/data
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/health', timeout=4).getcode() == 200 else 1)\" || curl -f http://localhost:8000/api/health || exit 1"]
       interval: 20s
@@ -46,3 +47,4 @@ services:
 
 volumes:
   songbuddy_downloads:
+  songbuddy_data:

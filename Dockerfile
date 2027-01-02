@@ -26,15 +26,17 @@ RUN pip install --no-cache-dir -r requirements.txt
 # 4. Copy application source code
 COPY . .
 
-# 5. Create downloads and storage directory with proper permissions
-RUN mkdir -p /app/downloads && chown -R songbuddy:songbuddy /app
+# 5. Create downloads, storage, and job queue directories with proper permissions
+RUN mkdir -p /app/downloads /app/data && chown -R songbuddy:songbuddy /app
 
 # 6. Set runtime environment
 ENV PYTHONUNBUFFERED=1 \
     PORT=8000 \
     HOST=0.0.0.0 \
     ENVIRONMENT=production \
-    DOWNLOAD_DIR=/app/downloads
+    DOWNLOAD_DIR=/app/downloads \
+    JOB_QUEUE_BACKEND=sqlite \
+    JOB_QUEUE_DB_PATH=/app/data/job_queue.db
 
 EXPOSE 8000
 

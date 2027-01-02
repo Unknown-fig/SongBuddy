@@ -23,3 +23,7 @@ revoked_tokens.json
 *.log
 cookies.txt
 *cookie*.txt
+*.db
+*.db-*
+*.db-wal
+*.db-shm

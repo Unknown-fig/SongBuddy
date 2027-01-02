@@ -335,11 +335,11 @@
   async function setupCapacitorBridge() {
     console.log('[SongBuddy Android Native Bridge Initialized]');
 
-    // Style Android status bar to match the locked Editorial Light paper surface
+    // Style Android status bar to match the locked Light mist surface
     if (window.Capacitor.Plugins && window.Capacitor.Plugins.StatusBar) {
       try {
         const { StatusBar } = window.Capacitor.Plugins;
-        await StatusBar.setBackgroundColor({ color: '#f6f1e6' });
+        await StatusBar.setBackgroundColor({ color: '#f7f7fc' });
         await StatusBar.setStyle({ style: 'LIGHT' });
       } catch (e) {
         console.warn('StatusBar plugin error:', e);
@@ -446,6 +446,7 @@
 
         // 8. Close Stats, Device Control, and App Update sheets if open
         const sheetModals = [
+          ['profile-edit-sheet', 'closeProfileEditSheet'],
           ['stats-modal', 'closeStatsModal'],
           ['bluetooth-modal', 'closeBluetoothModal'],
           ['app-update-modal', 'closeAppUpdateModal']

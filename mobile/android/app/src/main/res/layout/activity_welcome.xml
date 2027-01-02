@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.songbuddy.app.WelcomeBackdropView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/welcome_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/welcome_bg">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="26dp"
+        android:paddingTop="30dp"
+        android:paddingEnd="26dp"
+        android:paddingBottom="12dp">
+
+        <LinearLayout
+            android:id="@+id/welcome_heading"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/welcome_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif"
+                android:includeFontPadding="false"
+                android:lineSpacingExtra="-3dp"
+                android:lineSpacingMultiplier="0.9"
+                android:text="@string/welcome_title"
+                android:textColor="@color/welcome_title"
+                android:textSize="48sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/welcome_subtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:fontFamily="sans-serif"
+                android:includeFontPadding="false"
+                android:lineSpacingExtra="2dp"
+                android:text="@string/welcome_subtitle"
+                android:textColor="@color/welcome_subtitle"
+                android:textSize="18sp" />
+        </LinearLayout>
+
+        <com.songbuddy.app.WelcomeShapesView
+            android:id="@+id/welcome_shapes"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="8dp"
+            android:layout_weight="1" />
+
+        <LinearLayout
+            android:id="@+id/welcome_footer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/welcome_signin"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/welcome_signin"
+                android:fontFamily="sans-serif"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:stateListAnimator="@null"
+                android:text="@string/welcome_signin"
+                android:textAllCaps="false"
+                android:textColor="@color/welcome_link"
+                android:textSize="16sp" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/welcome_cta"
+                android:layout_width="match_parent"
+                android:layout_height="62dp"
+                android:layout_marginTop="2dp"
+                android:background="@drawable/welcome_cta"
+                android:contentDescription="@string/welcome_cta"
+                android:fontFamily="sans-serif"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:stateListAnimator="@null"
+                android:text="@string/welcome_cta"
+                android:textAllCaps="false"
+                android:textColor="@color/welcome_ink"
+                android:textSize="18sp" />
+        </LinearLayout>
+    </LinearLayout>
+</com.songbuddy.app.WelcomeBackdropView>

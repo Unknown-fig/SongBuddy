@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <!-- Base application theme (Editorial Light). -->
+    <!-- Base application theme (Light). -->
     <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
@@ -19,7 +19,7 @@
         <item name="android:windowLightStatusBar">true</item>
     </style>
 
-    <!-- Launch theme: paper background, ink tile + acid note icon, then hand off to AppTheme.NoActionBar.
+    <!-- Launch theme: mist background, indigo tile + pastel note icon, then hand off to AppTheme.NoActionBar.
          Theme.SplashScreen.IconBackground is required for windowSplashScreenIconBackgroundColor to be
          mapped to the Android 12+ platform attribute (Theme.SplashScreen alone ignores it). -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen.IconBackground">
@@ -28,5 +28,25 @@
         <item name="windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
         <item name="android:background">@drawable/splash</item>
+    </style>
+
+    <!-- Welcome screen: edge-to-edge indigo, dark system bar icons. -->
+    <style name="AppTheme.Welcome" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/welcome_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="colorAccent">@color/welcome_cta_bg</item>
+    </style>
+
+    <!-- Cold-start splash for WelcomeActivity, then hand off to AppTheme.Welcome. -->
+    <style name="AppTheme.WelcomeLaunch" parent="Theme.SplashScreen.IconBackground">
+        <item name="windowSplashScreenBackground">@color/welcome_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.Welcome</item>
     </style>
 </resources>

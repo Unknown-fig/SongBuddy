@@ -83,6 +83,7 @@ def test_profile_menu_and_dock_expose_stats_bluetooth_and_updates():
 def test_modal_back_button_handling_closes_new_sheets():
     handler = API_CONFIG[API_CONFIG.index("backButton"):API_CONFIG.index("Double tap to exit app")]
     for modal_id, fn_name in (
+        ("profile-edit-sheet", "closeProfileEditSheet"),
         ("stats-modal", "closeStatsModal"),
         ("bluetooth-modal", "closeBluetoothModal"),
         ("app-update-modal", "closeAppUpdateModal"),
@@ -276,9 +277,15 @@ def test_update_client_checks_manifest_and_supports_qa_override():
 
 
 def test_service_worker_bumps_cache_and_skips_update_manifest_precache():
-    assert "CACHE_NAME = 'songbuddy-app-v35'" in SW_JS
+    assert "CACHE_NAME = 'songbuddy-app-v43'" in SW_JS
     assert "/app-update.json" not in SW_JS
-    for asset in ("/styles.css?v=84", "/api-config.js?v=84", "/app.js?v=84"):
+    for asset in (
+        "/styles.css?v=90",
+        "/api-config.js?v=86",
+        "/direct-stream.js?v=1",
+        "/secondary-playback.js?v=1",
+        "/app.js?v=94",
+    ):
         assert f"'{asset}'" in SW_JS
 
 
@@ -289,7 +296,7 @@ def test_service_worker_bumps_cache_and_skips_update_manifest_precache():
 def test_version_1_4_2_is_consistent_across_surfaces():
     assert "const APP_BUILD = '1.4.2';" in APP_JS
     assert "const APP_BUILD = '1.4.2';" in API_CONFIG
-    for asset in ("styles.css?v=84", "api-config.js?v=84", "app.js?v=84"):
+    for asset in ("styles.css?v=90", "api-config.js?v=86", "secondary-playback.js?v=1", "app.js?v=94"):
         assert asset in INDEX_HTML
     assert "Version: 1.4.2" in SW_JS
     assert re.search(r"\bversionCode\s+7\b", APP_GRADLE)

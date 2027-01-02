@@ -127,10 +127,16 @@ const state = {
     synced: [],
     plain: '',
     activeIndex: -1,
+    activeWordIndex: -1,
+    offsetMs: 0,
+    trackKey: '',
+    hasTrackOffsetOverride: false,
+    activeTab: 'read',
     isOpen: false
   },
   searchDebounceTimer: null,
   lastSearchResults: [],
+  lastSearchLink: null,
   activeSearchFilter: 'all',
   currentHeroIndex: 0,
   screenOffPlayback: localStorage.getItem('songbuddy_screenoff') !== 'false',
@@ -461,10 +467,13 @@ async function resumePlayback(source = 'user') {
   }
   const track = state.currentTrack;
   if (isYTActive && ytDriverReady()) {
+    if (audio) {
+      try { audio.pause(); audio.muted = true; } catch (e) { /* ignore */ }
+    }
     let pState = -1;
     try { pState = ytPlayer.getPlayerState(); } catch (e) { pState = -1; }
     if (pState === 1 || pState === 2 || pState === 3) {
-      try { ytPlayer.playVideo(); } catch (e) { console.debug('YT resume warning:', e); }
+      try { ytPlayer.unMute(); ytPlayer.setVolume(state.volume * 100); ytPlayer.playVideo(); } catch (e) { console.debug('YT resume warning:', e); }
       state.isPlaying = true;
       markListeningPlaybackStart();
       updatePlayPauseIcons(true);
@@ -479,10 +488,15 @@ async function resumePlayback(source = 'user') {
     && audio.dataset && audio.dataset.trackId === String(track.id || ''));
   if (hasLoadedAudio) {
     try {
+      audio.muted = false;
       await audio.play();
       state.isPlaying = true;
       markListeningPlaybackStart();
       updatePlayPauseIcons(true);
+      startYTProgressTracker();
+      if (streamFallbackActive && !track.isLocal && !String(track.id || '').startsWith('local-')) {
+        armStreamWatchdog(track, playTrackSeq);
+      }
       return;
     } catch (err) {
       console.warn('[Playback] Resume failed; re-routing through playTrack:', err);
@@ -500,6 +514,7 @@ function pausePlayback(reason = 'user') {
   playTrackSeq++;
   cancelPendingAutoSkip();
   clearYTFallback();
+  clearStreamWatchdog();
   transportSwitching = false;
   if (isYTActive && ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
     try { ytPlayer.pauseVideo(); } catch (e) { console.debug('YT pause warning:', e); }
@@ -944,6 +959,264 @@ let ytProgressInterval = null;
 // True while the backend stream is the chosen transport, so a stream error does
 // not bounce the track back to a YouTube frame that already failed.
 let streamFallbackActive = false;
+let streamStartWatchdog = null;
+// Transport that produced the audio element's current source: 'direct' (native
+// on-device googlevideo URL), 'backend' (/api/stream), 'secondary-direct'
+// (opt-in fallback CDN URL) or 'secondary-proxy' (/api/secondary/stream);
+// '' means none/local. activeStreamDirectRetried remembers whether the one
+// fresh direct re-resolve has already been spent for this load so errors and
+// the watchdog never loop. activeStreamSecondaryStage tracks which opt-in
+// fallback stage ('direct' or 'proxy') is active so it gets at most one try.
+let activeStreamTransport = '';
+let activeStreamDirectRetried = false;
+let activeStreamSecondaryStage = '';
+let activeStreamAttempt = 1;
+const STREAM_QUALITY = 'high';
+
+// Silences both playback engines before a new track starts. Only one engine may
+// ever be audible: the inactive one is paused, muted and (for <audio>) unloaded
+// so a stale stream or YouTube frame cannot bleed over the active track.
+function haltAllEngines({ keepAudio = false } = {}) {
+  if (audio) {
+    try { audio.pause(); } catch (e) { console.debug('Audio pause warning:', e); }
+    try { audio.muted = true; } catch (e) { /* ignore */ }
+    if (!keepAudio) {
+      try {
+        if (audio.getAttribute('src')) {
+          audio.removeAttribute('src');
+          audio.load();
+        }
+      } catch (e) { console.debug('Audio unload warning:', e); }
+      try { delete audio.dataset.trackId; } catch (e) { /* ignore */ }
+      activeStreamTransport = '';
+      activeStreamDirectRetried = false;
+      activeStreamSecondaryStage = '';
+      activeStreamAttempt = 1;
+    }
+  }
+  if (ytPlayer) {
+    try { if (typeof ytPlayer.mute === 'function') ytPlayer.mute(); } catch (e) { /* ignore */ }
+    try { if (typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo(); } catch (e) { /* ignore */ }
+  }
+}
+
+function clearStreamWatchdog() {
+  if (streamStartWatchdog) {
+    clearTimeout(streamStartWatchdog);
+    streamStartWatchdog = null;
+  }
+}
+
+// Native direct-stream bridge (public/direct-stream.js). On the Android shell
+// audio is resolved on-device and played straight from the googlevideo CDN; on
+// the web, or whenever resolution fails, playback uses the backend /api/stream.
+function getDirectStreamApi() {
+  try {
+    const api = (typeof window !== 'undefined') ? window.SBDirectStream : null;
+    return (api && typeof api.resolve === 'function') ? api : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// True only for YouTube-backed tracks on a native shell that have no
+// authoritative local/external stream URL of their own. Local files (blob:/
+// local- ids), imported external URLs and non-YouTube ids are never redirected.
+function isDirectStreamCandidate(track) {
+  if (!track || !track.id || track.isLocal) return false;
+  const id = String(track.id);
+  if (id.startsWith('local-') || id.startsWith('url-') || id.startsWith('online-query-')) return false;
+  const raw = track.streamUrl ? String(track.streamUrl).trim() : '';
+  if (raw) {
+    if (raw.startsWith('blob:') || raw.startsWith('data:') || raw.startsWith('file:')) return false;
+    // Backend /api/stream URLs are replaced by direct CDN playback on native;
+    // any other URL is a real external stream and stays authoritative.
+    if (!raw.includes('/api/stream')) return false;
+  }
+  const api = getDirectStreamApi();
+  if (!api || typeof api.isNative !== 'function' || !api.isNative()) return false;
+  if (typeof api.isAllowedVideoId === 'function') return api.isAllowedVideoId(id);
+  return isValidYouTubeId(id);
+}
+
+// Resolves a direct googlevideo URL on-device (native only). `refresh: true`
+// invalidates the cached URL and visitor identity first so a 403/expired URL
+// gets a brand-new resolve. Never throws; returns the result object or null.
+async function resolveDirectStreamUrl(track, { refresh = false } = {}) {
+  const api = getDirectStreamApi();
+  if (!api) return null;
+  const id = String((track && track.id) || '');
+  try {
+    if (refresh && typeof api.invalidate === 'function') {
+      try { api.invalidate(id, STREAM_QUALITY); } catch (invalidateErr) { console.debug('DirectStream invalidate warning:', invalidateErr); }
+    }
+    const result = await api.resolve(id, STREAM_QUALITY);
+    if (!result || typeof result.stream_url !== 'string' || !result.stream_url) return null;
+    if (!/^https?:\/\//i.test(result.stream_url)) return null;
+    return result;
+  } catch (e) {
+    console.debug('DirectStream resolve warning:', e);
+    return null;
+  }
+}
+
+// Opt-in secondary playback bridge (public/secondary-playback.js). It is only
+// consulted after the primary direct + backend ladder fails, and stays dark
+// unless the server reports the feature enabled. Missing module = fail open.
+function getSecondaryPlaybackApi() {
+  try {
+    const api = (typeof window !== 'undefined') ? window.SBSecondaryPlayback : null;
+    return (api && typeof api.resolve === 'function' && typeof api.shouldTriggerFallback === 'function') ? api : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// True only for YouTube-backed tracks with no authoritative local/external
+// stream URL of their own — the same boundary as direct-stream candidates.
+function isSecondaryCandidate(track) {
+  if (!track || !track.id || track.isLocal) return false;
+  const id = String(track.id);
+  if (id.startsWith('local-') || id.startsWith('url-') || id.startsWith('online-query-')) return false;
+  const raw = track.streamUrl ? String(track.streamUrl).trim() : '';
+  if (raw) {
+    if (raw.startsWith('blob:') || raw.startsWith('data:') || raw.startsWith('file:')) return false;
+    if (!raw.includes('/api/stream')) return false;
+  }
+  const api = getSecondaryPlaybackApi();
+  if (!api) return false;
+  if (typeof api.isAllowedVideoId === 'function') return api.isAllowedVideoId(id);
+  return isValidYouTubeId(id);
+}
+
+// Resolves a secondary stream URL: native on-device multi-client InnerTube
+// first, then the backend JSON resolver. Never uses the proxy URL and never
+// throws; returns the result object or null.
+async function resolveSecondaryStreamUrl(track, { refresh = false } = {}) {
+  const api = getSecondaryPlaybackApi();
+  if (!api || !isSecondaryCandidate(track)) return null;
+  const id = String((track && track.id) || '');
+  try {
+    if (refresh && typeof api.invalidate === 'function') {
+      try { api.invalidate(id, STREAM_QUALITY); } catch (invalidateErr) { console.debug('SecondaryPlayback invalidate warning:', invalidateErr); }
+    }
+    const result = await api.resolve(id, STREAM_QUALITY);
+    if (!result || typeof result.stream_url !== 'string' || !result.stream_url) return null;
+    if (!/^https?:\/\//i.test(result.stream_url)) return null;
+    return result;
+  } catch (e) {
+    console.debug('SecondaryPlayback resolve warning:', e);
+    return null;
+  }
+}
+
+// Backend proxy URL for the single last-resort secondary attempt. Skipped when
+// the capability probe already reported the feature disabled (404).
+function buildSecondaryProxyUrl(track, attempt = 1) {
+  const api = getSecondaryPlaybackApi();
+  if (!api || typeof api.buildProxyUrl !== 'function' || !isSecondaryCandidate(track)) return '';
+  try {
+    if (typeof api.isEnabledCached === 'function' && api.isEnabledCached() === false) return '';
+    const url = api.buildProxyUrl(String(track.id), STREAM_QUALITY, attempt);
+    return (typeof url === 'string' && url) ? url : '';
+  } catch (e) {
+    console.debug('SecondaryPlayback proxy URL warning:', e);
+    return '';
+  }
+}
+
+// Warms the URL cache for the next track using resolution only (never the
+// proxy). Only runs once the opt-in feature is known enabled or after a track
+// actually needed the secondary transport, so disabled installs see no probes.
+function prewarmSecondaryTrackStream(track) {
+  if (!track || !track.id) return;
+  const api = getSecondaryPlaybackApi();
+  if (!api || typeof api.prefetch !== 'function' || !isSecondaryCandidate(track)) return;
+  let enabled = null;
+  try {
+    enabled = typeof api.isEnabledCached === 'function' ? api.isEnabledCached() : null;
+  } catch (e) {
+    enabled = null;
+  }
+  const onSecondary = activeStreamTransport === 'secondary-direct' || activeStreamTransport === 'secondary-proxy';
+  if (!onSecondary && enabled !== true) return;
+  try {
+    const pending = api.prefetch(String(track.id), STREAM_QUALITY);
+    if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+  } catch (e) {
+    console.debug('SecondaryPlayback prewarm warning:', e);
+  }
+}
+
+function buildStreamUrl(track, attempt = 1) {
+  let url;
+  if (track && track.streamUrl && !String(track.streamUrl).startsWith('blob:')) {
+    url = String(track.streamUrl);
+  } else {
+    url = apiUrl(`/api/stream?id=${encodeURIComponent(track.id)}&quality=${STREAM_QUALITY}`);
+  }
+  if (url.includes('/api/stream') && !/[?&]quality=/.test(url)) {
+    url += (url.includes('?') ? '&' : '?') + `quality=${STREAM_QUALITY}`;
+  }
+  if (attempt > 1) {
+    url += (url.includes('?') ? '&' : '?') + `_retry=${attempt}`;
+  }
+  return url;
+}
+
+function isValidYouTubeId(id) {
+  return /^[A-Za-z0-9_-]{6,20}$/.test(String(id || ''));
+}
+
+// Ask the backend to download the complete validated file into its disk cache so
+// the active track starts instantly and the next track is ready before it ends.
+function prewarmTrackStream(track) {
+  if (!track || !track.id || track.isLocal) return;
+  const id = String(track.id);
+  if (!isValidYouTubeId(id)) return;
+  // Native shells pre-resolve (or reuse the cached) direct CDN URL on-device;
+  // the backend prewarm/refresh endpoints are never called for native playback.
+  const directApi = getDirectStreamApi();
+  if (directApi && typeof directApi.isNative === 'function' && directApi.isNative()) {
+    if (isDirectStreamCandidate(track) && typeof directApi.prefetch === 'function') {
+      try {
+        const pending = directApi.prefetch(id, STREAM_QUALITY);
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      } catch (e) {
+        console.debug('Direct prewarm warning:', e);
+      }
+    }
+    return;
+  }
+  try {
+    fetch(apiUrl(`/api/stream/prewarm?id=${encodeURIComponent(id)}&quality=${STREAM_QUALITY}`), { method: 'GET' }).catch(() => {});
+  } catch (e) {
+    console.debug('Prewarm request warning:', e);
+  }
+}
+
+function peekNextTrack(current) {
+  if (Array.isArray(state.queue) && state.queue.length > 0) {
+    return state.queue[0];
+  }
+  const rq = Array.isArray(state.radioQueue) ? state.radioQueue : [];
+  for (const cand of rq) {
+    if (!cand || !cand.id) continue;
+    if (current && String(cand.id) === String(current.id)) continue;
+    if (typeof isTrackRecentlyPlayed === 'function' && isTrackRecentlyPlayed(cand)) continue;
+    return cand;
+  }
+  return null;
+}
+
+function prewarmNextTrackStream(track) {
+  const next = peekNextTrack(track);
+  if (next) {
+    prewarmTrackStream(next);
+    prewarmSecondaryTrackStream(next);
+  }
+  prefetchNextTrackLyrics(track);
+}
 
 // Auto-skip guard: when a track cannot be played on either transport (for
 // example /api/stream returning 502 from the hosted backend), advance to the
@@ -1203,7 +1476,7 @@ function onYTPlayerStateChange(event) {
   // 1 = PLAYING, 2 = PAUSED, 0 = ENDED, 3 = BUFFERING
   // A frame that was already abandoned can still emit events; ignoring them
   // keeps it from advancing the queue or overwriting stream progress.
-  if (streamFallbackActive) return;
+  if (streamFallbackActive || !isYTActive) return;
   if (event.data === 1) {
     lastPauseReason = null;
     state.isPlaying = true;
@@ -1224,9 +1497,9 @@ function onYTPlayerStateChange(event) {
     if (document.hidden && state.isPlaying && state.screenOffPlayback && !explicitPauseRecently) {
       console.log('[SongBuddy] Screen turned off. Keeping audio active in background...');
       enableBackgroundAudioSession();
-      if (ytPlayer && typeof ytPlayer.playVideo === 'function') {
+      if (isYTActive && ytPlayer && typeof ytPlayer.playVideo === 'function') {
         setTimeout(() => {
-          if (state.isPlaying && !(lastPauseReason && (Date.now() - lastExplicitPauseAt < 2500))) {
+          if (isYTActive && state.isPlaying && !(lastPauseReason && (Date.now() - lastExplicitPauseAt < 2500))) {
             try { ytPlayer.playVideo(); } catch (e) { console.debug('Playback trigger error:', e); }
           }
         }, 80);
@@ -1250,6 +1523,7 @@ function onYTPlayerStateChange(event) {
     // stopVideo() during an explicit stop/pause also reports state 0; only a
     // natural end while still playing should advance the queue.
     if (!state.isPlaying) return;
+    if (consumeEndOfTrackSleepTimer()) return;
     if (state.isRepeat) {
       resetListeningPlaySession();
       if (ytPlayer && typeof ytPlayer.seekTo === 'function') {
@@ -1262,14 +1536,17 @@ function onYTPlayerStateChange(event) {
   }
 }
 
-async function onYTPlayerError(e) {
+function onYTPlayerError(e) {
   console.warn('[YouTube Player Error]:', e && e.data, e);
   // 2, 5, 100, 101 and 150 all mean the same thing for this app: the frame will
-  // not deliver this track. The backend stream is not subject to embed policy,
-  // so go there instead of hunting for another embeddable copy.
-  if (!state.currentTrack || streamFallbackActive || !state.isPlaying) return;
-  showToastNotification(`Streaming "${state.currentTrack.title}"...`, 2500);
-  await playViaAudioStream(state.currentTrack, 0);
+  // not deliver this track. The YouTube frame is only engaged after the backend
+  // stream already failed, so one more dead transport means skipping ahead
+  // (capped by consecutivePlaybackFailures) instead of looping between engines.
+  if (!isYTActive || streamFallbackActive || !state.currentTrack || !state.isPlaying) return;
+  stopYTProgressTracker();
+  updatePlayPauseIcons(false);
+  state.isPlaying = false;
+  scheduleAutoSkipAfterFailure();
 }
 
 function updateProgressUI(cur, dur) {
@@ -1294,14 +1571,28 @@ function updateProgressUI(cur, dur) {
   }
 }
 
+// Unified 100 ms playback/lyrics sync loop. Drives the progress bar, lyric line
+// and word-level highlighting from whichever engine is actually active.
 function startYTProgressTracker() {
   stopYTProgressTracker();
   ytProgressInterval = setInterval(() => {
-    if (!isYTActive || !ytPlayer || typeof ytPlayer.getCurrentTime !== 'function') return;
-    const cur = ytPlayer.getCurrentTime() || 0;
-    const dur = ytPlayer.getDuration() || 0;
-    updateProgressUI(cur, dur);
-  }, 250);
+    if (!state.isPlaying) return;
+    if (isYTActive) {
+      if (!ytPlayer || typeof ytPlayer.getCurrentTime !== 'function') return;
+      const cur = Number(ytPlayer.getCurrentTime ? ytPlayer.getCurrentTime() : 0) || 0;
+      let dur = typeof ytPlayer.getDuration === 'function' ? Number(ytPlayer.getDuration()) || 0 : 0;
+      if (!dur) dur = getPlaybackDurationSeconds(state.currentTrack);
+      updateProgressUI(cur, dur);
+      return;
+    }
+    if (audio && audioMatchesTrack(state.currentTrack)) {
+      const cur = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+      const dur = (Number.isFinite(audio.duration) && audio.duration > 0)
+        ? audio.duration
+        : getPlaybackDurationSeconds(state.currentTrack);
+      updateProgressUI(cur, dur);
+    }
+  }, 100);
 }
 
 function stopYTProgressTracker() {
@@ -1340,71 +1631,378 @@ function armYTFallback(track, resumeAt) {
     : 0;
   ytFallbackTimer = setTimeout(() => {
     ytFallbackTimer = null;
-    if (!state.currentTrack || state.currentTrack.id !== track.id || !state.isPlaying) return;
+    if (!isYTActive || !state.currentTrack || state.currentTrack.id !== track.id || !state.isPlaying) return;
     const frameTime = (ytPlayer && typeof ytPlayer.getCurrentTime === 'function')
       ? (ytPlayer.getCurrentTime() || 0)
       : 0;
     if (frameTime > baseTime + 0.5) return;
-    console.info('[Playback] YouTube frame made no progress; using the backend stream.');
-    playViaAudioStream(track, resumeAt);
-  }, 7000);
+    console.info('[Playback] YouTube fallback frame made no progress; skipping.');
+    stopYTProgressTracker();
+    updatePlayPauseIcons(false);
+    state.isPlaying = false;
+    scheduleAutoSkipAfterFailure();
+  }, 9000);
 }
 
-// Backend stream path: /api/stream serves ranged audio bytes, so it works even
-// when the YouTube embed is blocked, restricted or still warming up.
-async function playViaAudioStream(track, resumeAt = 0) {
-  const requestId = playTrackSeq;
+// Stream watchdog: a stalled backend relay (no bytes/decoder progress) must not
+// leave the player stuck. It re-arms every 10 s so stalls later in the track are
+// caught too, and any position change counts as progress — a backward seek (e.g.
+// tapping an earlier lyric line) must never look like a stalled start.
+function armStreamWatchdog(track, requestId) {
+  clearStreamWatchdog();
+  const baseTime = audio && Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+  streamStartWatchdog = setTimeout(() => {
+    streamStartWatchdog = null;
+    if (requestId !== playTrackSeq || isYTActive || !state.isPlaying || !streamFallbackActive) return;
+    if (!state.currentTrack || String(state.currentTrack.id) !== String(track.id)) return;
+    if (!audio || !audioMatchesTrack(track)) return;
+    const nowTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+    if (Math.abs(nowTime - baseTime) > 0.25) {
+      armStreamWatchdog(track, requestId);
+      return;
+    }
+    console.info('[Playback] Stream made no progress; trying the next transport.');
+    handleStreamFailure(track, nowTime > 0.5 ? nowTime : 0, {
+      requestId,
+      attempt: activeStreamTransport === 'direct' ? 1 : 2,
+      transport: activeStreamTransport,
+      directRetried: activeStreamDirectRetried,
+      secondaryStage: activeStreamSecondaryStage,
+      reason: 'watchdog_stall'
+    });
+  }, 10000);
+}
+
+// Terminal stage of the transport ladder: use the YouTube iframe as a last
+// resort, then auto-skip (capped).
+async function fallThroughToYouTube(track, resumeAt, requestId) {
+  if (requestId !== playTrackSeq) return false;
+  streamFallbackActive = false;
+  try { if (audio) audio.pause(); } catch (e) { /* ignore */ }
+  let ready = ytDriverReady();
+  if (!ready && isValidYouTubeId(track.id)) {
+    try { await ensureYouTubeDriver(4500); } catch (e) { console.debug('YouTube driver wait warning:', e); }
+    if (requestId !== playTrackSeq) return false;
+    ready = ytDriverReady();
+  }
+  if (ready && startYouTubeFallback(track, resumeAt, requestId)) return true;
+  updatePlayPauseIcons(false);
+  state.isPlaying = false;
+  scheduleAutoSkipAfterFailure();
+  return false;
+}
+
+// Secondary fallback stage. A failed secondary direct stream gets one backend
+// proxy attempt; a failed proxy falls through to the YouTube iframe ladder.
+function handleSecondaryStreamFailure(track, resumeAt, {
+  requestId,
+  attempt,
+  transport,
+  secondaryStage,
+  reason
+}) {
+  if (requestId !== playTrackSeq || !state.isPlaying || !track || !track.id) return false;
+  const stage = secondaryStage || (transport === 'secondary-direct' ? 'direct' : 'proxy');
+  if (stage === 'direct') {
+    const proxyUrl = buildSecondaryProxyUrl(track, attempt);
+    if (proxyUrl) {
+      console.info(`[Playback] Secondary direct stream ${reason}; trying the backend proxy once.`);
+      return playViaAudioStream(track, resumeAt, {
+        requestId,
+        attempt,
+        direct: false,
+        directRetried: true,
+        secondaryStage: 'proxy',
+        reason: `${reason}_secondary_proxy`
+      });
+    }
+  }
+  return fallThroughToYouTube(track, resumeAt, requestId);
+}
+
+// Returns true only when the failed primary load qualifies for secondary
+// fallback (502/503/504, timeout, ORB/blocked, media format error), the track
+// is eligible, and the opt-in capability probe says enabled. Never throws.
+async function shouldAttemptSecondaryFallback(track, { requestId, error, mediaErrorCode, reason }) {
+  if (!isSecondaryCandidate(track)) return false;
+  const api = getSecondaryPlaybackApi();
+  if (!api) return false;
+  let trigger = false;
+  try {
+    trigger = api.shouldTriggerFallback({
+      error: error || null,
+      reason: reason || '',
+      mediaErrorCode: (mediaErrorCode != null) ? mediaErrorCode : undefined
+    });
+  } catch (e) {
+    trigger = false;
+  }
+  if (!trigger) return false;
+  let enabled = false;
+  try {
+    enabled = await api.isEnabled();
+  } catch (e) {
+    enabled = false;
+  }
+  if (!enabled) return false;
+  return requestId === playTrackSeq && state.isPlaying;
+}
+
+// Stage 2 of the transport ladder: a stream attempt failed or stalled.
+//  - Secondary direct failed: one secondary proxy attempt, then YouTube.
+//  - Secondary proxy failed: fall through to the YouTube iframe ladder.
+//  - Direct native stream failed: invalidate + resolve fresh once, resume near
+//    the same position, then fall through to the backend ladder below.
+//  - Backend attempt 1 failed: retry /api/stream once (attempt 2, _retry=2).
+//  - Backend attempt 2 failed: opt-in secondary fallback when enabled and the
+//    failure qualifies; otherwise the YouTube iframe then auto-skip (capped).
+async function handleStreamFailure(track, resumeAt, {
+  requestId = playTrackSeq,
+  attempt = 1,
+  transport = '',
+  direct = null,
+  directRetried = false,
+  secondaryStage = '',
+  error = null,
+  mediaErrorCode = null,
+  reason = 'failure'
+} = {}) {
+  if (requestId !== playTrackSeq || !state.isPlaying || !track || !track.id) return false;
+  clearStreamWatchdog();
+  if (transport === 'secondary-direct' || transport === 'secondary-proxy' || secondaryStage) {
+    return handleSecondaryStreamFailure(track, resumeAt, {
+      requestId,
+      attempt,
+      transport,
+      secondaryStage,
+      reason
+    });
+  }
+  const directFailed = transport === 'direct' || direct === true;
+  if (directFailed && !directRetried) {
+    console.info(`[Playback] Direct stream ${reason}; re-resolving once.`);
+    return playViaAudioStream(track, resumeAt, {
+      requestId,
+      attempt,
+      direct: true,
+      directRefresh: true,
+      directRetried: true,
+      reason: `${reason}_direct_retry`
+    });
+  }
+  if (attempt < 2) {
+    return playViaAudioStream(track, resumeAt, {
+      requestId,
+      attempt: attempt + 1,
+      direct: false,
+      directRetried: true,
+      reason: `${reason}_backend_retry`
+    });
+  }
+  if (await shouldAttemptSecondaryFallback(track, { requestId, error, mediaErrorCode, reason })) {
+    console.info(`[Playback] Primary stream ${reason}; trying opt-in secondary playback.`);
+    return playViaAudioStream(track, resumeAt, {
+      requestId,
+      attempt,
+      direct: false,
+      directRetried: true,
+      secondaryStage: 'direct',
+      reason: `${reason}_secondary`
+    });
+  }
+  return fallThroughToYouTube(track, resumeAt, requestId);
+}
+
+// Engages the YouTube iframe driver as the active engine and guarantees the
+// audio element is silenced and unloaded so the two transports never overlap.
+function startYouTubeFallback(track, resumeAt = 0, requestId = playTrackSeq) {
+  if (requestId !== playTrackSeq) return false;
+  if (!track || !track.id || !ytDriverReady()) return false;
+  clearStreamWatchdog();
   clearYTFallback();
+  isYTActive = true;
+  streamFallbackActive = false;
+  pendingYTTrack = null;
+  if (audio) {
+    try { audio.pause(); } catch (e) { /* ignore */ }
+    try { audio.muted = true; } catch (e) { /* ignore */ }
+    try {
+      if (audio.getAttribute('src')) {
+        audio.removeAttribute('src');
+        audio.load();
+      }
+    } catch (e) { console.debug('Audio unload warning:', e); }
+    try { delete audio.dataset.trackId; } catch (e) { /* ignore */ }
+    activeStreamTransport = '';
+    activeStreamDirectRetried = false;
+    activeStreamSecondaryStage = '';
+    activeStreamAttempt = 1;
+  }
+  try {
+    if (typeof ytPlayer.unMute === 'function') ytPlayer.unMute();
+    if (typeof ytPlayer.setVolume === 'function') ytPlayer.setVolume(state.volume * 100);
+  } catch (e) {
+    console.debug('Player audio level setup warning:', e);
+  }
+  try {
+    if (resumeAt > 0) {
+      ytPlayer.loadVideoById({ videoId: track.id, startSeconds: resumeAt });
+    } else {
+      ytPlayer.loadVideoById(track.id);
+    }
+    ytPlayer.playVideo();
+  } catch (e) {
+    console.warn('[Playback] YouTube fallback failed to start:', e);
+    isYTActive = false;
+    return false;
+  }
+  state.isPlaying = true;
+  updatePlayPauseIcons(true);
+  syncNativePlayback({ force: true, playing: true, track, positionSec: resumeAt });
+  startYTProgressTracker();
+  armYTFallback(track, resumeAt);
+  return true;
+}
+
+// Primary transport. Native shells resolve the track on-device (direct
+// googlevideo URL via SBDirectStream) so audio never round-trips through the
+// backend. Web and failed native resolves use /api/stream. A direct load that
+// fails gets one fresh re-resolve with position preserved (handleStreamFailure)
+// before the existing backend retry runs. After both primary transports are
+// exhausted, the opt-in secondary ladder (direct CDN URL then one backend
+// proxy) is tried before the iframe -> auto-skip fallback.
+// `options.secondaryStage` ('direct' | 'proxy') bypasses the primary ladder.
+async function playViaAudioStream(track, resumeAt = 0, options = {}) {
+  if (!track || !track.id || !audio) return false;
+  const requestId = options.requestId != null ? options.requestId : playTrackSeq;
+  const attempt = Math.max(1, Number(options.attempt) || 1);
+  const secondaryStage = (options.secondaryStage === 'direct' || options.secondaryStage === 'proxy')
+    ? options.secondaryStage : '';
+  const directEligible = !secondaryStage && options.direct !== false && isDirectStreamCandidate(track);
+  const directAlreadyRetried = options.directRetried === true;
+  clearYTFallback();
+  clearStreamWatchdog();
   isYTActive = false;
   streamFallbackActive = true;
   pendingYTTrack = null;
   stopYTProgressTracker();
-  if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
-    try { ytPlayer.pauseVideo(); } catch (pauseErr) { console.debug('Player pause warning:', pauseErr); }
+  // Mute and pause the iframe so an abandoned YouTube buffer can never be heard
+  // alongside the stream.
+  if (ytPlayer) {
+    try { if (typeof ytPlayer.mute === 'function') ytPlayer.mute(); } catch (e) { /* ignore */ }
+    try { if (typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo(); } catch (e) { /* ignore */ }
   }
-  if (!audio) return;
-  const streamUrl = track.streamUrl || apiUrl(`/api/stream?id=${encodeURIComponent(track.id)}`);
   transportSwitching = true;
+  let transport = secondaryStage === 'direct' ? 'secondary-direct'
+    : (secondaryStage === 'proxy' ? 'secondary-proxy' : 'backend');
+  let loadError = null;
+  let failureReason = 'load_error';
   try {
-    try { audio.pause(); } catch (pauseErr) { console.debug('Audio pause warning:', pauseErr); }
-    audio.src = streamUrl;
-    audio.dataset.trackId = String(track.id || '');
-    audio.load();
-    if (resumeAt > 0) {
-      const applyResume = () => {
-        try { audio.currentTime = resumeAt; } catch (seekErr) { console.debug('Resume seek warning:', seekErr); }
-      };
-      if (audio.readyState >= 1) applyResume();
-      else audio.addEventListener('loadedmetadata', applyResume, { once: true });
+    let streamUrl = '';
+    let secondaryStageUsed = '';
+    if (secondaryStage === 'direct') {
+      // Resolve before touching audio.src; the await is guarded below so a fast
+      // track switch, pause, or stop can never start the wrong song.
+      const secondary = await resolveSecondaryStreamUrl(track, { refresh: options.secondaryRefresh === true });
+      if (requestId !== playTrackSeq || !state.isPlaying) return false;
+      if (secondary) {
+        streamUrl = secondary.stream_url;
+        transport = 'secondary-direct';
+        secondaryStageUsed = 'direct';
+      }
+    } else if (secondaryStage === 'proxy') {
+      streamUrl = buildSecondaryProxyUrl(track, attempt);
+      if (requestId !== playTrackSeq || !state.isPlaying) return false;
+      transport = 'secondary-proxy';
+      secondaryStageUsed = streamUrl ? 'proxy' : '';
+    } else {
+      if (directEligible) {
+        // Resolve before touching audio.src; the await is guarded below so a fast
+        // track switch, pause, or stop can never start the wrong song.
+        const direct = await resolveDirectStreamUrl(track, { refresh: options.directRefresh === true });
+        if (requestId !== playTrackSeq || !state.isPlaying) return false;
+        if (direct) {
+          // Use the googlevideo URL exactly as resolved (no quality=/_retry=).
+          streamUrl = direct.stream_url;
+          transport = 'direct';
+        }
+      }
+      if (!streamUrl) {
+        streamUrl = buildStreamUrl(track, attempt);
+        transport = 'backend';
+      }
     }
-    await audio.play();
-    // A newer track, pause, or stop superseded this load while it was pending.
-    if (requestId !== playTrackSeq || !state.isPlaying) return;
-    state.isPlaying = true;
-    updatePlayPauseIcons(true);
-    syncNativePlayback({ force: true, playing: true, track });
-  } catch (err) {
-    // A pause/stop/newer request invalidated this load; never auto-skip for it.
-    if (requestId !== playTrackSeq) return;
-    console.warn('[Audio play exception]:', err);
-    if (err && err.name === 'AbortError') {
-      // A newer play request or a user pause interrupted this load; not a failure.
-      return;
+    if (streamUrl) {
+      activeStreamTransport = transport;
+      activeStreamDirectRetried = directAlreadyRetried;
+      activeStreamSecondaryStage = secondaryStageUsed;
+      activeStreamAttempt = attempt;
+      try {
+        try { audio.pause(); } catch (pauseErr) { console.debug('Audio pause warning:', pauseErr); }
+        audio.muted = false;
+        audio.src = streamUrl;
+        audio.dataset.trackId = String(track.id || '');
+        audio.load();
+        if (resumeAt > 0) {
+          const applyResume = () => {
+            try { audio.currentTime = resumeAt; } catch (seekErr) { console.debug('Resume seek warning:', seekErr); }
+          };
+          if (audio.readyState >= 1) applyResume();
+          else audio.addEventListener('loadedmetadata', applyResume, { once: true });
+        }
+        await audio.play();
+        // A newer track, pause, or stop superseded this load while it was pending.
+        if (requestId !== playTrackSeq || !state.isPlaying) return false;
+        state.isPlaying = true;
+        updatePlayPauseIcons(true);
+        syncNativePlayback({ force: true, playing: true, track, positionSec: resumeAt });
+        startYTProgressTracker();
+        armStreamWatchdog(track, requestId);
+        prewarmTrackStream(track);
+        prewarmNextTrackStream(track);
+        return true;
+      } catch (err) {
+        // A pause/stop/newer request invalidated this load; never auto-skip for it.
+        if (requestId !== playTrackSeq) return false;
+        console.warn('[Audio play exception]:', err);
+        if (err && err.name === 'AbortError'
+          && !/timeout|timed out|timedout/i.test(String(err.message || ''))) {
+          // A newer play request or a user pause interrupted this load; not a failure.
+          return false;
+        }
+        if (err && err.name === 'NotAllowedError') {
+          // Autoplay policy blocked play() before the audio source was even tried.
+          // That is not a broken track, so never auto-skip; ask for a tap instead.
+          updatePlayPauseIcons(false);
+          state.isPlaying = false;
+          showToastNotification('Tap play to start audio playback.', 2800);
+          return false;
+        }
+        loadError = err || null;
+      }
+    } else if (secondaryStage) {
+      // Secondary resolution/proxy URL unavailable: let the secondary ladder
+      // advance (direct -> proxy -> YouTube) without touching primary sources.
+      failureReason = 'secondary_resolve_failed';
     }
-    updatePlayPauseIcons(false);
-    state.isPlaying = false;
-    if (err && err.name === 'NotAllowedError') {
-      // Autoplay policy blocked play() before the audio source was even tried.
-      // That is not a broken track, so never auto-skip; ask for a tap instead.
-      showToastNotification('Tap play to start audio playback.', 2800);
-      return;
-    }
-    // The media element's error event may already have counted this failure;
-    // scheduleAutoSkipAfterFailure de-duplicates by track + time window.
-    scheduleAutoSkipAfterFailure();
   } finally {
     if (requestId === playTrackSeq) transportSwitching = false;
   }
+  // Failure path: transportSwitching is cleared so stray media error events are
+  // ignored and the retry / fallback ladder is driven from one place. `transport`
+  // tells handleStreamFailure whether the failed source was direct, backend or
+  // one of the secondary stages.
+  return handleStreamFailure(track, resumeAt, {
+    requestId,
+    attempt,
+    transport,
+    direct: transport === 'direct' ? true : false,
+    directRetried: directAlreadyRetried,
+    secondaryStage: transport === 'secondary-direct' ? 'direct'
+      : (transport === 'secondary-proxy' ? 'proxy' : ''),
+    error: loadError,
+    reason: failureReason
+  });
 }
 
 function seekPlayerTo(seconds) {
@@ -1492,6 +2090,11 @@ function checkAuthState() {
     if ($('made-for-user-heading')) $('made-for-user-heading').textContent = 'Made for You';
   }
 
+  // A local profile name or photo takes priority over the guest/cloud identity.
+  const identity = getProfileIdentity();
+  if (identity.profile.name && $('dropdown-user-name')) $('dropdown-user-name').textContent = identity.profile.name;
+  if (identity.profile.photo) setAvatarImage($('dropdown-avatar'), identity.profile.photo);
+
   updateMobileMasthead();
   updateDockPopoverUser();
 }
@@ -1506,9 +2109,11 @@ function updateMobileMasthead() {
   const chip = $('sb-masthead-chip');
   if (chip) {
     const user = state.user;
-    const name = user && user.name ? String(user.name).trim().split(/\s+/)[0] : 'Guest';
+    const profile = loadLocalProfile();
+    const localName = profile.name ? profile.name.split(/\s+/)[0] : '';
+    const name = localName || (user && user.name ? String(user.name).trim().split(/\s+/)[0] : 'Guest');
     chip.textContent = name;
-    chip.title = user ? (user.plan || 'Cloud Synced') : 'Listening locally';
+    chip.title = localName ? 'Local profile' : (user ? (user.plan || 'Cloud Synced') : 'Listening locally');
   }
 }
 
@@ -1634,6 +2239,12 @@ function getScrollBehavior() {
 }
 
 function openAuthModal(returnFocusEl = null) {
+  // First-run onboarding never stacks under or over sign-in: if it is still
+  // open (for example from the native welcome "Sign in" link), finish it so
+  // the auth modal owns focus.
+  if (isOnboardingOpen()) {
+    completeOnboarding('auth');
+  }
   const overlay = $('auth-overlay');
   if (overlay) {
     openAccessibleModal(overlay, $('auth-input-email') || $('btn-close-auth-overlay'), returnFocusEl);
@@ -1952,8 +2563,8 @@ async function handleAuthFormSubmit() {
 // Theme Management & Dynamic Toasts
 // ============================================================================
 function initTheme() {
-  // Editorial Light is the only palette the app ships with. Any value an older
-  // build left in storage is cleared so a returning visitor cannot boot dark.
+  // Light is the only palette the app ships with. Any value an older build
+  // left in storage is cleared so a returning visitor cannot boot dark.
   try {
     localStorage.removeItem('songbuddy_theme');
   } catch (err) {
@@ -1961,7 +2572,7 @@ function initTheme() {
   }
   state.theme = 'neumorphic';
   document.documentElement.setAttribute('data-theme', 'neumorphic');
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#f6f1e6');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#f7f7fc');
 }
 
 function showToastNotification(message, duration = 2800) {
@@ -2008,6 +2619,103 @@ function setupVisualViewportFit() {
 }
 
 // ============================================================================
+// Background Job Queue Status Indicator
+// ============================================================================
+const QUEUE_STATUS_POLL_MS = 15000;
+const queueStatusMonitor = { timer: null, inFlight: false, visibilityBound: false };
+
+function renderQueueStatusIndicator(state, summary = null) {
+  const pill = $('queue-status-pill');
+  if (!pill) return;
+  const labelEl = $('queue-status-label');
+  const detailEl = $('queue-status-detail');
+  const toCount = (value) => {
+    const num = Number(value);
+    return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
+  };
+  let label = 'Queue idle';
+  let detail = 'No background jobs';
+  let nextState = state || 'idle';
+  if (nextState === 'offline') {
+    label = 'Queue offline';
+    detail = 'Status unavailable';
+  } else if (summary && typeof summary === 'object') {
+    const queued = toCount(summary.queued);
+    const running = toCount(summary.running);
+    const retrying = toCount(summary.retrying);
+    const completed = toCount(summary.completed);
+    const failed = toCount(summary.failed);
+    const active = Math.max(toCount(summary.active), queued + running + retrying);
+    if (failed > 0) {
+      nextState = 'failed';
+      label = 'Queue failed';
+      detail = `${failed} failed${active > 0 ? ` · ${active} active` : ''}`;
+    } else if (active > 0) {
+      nextState = 'active';
+      label = 'Queue active';
+      const waiting = queued + retrying;
+      detail = running > 0
+        ? `${running} running${waiting > 0 ? ` · ${waiting} waiting` : ''}`
+        : `${waiting} waiting`;
+    } else {
+      nextState = 'idle';
+      label = 'Queue idle';
+      detail = completed > 0 ? `${completed} completed` : 'No background jobs';
+    }
+  }
+  pill.dataset.state = nextState;
+  if (labelEl) labelEl.textContent = label;
+  if (detailEl) detailEl.textContent = detail;
+  const description = `Background job queue: ${label} (${detail})`;
+  pill.setAttribute('aria-label', description);
+  pill.title = description;
+}
+
+async function refreshQueueStatusIndicator() {
+  const pill = $('queue-status-pill');
+  if (!pill || queueStatusMonitor.inFlight) return;
+  queueStatusMonitor.inFlight = true;
+  try {
+    const response = await fetchWithTimeout(apiUrl('/api/jobs/summary'), {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store'
+    }, 8000);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const summary = await response.json();
+    if (!summary || typeof summary !== 'object') throw new Error('Invalid queue summary');
+    renderQueueStatusIndicator('idle', summary);
+  } catch (err) {
+    renderQueueStatusIndicator('offline');
+  } finally {
+    queueStatusMonitor.inFlight = false;
+  }
+}
+
+function initQueueStatusIndicator() {
+  const pill = $('queue-status-pill');
+  if (!pill) return;
+  if (!pill.dataset.queueBound) {
+    pill.dataset.queueBound = '1';
+    pill.addEventListener('click', () => {
+      refreshQueueStatusIndicator();
+    });
+  }
+  if (!queueStatusMonitor.visibilityBound) {
+    queueStatusMonitor.visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refreshQueueStatusIndicator();
+    });
+  }
+  refreshQueueStatusIndicator();
+  if (!queueStatusMonitor.timer) {
+    queueStatusMonitor.timer = setInterval(() => {
+      if (!document.hidden) refreshQueueStatusIndicator();
+    }, QUEUE_STATUS_POLL_MS);
+  }
+}
+
+// ============================================================================
 // Initialization
 // ============================================================================
 async function initApp() {
@@ -2028,6 +2736,12 @@ async function initApp() {
   audio.volume = state.volume;
   if ($('volume-slider')) $('volume-slider').value = state.volume;
 
+  // Lyrics engine settings (font scale, timing mode) are non-blocking.
+  // Apply locally saved settings first so the legacy lyrics UI matches
+  // localStorage even if the lyrics server can't be reached.
+  applyLyricsSettings();
+  loadLyricsSettings();
+
   // Render static components FIRST
   renderTopArtists();
   renderPersonalizedHomeFeed();
@@ -2043,11 +2757,15 @@ async function initApp() {
   initStatsFeature();
   initBluetoothFeature();
   initAppUpdateFeature();
+  initPlayerSurface();
+  initSettingsHub();
   setupVisualViewportFit();
   syncMobileSearchEntry();
   window.addEventListener('resize', () => {
     syncMobileSearchEntry();
     if (window.innerWidth > 768) document.body.classList.remove('dock-popover-open');
+    syncMobilePlayerPagesVisibility();
+    applyPlayerUiSettings();
   });
   setupAudioListeners();
   setupMediaSession();
@@ -2073,6 +2791,10 @@ async function initApp() {
     updateDockActive('dock-btn-home');
   }
 
+  // First-run web onboarding (Step E) — appears after the native welcome
+  // screen hands off to MainActivity and never stacks under the sign-in modal.
+  initOnboarding();
+
   // Let the native bridge finish its startup health check / hosted fallback
   // before the first API call goes out. Bounded wait so a wedged check can
   // never stall app startup.
@@ -2086,6 +2808,8 @@ async function initApp() {
       console.warn('[Startup] apiConfig.ready wait failed:', e);
     }
   }
+
+  initQueueStatusIndicator();
 
   // Load live trending tracks from server
   await loadTrendingTracks();
@@ -2773,6 +3497,7 @@ function createTrackRow(track, rankNumber) {
     <div class="chart-info">
       <span class="chart-title">${escapeHTML(safeTitle)}</span>
       <span class="chart-artist">${escapeHTML(safeArtist)}</span>
+      ${buildLyricsBadgeHTML(track)}
     </div>
     <span class="chart-time">${escapeHTML(duration)}</span>
     <button class="chart-queue-btn" title="Add to Queue" aria-label="Add to Queue">
@@ -2899,6 +3624,9 @@ function restoreSavedPlaybackState() {
     if (restoredTime > 0) {
       updateProgressUI(restoredTime, Number(restoredTrack.duration) || 0);
     }
+    // Hydrate lyrics (and the player lyric line) for the restored track even
+    // though it stays paused until the user presses play.
+    fetchLyrics(restoredTrack);
   } else {
     state.resumeAt = 0;
     setTrackPreview(HERO_SLIDES[3]); // Way Down We Go by default
@@ -3032,6 +3760,13 @@ function openQueueDrawer() {
   const overlay = $('queue-drawer-overlay');
   if (!overlay) return;
   $('pwa-install-toast')?.classList.add('hidden');
+  if (isMobileTabLayout()) {
+    // Phones: the queue is the second page of the swipeable player surface.
+    showMobileNowPlayingTab();
+    setMobilePlayerPage('queue');
+    renderQueueDrawer();
+    return;
+  }
   openAccessibleModal(overlay, $('btn-close-queue'));
   updateDockActive('dock-btn-queue');
   renderQueueDrawer();
@@ -3039,6 +3774,10 @@ function openQueueDrawer() {
 
 function closeQueueDrawer() {
   const overlay = $('queue-drawer-overlay');
+  if (overlay && overlay.classList.contains('sb-mp-embedded')) {
+    setMobilePlayerPage('now');
+    return;
+  }
   if (overlay) {
     closeAccessibleModal(overlay);
   }
@@ -3066,13 +3805,17 @@ function isMobileTabLayout() {
 function showMobileNowPlayingTab() {
   document.body.classList.remove('mobile-tab-explore');
   document.body.classList.remove('dock-popover-open');
+  mobilePlayerPage = 'now';
   updateDockActive('dock-btn-music');
+  syncMobilePlayerPagesVisibility();
 }
 
 function showMobileExploreTab(activeDockId = 'dock-btn-home') {
   document.body.classList.add('mobile-tab-explore');
   document.body.classList.remove('dock-popover-open');
+  mobilePlayerPage = 'now';
   updateDockActive(activeDockId);
+  syncMobilePlayerPagesVisibility();
 }
 
 // Android back button helper: steps back to the Home tab first. Returns true
@@ -3132,6 +3875,7 @@ function openMobileSearch(initialQuery = '', options = {}) {
   const focusInput = options.focusInput !== false;
   $('pwa-install-toast')?.classList.add('hidden');
   document.body.classList.remove('dock-popover-open');
+  renderRecentSearches();
   const input = $('mobile-search-input');
   const closeBtn = $('btn-close-mobile-search');
   // When opened from a genre card, focus the close button instead of the input
@@ -3144,6 +3888,7 @@ function openMobileSearch(initialQuery = '', options = {}) {
       input.value = initialQuery;
     }
     updateMobileSearchClearButton(!!input.value.trim());
+    syncRecentsVisibility();
     // Empty query renders "Popular right now" (trending merged with the offline
     // catalog); a leftover query is re-run fresh.
     searchMobileMusic(input.value.trim());
@@ -3213,71 +3958,854 @@ function mergeWithFallbackCatalog(primaryTracks, limit = 24) {
   return out.slice(0, limit);
 }
 
-function setMobileQueueBtnQueued(btn, queued) {
-  if (!btn) return;
-  btn.classList.toggle('queued', !!queued);
-  btn.setAttribute('aria-pressed', queued ? 'true' : 'false');
-  btn.title = queued ? 'In queue' : 'Add to Queue';
-  const label = btn.dataset.trackTitle || 'track';
-  btn.setAttribute('aria-label', queued ? `${label} is in the queue` : `Add ${label} to queue`);
-  btn.innerHTML = queued
-    ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><polyline points="20 6 9 17 4 12"></polyline></svg>`
-    : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" width="16" height="16"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
+// ---- Step B search surface helpers: recents, link detection, actions -------
+const SB_RECENT_SEARCHES_KEY = 'songbuddy_recent_searches_v1';
+const SB_RECENT_SEARCHES_MAX = 8;
+const SB_URL_IN_TEXT_RE = /https?:\/\/[^\s<>"']+/i;
+const SB_BARE_MUSIC_URL_RE = /(?:^|\s)((?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be|spotify\.com|music\.apple\.com|soundcloud\.com|deezer\.com|tidal\.com|music\.amazon\.com)\/[^\s<>"']*)/i;
+
+const SB_ICON = {
+  play: '<svg viewBox="0 0 24 24" fill="currentColor" width="15" height="15" aria-hidden="true"><polygon points="7 4 20 12 7 20 7 4"></polygon></svg>',
+  queue: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>',
+  queued: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>',
+  heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>',
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>',
+  wave: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" width="12" height="12" aria-hidden="true"><path d="M4 10v4"></path><path d="M8 7v10"></path><path d="M12 4v16"></path><path d="M16 8v8"></path><path d="M20 10v4"></path></svg>',
+  note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="11" height="11" aria-hidden="true"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>',
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>'
+};
+
+function extractMusicUrl(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  let candidate = null;
+  const withScheme = raw.match(SB_URL_IN_TEXT_RE);
+  if (withScheme) {
+    candidate = withScheme[0];
+  } else {
+    const bare = raw.match(SB_BARE_MUSIC_URL_RE);
+    if (bare && bare[1]) candidate = 'https://' + bare[1];
+  }
+  if (!candidate) return null;
+  // Trim punctuation that commonly wraps links in shared text or chat messages.
+  candidate = candidate.replace(/[)\].,;!?}>'"]+$/g, '');
+  if (!/^https?:\/\//i.test(candidate)) return null;
+  if (candidate.length > 2048) return null;
+  return candidate;
 }
 
-function renderMobileSearchRows(tracks, container) {
-  if (!container) return;
-  (Array.isArray(tracks) ? tracks : []).forEach(track => {
-    if (!track || typeof track !== 'object' || Array.isArray(track)) return;
-    const safeTitle = (track.title !== undefined && track.title !== null && String(track.title) !== '') ? String(track.title) : 'Unknown Title';
-    const safeArtist = (track.artist !== undefined && track.artist !== null && String(track.artist) !== '') ? String(track.artist) : 'Artist';
-    const safeId = track.id !== undefined && track.id !== null ? String(track.id) : '';
-    const isQueued = !!safeId && state.queue.some(q => q && String(q.id) === safeId);
-    const row = document.createElement('div');
-    row.className = 'mobile-track-row';
-    const thumb = (typeof track.thumbnail === 'string' && track.thumbnail) ? track.thumbnail : generateFallbackCover(safeTitle, safeArtist);
-    const duration = (track.duration_formatted !== undefined && track.duration_formatted !== null && String(track.duration_formatted) !== '') ? String(track.duration_formatted) : '3:30';
-    row.innerHTML = `
-      <img src="${escapeHTML(thumb)}" alt="${escapeHTML(safeTitle)}" class="mobile-track-thumb">
-      <div class="mobile-track-info">
-        <div class="mobile-track-title">${escapeHTML(safeTitle)}</div>
-        <div class="mobile-track-artist">${escapeHTML(safeArtist)}</div>
-      </div>
-      <span class="mobile-track-duration">${escapeHTML(duration)}</span>
-      <button type="button" class="mobile-track-queue-btn${isQueued ? ' queued' : ''}" data-track-id="${escapeHTML(safeId)}" data-track-title="${escapeHTML(safeTitle)}" title="${isQueued ? 'In queue' : 'Add to Queue'}" aria-label="${isQueued ? `${escapeHTML(safeTitle)} is in the queue` : `Add ${escapeHTML(safeTitle)} to queue`}" aria-pressed="${isQueued ? 'true' : 'false'}">
-        ${isQueued
-          ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><polyline points="20 6 9 17 4 12"></polyline></svg>`
-          : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" width="16" height="16"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`}
-      </button>
-      <button type="button" class="mobile-track-play-btn" title="Play" aria-label="Play ${escapeHTML(safeTitle)}">
-        <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16">
-          <polygon points="8 5 19 12 8 19 8 5"></polygon>
-        </svg>
-      </button>
-    `;
-    setSafeCoverArt(row.querySelector('.mobile-track-thumb'), track);
+// "Search as text" seed for an unresolvable link: prefer the words around the
+// URL in shared text, otherwise pull descriptive words out of the URL path
+// slug (e.g. Apple Music's ".../album/coastline/123456" -> "coastline").
+// Returns '' when the link carries no readable words at all; callers then let
+// the user edit the pasted text instead of searching noise like "tidal com".
+const SB_URL_STOP_WORDS = new Set([
+  'browse', 'track', 'tracks', 'album', 'albums', 'playlist', 'playlists',
+  'artist', 'artists', 'song', 'songs', 'watch', 'list', 'video', 'videos',
+  'status', 'share', 'embed', 'intl-de', 'intl-en', 'intl-fr', 'us', 'gb',
+  'uk', 'in', 'ca', 'au', 'de', 'fr', 'jp', 'en', 'www', 'm', 'music', 'open'
+]);
 
-    row.querySelector('.mobile-track-queue-btn')?.addEventListener('click', (e) => {
+function linkTextFallbackQuery(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const urlMatch = text.match(SB_URL_IN_TEXT_RE) || text.match(SB_BARE_MUSIC_URL_RE);
+  const urlStr = urlMatch ? (urlMatch[0] || urlMatch[1] || '') : '';
+  if (!urlStr) return text.slice(0, 180);
+  const outside = text.replace(urlStr, ' ').replace(/[^\p{L}\p{N}\s'’-]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (outside.length >= 2) return outside.slice(0, 180);
+  let pathname = '';
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(urlStr) ? urlStr : 'https://' + urlStr);
+    pathname = parsed.pathname || '';
+  } catch (e) {
+    pathname = urlStr.replace(/^https?:\/\//i, '').replace(/^[^/]*/, '');
+  }
+  let slug = pathname;
+  try { slug = decodeURIComponent(slug); } catch (e) { /* keep raw */ }
+  const words = slug
+    .split(/[/_+=&.\-?#]+/)
+    .map((w) => w.trim())
+    .filter((w) => w
+      && !SB_URL_STOP_WORDS.has(w.toLowerCase())
+      && !/^\d+$/.test(w)
+      && !/^pl[a-z0-9_-]{10,}$/i.test(w)
+      && !/^[a-z0-9]{16,}$/i.test(w));
+  return words.join(' ').slice(0, 180);
+}
+
+function getRecentSearches() {
+  try {
+    // Stored as a plain JSON array of strings; parse directly because
+    // safeParseStorageJSON's array mode keeps only object entries.
+    const raw = JSON.parse(localStorage.getItem(SB_RECENT_SEARCHES_KEY) || '[]');
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    raw.forEach((item) => {
+      if (typeof item !== 'string') return;
+      const clean = item.trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(clean);
+    });
+    return out.slice(0, SB_RECENT_SEARCHES_MAX);
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveRecentSearches(list) {
+  try {
+    const clean = (Array.isArray(list) ? list : [])
+      .filter((q) => typeof q === 'string' && q.trim())
+      .map((q) => q.trim())
+      .slice(0, SB_RECENT_SEARCHES_MAX);
+    localStorage.setItem(SB_RECENT_SEARCHES_KEY, JSON.stringify(clean));
+  } catch (e) {
+    // Storage may be unavailable in private mode; recents are optional.
+  }
+}
+
+function rememberRecentSearch(query) {
+  const clean = String(query || '').trim();
+  if (!clean || extractMusicUrl(clean)) return;
+  const key = clean.toLowerCase();
+  const next = [clean, ...getRecentSearches().filter((q) => q.toLowerCase() !== key)].slice(0, SB_RECENT_SEARCHES_MAX);
+  saveRecentSearches(next);
+  renderRecentSearches();
+}
+
+function syncRecentsVisibility() {
+  const wrap = $('mobile-search-recents');
+  if (!wrap) return;
+  const input = $('mobile-search-input');
+  const hasText = !!(input && input.value.trim());
+  const hasRecents = getRecentSearches().length > 0;
+  wrap.classList.toggle('hidden', hasText || !hasRecents);
+}
+
+function renderRecentSearches() {
+  const wrap = $('mobile-search-recents');
+  const list = $('mobile-search-recents-list');
+  if (!wrap || !list) { syncSettingsHubSearchScreen(); return; }
+  list.innerHTML = '';
+  getRecentSearches().forEach((q) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'sb-recent-chip';
+    chip.dataset.query = q;
+    chip.setAttribute('aria-label', `Search again for ${q}`);
+    chip.innerHTML = `${SB_ICON.clock}<span>${escapeHTML(q)}</span>`;
+    chip.addEventListener('click', () => {
+      clearTimeout(mobileSearchDebounce);
+      const input = $('mobile-search-input');
+      if (input) input.value = q;
+      document.querySelectorAll('.mobile-tag').forEach((t) => t.classList.remove('active'));
+      updateMobileSearchClearButton(true);
+      syncRecentsVisibility();
+      searchMobileMusic(q);
+      input?.blur();
+    });
+    list.appendChild(chip);
+  });
+  syncRecentsVisibility();
+  syncSettingsHubSearchScreen();
+}
+
+async function requestLinkResolve(url, signal, timeoutMs = 12000) {
+  const res = await fetchWithTimeout(
+    apiUrl(`/api/link/resolve?url=${encodeURIComponent(url)}`),
+    signal ? { signal } : {},
+    timeoutMs
+  );
+  let data = null;
+  try { data = await res.json(); } catch (e) { data = null; }
+  if (!res.ok) {
+    const err = new Error((data && data.error) || `Link resolve failed with status ${res.status}`);
+    err.isHttpStatus = true;
+    err.status = res.status;
+    err.userMessage = (data && typeof data.error === 'string') ? data.error : '';
+    throw err;
+  }
+  if (!data || typeof data !== 'object' || data.ok === false) {
+    const err = new Error((data && data.error) || 'Could not resolve that link.');
+    err.isHttpStatus = true;
+    err.status = 422;
+    err.userMessage = (data && typeof data.error === 'string') ? data.error : '';
+    throw err;
+  }
+  return data;
+}
+
+function buildLyricsBadgeHTML(track) {
+  if (!track || typeof track !== 'object') return '';
+  const status = String(track.lyricsStatus || '').toLowerCase();
+  const synced = track.hasSyncedLyrics === true || status === 'word' || status === 'synced';
+  if (synced) {
+    return `<span class="sb-sync-badge">${SB_ICON.wave}Synced lyrics</span>`;
+  }
+  if (status === 'plain') {
+    return `<span class="sb-sync-badge is-plain">${SB_ICON.note}Lyrics</span>`;
+  }
+  return '';
+}
+
+function getSearchTrackDuration(track) {
+  if (!track || typeof track !== 'object') return '';
+  const formatted = track.duration_formatted ?? track.durationFormatted;
+  if (formatted !== undefined && formatted !== null && String(formatted).trim() !== '') {
+    return String(formatted).trim();
+  }
+  const secs = Number(track.duration);
+  if (Number.isFinite(secs) && secs > 0) {
+    const total = Math.round(secs);
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }
+  return '';
+}
+
+function isTrackQueued(trackOrId) {
+  const id = (trackOrId && typeof trackOrId === 'object') ? String(trackOrId.id ?? '') : String(trackOrId ?? '');
+  if (!id) return false;
+  return Array.isArray(state.queue) && state.queue.some((q) => q && String(q.id) === id);
+}
+
+function isTrackSaved(trackOrId) {
+  const id = (trackOrId && typeof trackOrId === 'object') ? String(trackOrId.id ?? '') : String(trackOrId ?? '');
+  if (!id) return false;
+  return Array.isArray(state.likedTracks) && state.likedTracks.some((t) => t && String(t.id) === id);
+}
+
+function isTrackCurrent(trackOrId) {
+  const id = (trackOrId && typeof trackOrId === 'object') ? String(trackOrId.id ?? '') : String(trackOrId ?? '');
+  return !!(id && state.currentTrack && String(state.currentTrack.id) === id);
+}
+
+function updateQueueButtonsForTrack(id, queued) {
+  const safeId = String(id ?? '');
+  if (!safeId) return;
+  document.querySelectorAll('[data-search-action="queue"]').forEach((btn) => {
+    if (btn.dataset.trackId !== safeId) return;
+    btn.classList.toggle('is-queued', !!queued);
+    btn.classList.toggle('queued', !!queued);
+    btn.setAttribute('aria-pressed', queued ? 'true' : 'false');
+    const label = btn.dataset.trackTitle || 'track';
+    btn.title = queued ? 'In queue' : 'Add to queue';
+    btn.setAttribute('aria-label', queued ? `${label} is in the queue` : `Add ${label} to queue`);
+    btn.innerHTML = queued ? SB_ICON.queued : SB_ICON.queue;
+  });
+}
+
+function updateSaveButtonsForTrack(id) {
+  const safeId = String(id ?? '');
+  if (!safeId) return;
+  const saved = isTrackSaved(safeId);
+  document.querySelectorAll('[data-search-action="save"]').forEach((btn) => {
+    if (btn.dataset.trackId !== safeId) return;
+    btn.classList.toggle('is-saved', saved);
+    btn.setAttribute('aria-pressed', saved ? 'true' : 'false');
+    const label = btn.dataset.trackTitle || 'track';
+    btn.title = saved ? 'Remove from Liked Songs' : 'Save to Liked Songs';
+    btn.setAttribute('aria-label', saved ? `Remove ${label} from Liked Songs` : `Save ${label} to Liked Songs`);
+  });
+}
+
+function refreshSearchCurrentHighlight() {
+  document.querySelectorAll('.sb-search-row, .sb-top-result-card, .sb-link-card[data-track-id]').forEach((el) => {
+    const id = el.dataset.trackId || '';
+    const current = !!(id && state.currentTrack && String(state.currentTrack.id) === id);
+    el.classList.toggle('is-current', current);
+  });
+}
+
+async function shareTrackFromSearch(track) {
+  if (!track || !track.id) return;
+  const title = track.title || 'Unknown Title';
+  const artist = track.artist || 'Unknown Artist';
+  const url = (typeof track.source_url === 'string' && /^https?:\/\//i.test(track.source_url))
+    ? track.source_url
+    : `https://www.youtube.com/watch?v=${encodeURIComponent(String(track.id))}`;
+  const shareData = {
+    title: `SongBuddy — ${title}`,
+    text: `Listening to ${title} by ${artist} on SongBuddy Studio`,
+    url
+  };
+  if (navigator.share) {
+    try {
+      await navigator.share(shareData);
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      // Other share failures fall back to copying the link.
+    }
+  }
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(`${shareData.text} • ${shareData.url}`);
+      showToastNotification('Track link copied to clipboard');
+      return;
+    } catch (e) { /* fall through to toast */ }
+  }
+  showToastNotification(`Shared: ${title}`);
+}
+
+function playFromSearch(track, options = {}) {
+  if (!track || !track.id) return;
+  if (options.rememberQuery) rememberRecentSearch(options.rememberQuery);
+  playTrack(track, { startRadio: true, append: false, force: true });
+  if (options.fromMobile) closeMobileSearch();
+  showToastNotification(`Playing: ${track.title || 'Unknown Title'}`);
+  refreshSearchCurrentHighlight();
+  updateQueueButtonsForTrack(track.id, isTrackQueued(track));
+  updateSaveButtonsForTrack(track.id);
+}
+
+function buildCardActionButtonsHTML(track) {
+  const id = escapeHTML(String(track.id ?? ''));
+  const rawTitle = String(track.title || 'Unknown Title');
+  const title = escapeHTML(rawTitle);
+  const queued = isTrackQueued(track);
+  const saved = isTrackSaved(track);
+  return `
+    <button type="button" class="sb-play-btn" data-search-action="play" data-track-id="${id}" data-track-title="${title}" aria-label="Play ${title}">
+      ${SB_ICON.play}<span>Play</span>
+    </button>
+    <button type="button" class="sb-icon-btn${queued ? ' is-queued' : ''}" data-search-action="queue" data-track-id="${id}" data-track-title="${title}" aria-pressed="${queued ? 'true' : 'false'}" title="${queued ? 'In queue' : 'Add to queue'}" aria-label="${queued ? `${title} is in the queue` : `Add ${title} to queue`}">
+      ${queued ? SB_ICON.queued : SB_ICON.queue}
+    </button>
+    <button type="button" class="sb-icon-btn${saved ? ' is-saved' : ''}" data-search-action="save" data-track-id="${id}" data-track-title="${title}" aria-pressed="${saved ? 'true' : 'false'}" title="${saved ? 'Remove from Liked Songs' : 'Save to Liked Songs'}" aria-label="${saved ? `Remove ${title} from Liked Songs` : `Save ${title} to Liked Songs`}">
+      ${SB_ICON.heart}
+    </button>
+    <button type="button" class="sb-icon-btn" data-search-action="share" data-track-id="${id}" data-track-title="${title}" title="Share" aria-label="Share ${title}">
+      ${SB_ICON.share}
+    </button>
+  `;
+}
+
+function bindSearchTrackActions(container, track, options = {}) {
+  if (!container || !track || !track.id) return;
+  const id = String(track.id);
+  container.querySelectorAll('[data-search-action]').forEach((btn) => {
+    if (btn.dataset.trackId !== id) return;
+    btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const alreadyQueued = state.queue.some(q => q && String(q.id) === safeId);
-      if (!alreadyQueued) {
-        addToQueue(track);
-      } else {
-        showToastNotification(`"${safeTitle}" is already in the queue`);
+      e.preventDefault();
+      const action = btn.dataset.searchAction;
+      if (action === 'play') {
+        playFromSearch(track, options);
+      } else if (action === 'queue') {
+        const already = isTrackQueued(id);
+        if (!already) {
+          addToQueue(track);
+        } else {
+          showToastNotification(`"${track.title || 'Track'}" is already in the queue`);
+        }
+        updateQueueButtonsForTrack(id, true);
+      } else if (action === 'save') {
+        toggleLike(track);
+        updateSaveButtonsForTrack(id);
+      } else if (action === 'share') {
+        shareTrackFromSearch(track);
       }
-      const nowQueued = state.queue.some(q => q && String(q.id) === safeId);
-      const resultsEl = $('mobile-search-results');
-      resultsEl?.querySelectorAll('.mobile-track-queue-btn').forEach(btn => {
-        if (btn.dataset.trackId === safeId) setMobileQueueBtnQueued(btn, nowQueued);
-      });
     });
+  });
+}
 
-    row.addEventListener('click', () => {
-      playTrack(track, { startRadio: true, append: false, force: true });
-      closeMobileSearch();
-      showToastNotification(`Playing: ${safeTitle}`);
+function createTopResultCard(track, options = {}) {
+  const card = document.createElement('div');
+  card.className = 'sb-top-result-card';
+  const safeId = String(track.id ?? '');
+  const rawTitle = String(track.title || 'Unknown Title');
+  const rawArtist = String(track.artist || 'Unknown Artist');
+  const title = escapeHTML(rawTitle);
+  const artist = escapeHTML(rawArtist);
+  const thumb = (typeof track.thumbnail === 'string' && track.thumbnail) ? track.thumbnail : generateFallbackCover(rawTitle, rawArtist);
+  const duration = getSearchTrackDuration(track);
+  const badge = buildLyricsBadgeHTML(track);
+  const eyebrow = escapeHTML(options.eyebrow || 'Top result');
+  card.dataset.trackId = safeId;
+  card.setAttribute('role', 'button');
+  card.tabIndex = 0;
+  card.classList.toggle('is-current', isTrackCurrent(safeId));
+  card.innerHTML = `
+    <div class="sb-top-result-main">
+      <div class="sb-top-result-art"><img src="${escapeHTML(thumb)}" alt="${title}" loading="lazy"></div>
+      <div class="sb-top-result-info">
+        <span class="sb-eyebrow">${eyebrow}</span>
+        <span class="sb-top-result-title">${title}</span>
+        <span class="sb-top-result-artist">${artist}</span>
+        <div class="sb-feedback-meta">
+          ${duration ? `<span class="sb-meta-pill">${escapeHTML(duration)}</span>` : ''}
+          ${badge}
+        </div>
+      </div>
+    </div>
+    <div class="sb-top-result-actions">${buildCardActionButtonsHTML(track)}</div>
+  `;
+  setSafeCoverArt(card.querySelector('.sb-top-result-art img'), track);
+  bindSearchTrackActions(card, track, { fromMobile: !!options.fromMobile, rememberQuery: options.rememberQuery });
+  if (options.cardClickPlays !== false) {
+    const handlePlay = () => playFromSearch(track, { fromMobile: !!options.fromMobile, rememberQuery: options.rememberQuery });
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      handlePlay();
     });
-    container.appendChild(row);
+    card.addEventListener('keydown', (e) => {
+      if (e.target !== card) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        handlePlay();
+      }
+    });
+  }
+  return card;
+}
+
+function createSearchRow(track, options = {}) {
+  const row = document.createElement('div');
+  row.className = 'sb-search-row';
+  const safeId = String(track.id ?? '');
+  const safeIdAttr = escapeHTML(safeId);
+  const rawTitle = String(track.title || 'Unknown Title');
+  const rawArtist = String(track.artist || 'Unknown Artist');
+  const title = escapeHTML(rawTitle);
+  const artist = escapeHTML(rawArtist);
+  const duration = getSearchTrackDuration(track);
+  const thumb = (typeof track.thumbnail === 'string' && track.thumbnail) ? track.thumbnail : generateFallbackCover(rawTitle, rawArtist);
+  const badge = buildLyricsBadgeHTML(track);
+  const queued = isTrackQueued(safeId);
+  const saved = isTrackSaved(safeId);
+  row.dataset.trackId = safeId;
+  row.setAttribute('role', 'button');
+  row.tabIndex = 0;
+  row.classList.toggle('is-current', isTrackCurrent(safeId));
+  row.innerHTML = `
+    <div class="sb-search-row-art">
+      <img src="${escapeHTML(thumb)}" alt="${title}" loading="lazy">
+      ${duration ? `<span class="sb-row-duration">${escapeHTML(duration)}</span>` : ''}
+    </div>
+    <div class="sb-search-row-info">
+      <span class="sb-search-row-title">${title}</span>
+      <span class="sb-search-row-artist">${artist}</span>
+      ${badge}
+    </div>
+    <div class="sb-row-actions" role="group" aria-label="Actions for ${title}">
+      <button type="button" class="sb-action-btn" data-search-action="play" data-track-id="${safeIdAttr}" data-track-title="${title}" title="Play" aria-label="Play ${title}">${SB_ICON.play}</button>
+      <button type="button" class="sb-action-btn${queued ? ' is-queued' : ''}" data-search-action="queue" data-track-id="${safeIdAttr}" data-track-title="${title}" aria-pressed="${queued ? 'true' : 'false'}" title="${queued ? 'In queue' : 'Add to queue'}" aria-label="${queued ? `${title} is in the queue` : `Add ${title} to queue`}">${queued ? SB_ICON.queued : SB_ICON.queue}</button>
+      <button type="button" class="sb-action-btn${saved ? ' is-saved' : ''}" data-search-action="save" data-track-id="${safeIdAttr}" data-track-title="${title}" aria-pressed="${saved ? 'true' : 'false'}" title="${saved ? 'Remove from Liked Songs' : 'Save to Liked Songs'}" aria-label="${saved ? `Remove ${title} from Liked Songs` : `Save ${title} to Liked Songs`}">${SB_ICON.heart}</button>
+      <button type="button" class="sb-action-btn" data-search-action="share" data-track-id="${safeIdAttr}" data-track-title="${title}" title="Share" aria-label="Share ${title}">${SB_ICON.share}</button>
+    </div>
+  `;
+  setSafeCoverArt(row.querySelector('.sb-search-row-art img'), track);
+  bindSearchTrackActions(row, track, { fromMobile: !!options.fromMobile, rememberQuery: options.rememberQuery });
+  const handlePlay = () => playFromSearch(track, { fromMobile: !!options.fromMobile, rememberQuery: options.rememberQuery });
+  row.addEventListener('click', (e) => {
+    if (e.target.closest('button')) return;
+    handlePlay();
+  });
+  row.addEventListener('keydown', (e) => {
+    if (e.target !== row) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handlePlay();
+    }
+  });
+  return row;
+}
+
+function renderSearchSkeleton(label, count = 6, options = {}) {
+  const statusEl = options.statusEl || $('mobile-search-status');
+  const resultsEl = options.resultsEl || $('mobile-search-results');
+  if (statusEl && label) statusEl.textContent = label;
+  if (!resultsEl) return;
+  // Skeleton rows animate at full opacity; do not dim them with `.is-searching`.
+  resultsEl.classList.remove('is-searching');
+  const rowCount = Math.max(2, Math.min(8, count));
+  let html = '';
+  if (options.withTopCard !== false) {
+    html += `
+      <div class="sb-skel-card" aria-hidden="true">
+        <div class="sb-skel-card-inner">
+          <div class="sb-skel sb-skel-art"></div>
+          <div class="sb-skel-lines">
+            <div class="sb-skel sb-skel-line sm" style="width:38%"></div>
+            <div class="sb-skel sb-skel-line lg" style="width:82%"></div>
+            <div class="sb-skel sb-skel-line" style="width:56%"></div>
+          </div>
+        </div>
+        <div class="sb-skel sb-skel-bar"></div>
+      </div>`;
+  }
+  for (let i = 0; i < rowCount; i++) {
+    const w1 = 58 + ((i * 13) % 28);
+    const w2 = 34 + ((i * 17) % 24);
+    html += `
+      <div class="sb-skel-row" aria-hidden="true">
+        <div class="sb-skel sb-skel-thumb"></div>
+        <div class="sb-skel-lines">
+          <div class="sb-skel sb-skel-line" style="width:${w1}%"></div>
+          <div class="sb-skel sb-skel-line sm" style="width:${w2}%"></div>
+        </div>
+        <div class="sb-skel sb-skel-pill"></div>
+      </div>`;
+  }
+  resultsEl.innerHTML = html;
+}
+
+function renderMobileLinkLoading(url) {
+  const statusEl = $('mobile-search-status');
+  const resultsEl = $('mobile-search-results');
+  if (statusEl) statusEl.textContent = 'Resolving link...';
+  if (!resultsEl) return;
+  resultsEl.classList.remove('is-searching');
+  resultsEl.innerHTML = `
+    <div class="sb-link-loading-card" aria-hidden="true">
+      <div class="sb-skel sb-skel-line sm" style="width:34%"></div>
+      <div class="sb-skel-card-inner">
+        <div class="sb-skel sb-skel-link-art"></div>
+        <div class="sb-skel-lines">
+          <div class="sb-skel sb-skel-line lg" style="width:76%"></div>
+          <div class="sb-skel sb-skel-line" style="width:48%"></div>
+        </div>
+      </div>
+      <div class="sb-skel sb-skel-bar"></div>
+    </div>
+    <p class="sb-link-card-msg" style="margin:10px 4px 0;word-break:break-all;">Looking up ${escapeHTML(url)}</p>
+  `;
+}
+
+function renderMobileLinkError(url, message, options = {}) {
+  const statusEl = $('mobile-search-status');
+  const resultsEl = $('mobile-search-results');
+  if (statusEl) statusEl.textContent = "Couldn't open that link";
+  if (!resultsEl) return;
+  resultsEl.classList.remove('is-searching');
+  resultsEl.innerHTML = '';
+  const text = message || "We couldn't read that link. Check it, or search for the song by name.";
+  const raw = String(options.retryQuery || url || '').trim();
+  const card = document.createElement('div');
+  card.className = 'sb-link-error-card';
+  card.innerHTML = `
+    <div class="sb-link-error-head">
+      <span class="sb-link-error-icon" aria-hidden="true">!</span>
+      <div>
+        <div class="sb-link-error-title">Couldn't open that link</div>
+        <div class="sb-link-error-url">${escapeHTML(url)}</div>
+      </div>
+    </div>
+    <p class="sb-link-error-text">${escapeHTML(text)}</p>
+    <div class="sb-link-error-actions">
+      <button type="button" class="sb-ghost-btn" data-link-error-action="retry">Try again</button>
+      <button type="button" class="sb-ghost-btn" data-link-error-action="text">Search as text</button>
+    </div>
+  `;
+  resultsEl.appendChild(card);
+  card.querySelector('[data-link-error-action="retry"]')?.addEventListener('click', () => {
+    if (!raw) return;
+    const input = $('mobile-search-input');
+    if (input && input.value.trim() !== raw) input.value = raw;
+    updateMobileSearchClearButton(true);
+    syncRecentsVisibility();
+    searchMobileMusic(raw);
+  });
+  card.querySelector('[data-link-error-action="text"]')?.addEventListener('click', () => {
+    if (!raw) return;
+    const seed = linkTextFallbackQuery(raw);
+    const input = $('mobile-search-input');
+    if (!seed) {
+      // The link carries no readable words (e.g. a Tidal track ID): hand the
+      // pasted text back to the user, selected, so they can type over it.
+      if (input) {
+        input.value = raw;
+        updateMobileSearchClearButton(true);
+        syncRecentsVisibility();
+        input.focus();
+        try { input.select(); } catch (e) { /* ignore */ }
+      }
+      showToastNotification('Edit the search text and press Enter');
+      return;
+    }
+    if (input) input.value = seed;
+    updateMobileSearchClearButton(true);
+    syncRecentsVisibility();
+    searchMobileMusic(seed, { forceText: true });
+  });
+}
+
+function createLinkResultCard(resolved, options = {}) {
+  const card = document.createElement('div');
+  card.className = 'sb-link-card';
+  const platform = String(resolved.platform || 'link');
+  const label = String(resolved.platformLabel || platform);
+  const title = String(resolved.title || 'Shared track');
+  const artist = String(resolved.artist || '');
+  const message = String(resolved.message || '');
+  const kind = String(resolved.kind || 'track');
+  const hasTrack = !!(resolved.track && resolved.track.id);
+  const thumb = (typeof resolved.thumbnail === 'string' && resolved.thumbnail)
+    ? resolved.thumbnail
+    : generateFallbackCover(title, artist || label);
+  card.dataset.platform = platform;
+  if (hasTrack) card.dataset.trackId = String(resolved.track.id);
+  card.innerHTML = `
+    <div class="sb-link-card-top">
+      <span class="sb-link-platform" data-platform="${escapeHTML(platform)}">${escapeHTML(label)}</span>
+      <span class="sb-link-kind">${escapeHTML(kind)}</span>
+    </div>
+    <div class="sb-link-card-main">
+      <div class="sb-link-card-art"><img src="${escapeHTML(thumb)}" alt="${escapeHTML(title)}" loading="lazy"></div>
+      <div class="sb-link-card-info">
+        <span class="sb-link-card-title">${escapeHTML(title)}</span>
+        ${artist ? `<span class="sb-link-card-sub">${escapeHTML(artist)}</span>` : ''}
+        ${message ? `<p class="sb-link-card-msg">${escapeHTML(message)}</p>` : ''}
+      </div>
+    </div>
+    ${hasTrack ? `<div class="sb-top-result-actions">${buildCardActionButtonsHTML(resolved.track)}</div>` : ''}
+  `;
+  const img = card.querySelector('.sb-link-card-art img');
+  if (img) {
+    if (hasTrack) {
+      setSafeCoverArt(img, resolved.track);
+    } else {
+      img.addEventListener('error', () => {
+        img.onerror = null;
+        img.src = generateFallbackCover(title, artist || label);
+      }, { once: true });
+    }
+  }
+  if (hasTrack) {
+    const track = resolved.track;
+    bindSearchTrackActions(card, track, { fromMobile: !!options.fromMobile, rememberQuery: options.rememberQuery });
+    if (options.cardClickPlays !== false) {
+      card.style.cursor = 'pointer';
+      const handlePlay = () => playFromSearch(track, { fromMobile: !!options.fromMobile, rememberQuery: options.rememberQuery });
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        handlePlay();
+      });
+      card.addEventListener('keydown', (e) => {
+        if (e.target !== card) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handlePlay();
+        }
+      });
+    }
+  }
+  return card;
+}
+
+function renderMobileLinkResult(resolved, relatedTracks, options = {}) {
+  const statusEl = $('mobile-search-status');
+  const resultsEl = $('mobile-search-results');
+  if (!resultsEl) return;
+  const platform = resolved.platform || 'link';
+  const isYoutube = platform === 'youtube';
+  const directTrack = options.directTrack || (isYoutube && resolved.track && resolved.track.id ? resolved.track : null);
+  const directId = directTrack && directTrack.id ? String(directTrack.id) : '';
+  const rememberQuery = options.rememberQuery || resolved.query || '';
+  const fromMobile = options.fromMobile !== false;
+
+  resultsEl.classList.remove('is-searching');
+  resultsEl.innerHTML = '';
+
+  if (statusEl) {
+    statusEl.textContent = options.loadingRelated
+      ? (isYoutube ? 'Shared track — finding more like this...' : 'Shared link — finding it on SongBuddy...')
+      : (isYoutube ? 'Shared track' : 'Shared link');
+  }
+
+  resultsEl.appendChild(createLinkResultCard(resolved, {
+    fromMobile,
+    rememberQuery,
+    cardClickPlays: !!directTrack
+  }));
+
+  if (options.loadingRelated) {
+    const sk = document.createElement('div');
+    sk.className = 'sb-related-skeleton';
+    sk.setAttribute('aria-hidden', 'true');
+    sk.innerHTML = Array.from({ length: 3 }).map((_, i) => {
+      const w1 = 56 + i * 9;
+      const w2 = 32 + i * 6;
+      return `
+        <div class="sb-skel-row">
+          <div class="sb-skel sb-skel-thumb"></div>
+          <div class="sb-skel-lines">
+            <div class="sb-skel sb-skel-line" style="width:${w1}%"></div>
+            <div class="sb-skel sb-skel-line sm" style="width:${w2}%"></div>
+          </div>
+          <div class="sb-skel sb-skel-pill"></div>
+        </div>`;
+    }).join('');
+    resultsEl.appendChild(sk);
+    return;
+  }
+
+  const seen = new Set();
+  if (directId) seen.add(directId);
+  const related = [];
+  (Array.isArray(relatedTracks) ? relatedTracks : []).forEach((t) => {
+    if (!t || typeof t !== 'object' || Array.isArray(t) || !t.id) return;
+    const id = String(t.id);
+    if (seen.has(id)) return;
+    seen.add(id);
+    related.push(t);
+  });
+
+  if (!directId && related.length === 0) {
+    const nomatch = document.createElement('div');
+    nomatch.className = 'sb-link-nomatch';
+    const cleanTitle = String(resolved.title || 'this link');
+    nomatch.innerHTML = `
+      <p class="sb-link-nomatch-title">No match for "${escapeHTML(cleanTitle)}" in SongBuddy yet.</p>
+      <p class="sb-search-empty-text">Try a different spelling or edit the search text.</p>
+      <button type="button" class="sb-ghost-btn" data-link-nomatch-action="edit">Edit search</button>
+    `;
+    nomatch.querySelector('[data-link-nomatch-action="edit"]')?.addEventListener('click', () => {
+      const seed = String(resolved.query || cleanTitle).trim();
+      const input = $('mobile-search-input');
+      if (input) {
+        input.value = seed;
+        updateMobileSearchClearButton(!!seed);
+        syncRecentsVisibility();
+        input.focus();
+        try { input.select(); } catch (e) { /* ignore */ }
+      }
+    });
+    resultsEl.appendChild(nomatch);
+    return;
+  }
+
+  if (directId) {
+    if (related.length === 0) return;
+    const labelEl = document.createElement('div');
+    labelEl.className = 'sb-section-label';
+    labelEl.textContent = 'More like this';
+    resultsEl.appendChild(labelEl);
+    related.slice(0, 10).forEach((track) => {
+      resultsEl.appendChild(createSearchRow(track, { fromMobile, rememberQuery }));
+    });
+    return;
+  }
+
+  const labelEl = document.createElement('div');
+  labelEl.className = 'sb-section-label';
+  labelEl.textContent = 'Best match on SongBuddy';
+  resultsEl.appendChild(labelEl);
+  resultsEl.appendChild(createTopResultCard(related[0], {
+    fromMobile,
+    eyebrow: 'Best match',
+    rememberQuery
+  }));
+  if (related.length > 1) {
+    const restLabel = document.createElement('div');
+    restLabel.className = 'sb-section-label';
+    restLabel.textContent = 'More songs';
+    resultsEl.appendChild(restLabel);
+    related.slice(1).forEach((track) => {
+      resultsEl.appendChild(createSearchRow(track, { fromMobile, rememberQuery }));
+    });
+  }
+}
+
+async function resolveAndRenderMobileLink(linkUrl, rawQuery, seq, activeController, isCurrent) {
+  renderMobileLinkLoading(linkUrl);
+
+  const requestResolve = (timeoutMs) => requestLinkResolve(linkUrl, activeController.signal, timeoutMs);
+  let resolved = null;
+  try {
+    try {
+      resolved = await requestResolve(12000);
+    } catch (firstErr) {
+      if (!isCurrent() || (firstErr && firstErr.name === 'AbortError')) return;
+      // 4xx errors are definitive (unsupported host, bad link); 5xx/network get one retry.
+      if (firstErr && firstErr.isHttpStatus && firstErr.status < 500) throw firstErr;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (!isCurrent()) return;
+      try {
+        resolved = await requestResolve(9000);
+      } catch (secondErr) {
+        if (!isCurrent() || (secondErr && secondErr.name === 'AbortError')) return;
+        if (switchToHostedBackendIfNeeded()) {
+          resolved = await requestResolve(10000);
+        } else {
+          throw secondErr;
+        }
+      }
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    if (!isCurrent()) return;
+    console.warn('Link resolve error:', err);
+    const friendlyStatus = !!(err && err.isHttpStatus && err.status >= 400 && err.status < 500);
+    const message = friendlyStatus
+      ? ((err && (err.userMessage || err.message)) || "We couldn't read that link.")
+      : "We couldn't reach the link service right now. Check your connection and try again.";
+    renderMobileLinkError(linkUrl, message, { retryQuery: rawQuery || linkUrl });
+    return;
+  }
+  if (!isCurrent()) return;
+
+  const directTrack = (resolved && resolved.platform === 'youtube' && resolved.track && resolved.track.id)
+    ? resolved.track
+    : null;
+  const rememberQuery = String(resolved.query || '');
+  // Paint the resolved card plus a related-results skeleton right away.
+  renderMobileLinkResult(resolved, [], {
+    fromMobile: true,
+    loadingRelated: true,
+    directTrack,
+    rememberQuery
+  });
+
+  const relatedQuery = rememberQuery.trim();
+  if (!relatedQuery) {
+    renderMobileLinkResult(resolved, [], { fromMobile: true, loadingRelated: false, directTrack, rememberQuery });
+    return;
+  }
+
+  let related = [];
+  try {
+    const res = await fetchWithTimeout(
+      apiUrl(`/api/search?q=${encodeURIComponent(relatedQuery)}&limit=12`),
+      { signal: activeController.signal },
+      10000
+    );
+    if (res.ok) {
+      const data = await res.json();
+      related = Array.isArray(data)
+        ? data.filter((t) => t && typeof t === 'object' && !Array.isArray(t) && t.id)
+        : [];
+      if (related.length) saveCachedSearchResults(relatedQuery, related);
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+    // Related tracks are optional; the resolved link card stays usable without them.
+  }
+  if (!isCurrent()) return;
+  renderMobileLinkResult(resolved, related, {
+    fromMobile: true,
+    loadingRelated: false,
+    directTrack,
+    rememberQuery
+  });
+}
+
+function renderMobileSearchRows(tracks, container, options = {}) {
+  if (!container) return;
+  (Array.isArray(tracks) ? tracks : []).forEach((track) => {
+    if (!track || typeof track !== 'object' || Array.isArray(track) || !track.id) return;
+    container.appendChild(createSearchRow(track, {
+      fromMobile: options.fromMobile !== false,
+      rememberQuery: options.rememberQuery || undefined
+    }));
   });
 }
 
@@ -3286,14 +4814,58 @@ function renderMobileSearchResults(tracks, label, options = {}) {
   const resultsEl = $('mobile-search-results');
   if (statusEl && label) statusEl.textContent = label;
   if (!resultsEl) return;
-  resultsEl.classList.toggle('is-searching', !!options.searching);
+  const searching = !!options.searching;
+  resultsEl.classList.toggle('is-searching', searching);
   resultsEl.innerHTML = '';
-  renderMobileSearchRows(tracks, resultsEl);
+
+  const list = (Array.isArray(tracks) ? tracks : []).filter((t) => t && typeof t === 'object' && !Array.isArray(t) && t.id);
+  if (!list.length) return;
+
+  const fromMobile = options.fromMobile !== false;
+  const rememberQuery = options.rememberQuery || '';
+  const showTop = options.showTop !== false;
+
+  let rest = list;
+  if (showTop) {
+    resultsEl.appendChild(createTopResultCard(list[0], {
+      fromMobile,
+      eyebrow: options.eyebrow || (searching ? 'Top result' : 'Top result'),
+      rememberQuery: rememberQuery || undefined
+    }));
+    rest = list.slice(1);
+    if (rest.length > 0) {
+      const labelEl = document.createElement('div');
+      labelEl.className = 'sb-section-label';
+      labelEl.textContent = options.restLabel || 'More songs';
+      resultsEl.appendChild(labelEl);
+    }
+  }
+  rest.forEach((track) => {
+    resultsEl.appendChild(createSearchRow(track, {
+      fromMobile,
+      rememberQuery: rememberQuery || undefined
+    }));
+  });
+
+  if (options.skeleton) {
+    const sk = document.createElement('div');
+    sk.className = 'sb-related-skeleton';
+    sk.setAttribute('aria-hidden', 'true');
+    sk.innerHTML = Array.from({ length: 2 }).map(() => `
+      <div class="sb-skel-row">
+        <div class="sb-skel sb-skel-thumb"></div>
+        <div class="sb-skel-lines">
+          <div class="sb-skel sb-skel-line" style="width:62%"></div>
+          <div class="sb-skel sb-skel-line sm" style="width:40%"></div>
+        </div>
+      </div>`).join('');
+    resultsEl.appendChild(sk);
+  }
 }
 
 // Instant, synchronous feedback while the user types: paint built-in catalog
-// matches for the new query right away, or dim the rows already on screen so the
-// list never collapses into an empty spinner.
+// matches for the new query right away, show a link-loading card for pasted
+// URLs, or dim the rows already on screen so the list never collapses.
 function previewMobileSearch(rawQuery) {
   const statusEl = $('mobile-search-status');
   const resultsEl = $('mobile-search-results');
@@ -3303,10 +4875,15 @@ function previewMobileSearch(rawQuery) {
     return;
   }
   if (!resultsEl) return;
+  const previewUrl = extractMusicUrl(cleanQuery);
+  if (previewUrl) {
+    renderMobileLinkLoading(previewUrl);
+    return;
+  }
   const local = searchFallbackCatalog(cleanQuery, 12);
   if (local.length > 0) {
     const label = `Matches for "${cleanQuery}" — searching online...`;
-    renderMobileSearchResults(local, label, { searching: true });
+    renderMobileSearchResults(local, label, { searching: true, showTop: false, rememberQuery: cleanQuery });
   } else {
     resultsEl.classList.add('is-searching');
     if (statusEl) statusEl.textContent = `Searching for "${cleanQuery}"...`;
@@ -3372,11 +4949,12 @@ function renderMobileSearchErrorCard(cleanQuery, options = {}) {
   resultsEl.appendChild(offlineLabel);
   renderMobileSearchRows(
     localTracks.length > 0 ? localTracks : (cachedTracks.length > 0 ? cachedTracks : getFallbackCatalog().slice(0, 16)),
-    resultsEl
+    resultsEl,
+    { fromMobile: true, rememberQuery: cleanQuery }
   );
 }
 
-async function searchMobileMusic(query) {
+async function searchMobileMusic(query, opts = {}) {
   const statusEl = $('mobile-search-status');
   const resultsEl = $('mobile-search-results');
   const rawQuery = typeof query === 'string' ? query : '';
@@ -3384,6 +4962,7 @@ async function searchMobileMusic(query) {
   const seq = ++mobileSearchSeq;
 
   updateMobileSearchClearButton(!!cleanQuery);
+  syncRecentsVisibility();
 
   if (!cleanQuery) {
     if (mobileSearchAbort) {
@@ -3393,7 +4972,12 @@ async function searchMobileMusic(query) {
     const hasFeatured = Array.isArray(state.featuredTracks) && state.featuredTracks.length > 0;
     const hasLiveFeatured = hasFeatured && !state.trendingOffline;
     const initialList = mergeWithFallbackCatalog(hasFeatured ? state.featuredTracks : [], 24);
-    renderMobileSearchResults(initialList, hasLiveFeatured ? 'Popular right now' : 'Popular picks (offline catalog)');
+    const landingOptions = { eyebrow: 'Trending now', restLabel: 'More to explore', rememberQuery: '' };
+    renderMobileSearchResults(
+      initialList,
+      hasLiveFeatured ? 'Popular right now' : 'Popular picks (offline catalog)',
+      landingOptions
+    );
 
     // Refresh live trending in the background; the merged catalog list above
     // stays visible if the request fails.
@@ -3405,18 +4989,18 @@ async function searchMobileMusic(query) {
         if (inputNow && inputNow.value.trim()) return; // user started typing
         if (!Array.isArray(trending) || trending.length === 0) {
           state.trendingOffline = true;
-          renderMobileSearchResults(mergeWithFallbackCatalog([], 24), 'Popular picks (offline catalog)');
+          renderMobileSearchResults(mergeWithFallbackCatalog([], 24), 'Popular picks (offline catalog)', landingOptions);
           return;
         }
         state.trendingOffline = false;
-        renderMobileSearchResults(mergeWithFallbackCatalog(trending, 24), 'Popular right now');
+        renderMobileSearchResults(mergeWithFallbackCatalog(trending, 24), 'Popular right now', landingOptions);
       })
       .catch(() => {
         if (seq !== mobileSearchSeq) return;
         const inputNow = $('mobile-search-input');
         if (inputNow && inputNow.value.trim()) return;
         state.trendingOffline = true;
-        renderMobileSearchResults(mergeWithFallbackCatalog([], 24), 'Popular picks (offline catalog)');
+        renderMobileSearchResults(mergeWithFallbackCatalog([], 24), 'Popular picks (offline catalog)', landingOptions);
       });
     return;
   }
@@ -3426,18 +5010,31 @@ async function searchMobileMusic(query) {
   }
   mobileSearchAbort = new AbortController();
   const activeController = mobileSearchAbort;
+  const isCurrent = () => !activeController.signal.aborted && seq === mobileSearchSeq;
+
+  const linkUrl = opts.forceText ? null : extractMusicUrl(cleanQuery);
+  if (linkUrl) {
+    await resolveAndRenderMobileLink(linkUrl, rawQuery, seq, activeController, isCurrent);
+    return;
+  }
 
   const localMatches = searchFallbackCatalog(cleanQuery, 12);
   const cachedMatches = getCachedSearchResults(cleanQuery);
 
   if (localMatches.length > 0) {
-    renderMobileSearchResults(localMatches, `Matches for "${cleanQuery}" — searching online...`, { searching: true });
+    renderMobileSearchResults(localMatches, `Matches for "${cleanQuery}" — searching online...`, {
+      searching: true,
+      showTop: false,
+      rememberQuery: cleanQuery
+    });
   } else if (cachedMatches.length > 0) {
-    renderMobileSearchResults(cachedMatches, `Saved results for "${cleanQuery}" — updating...`, { searching: true });
+    renderMobileSearchResults(cachedMatches, `Saved results for "${cleanQuery}" — updating...`, {
+      searching: true,
+      showTop: false,
+      rememberQuery: cleanQuery
+    });
   } else {
-    if (statusEl) statusEl.textContent = `Searching for "${cleanQuery}"...`;
-    // Keep whatever rows are already on screen (dimmed) instead of blanking out.
-    if (resultsEl) resultsEl.classList.add('is-searching');
+    renderSearchSkeleton(`Searching for "${cleanQuery}"...`, 6, { statusEl, resultsEl });
   }
 
   const requestSearch = async (timeoutMs) => {
@@ -3457,8 +5054,6 @@ async function searchMobileMusic(query) {
       ? data.filter((t) => t && typeof t === 'object' && !Array.isArray(t) && t.id)
       : [];
   };
-
-  const isCurrent = () => !activeController.signal.aborted && seq === mobileSearchSeq;
 
   // After a few seconds of waiting, say so instead of leaving a stale label.
   const slowSearchTimer = setTimeout(() => {
@@ -3494,19 +5089,28 @@ async function searchMobileMusic(query) {
 
     if (tracks.length > 0) {
       saveCachedSearchResults(cleanQuery, tracks);
-      renderMobileSearchResults(tracks, `Results for "${cleanQuery}" (${tracks.length}):`);
+      renderMobileSearchResults(tracks, `Results for "${cleanQuery}"`, {
+        rememberQuery: cleanQuery,
+        eyebrow: 'Top result',
+        restLabel: 'More songs'
+      });
     } else {
       const localNow = searchFallbackCatalog(cleanQuery, 12);
       if (localNow.length > 0) {
-        renderMobileSearchResults(localNow, `Built-in matches for "${cleanQuery}" (offline catalog)`);
+        renderMobileSearchResults(localNow, `Built-in matches for "${cleanQuery}" (offline catalog)`, {
+          rememberQuery: cleanQuery,
+          eyebrow: 'Top result',
+          restLabel: 'More songs'
+        });
       } else {
         if (statusEl) statusEl.textContent = `No matches for "${cleanQuery}"`;
         if (resultsEl) {
           resultsEl.classList.remove('is-searching');
           resultsEl.innerHTML = `
-            <div style="text-align:center;padding:24px 16px;color:var(--text-secondary);">
-              <p style="font-size:0.95rem;font-weight:600;margin-bottom:6px;">No tracks found for "${escapeHTML(cleanQuery)}"</p>
-              <p style="font-size:0.8rem;color:var(--text-muted);">Try checking spelling, a shorter query, or search by artist name.</p>
+            <div class="sb-search-empty">
+              <span class="sb-search-empty-icon" aria-hidden="true">${SB_ICON.search}</span>
+              <p class="sb-search-empty-title">No tracks found for "${escapeHTML(cleanQuery)}"</p>
+              <p class="sb-search-empty-text">Try checking the spelling, a shorter query, or search by artist name.</p>
             </div>`;
         }
       }
@@ -3872,16 +5476,21 @@ async function playTrack(track, options = { startRadio: true }) {
   // Handle local user audio files directly with native engine
   if (track.isLocal || (track.id && String(track.id).startsWith('local-'))) {
     clearYTFallback();
+    clearStreamWatchdog();
     isYTActive = false;
     streamFallbackActive = true;
     stopYTProgressTracker();
-    if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
+    if (ytPlayer) {
+      try { ytPlayer.mute(); } catch (e) { /* ignore */ }
+      try { if (typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo(); } catch (e) { /* ignore */ }
+    }
     updatePlayerUI(track);
     updateMediaSession(track);
     syncNativePlayback({ playing: true, track, positionSec: resumeAt });
     transportSwitching = true;
     try {
       audio.pause();
+      audio.muted = false;
       audio.src = track.streamUrl;
       audio.dataset.trackId = String(track.id || '');
       audio.load();
@@ -3896,12 +5505,13 @@ async function playTrack(track, options = { startRadio: true }) {
       if (requestId !== playTrackSeq) return;
       state.isPlaying = true;
       updatePlayPauseIcons(true);
+      startYTProgressTracker();
     } catch (err) {
       console.warn('[Local audio playback error]:', err);
       state.isPlaying = false;
       updatePlayPauseIcons(false);
     } finally {
-      transportSwitching = false;
+      if (requestId === playTrackSeq) transportSwitching = false;
     }
     return;
   }
@@ -3912,58 +5522,12 @@ async function playTrack(track, options = { startRadio: true }) {
   }
   updateMediaSession(track);
 
-  // Primary path: the YouTube iframe player. It only counts as a driver once it
-  // has finished the iframe handshake; an unloaded embed exposes a stub with no
-  // transport methods, and every guard below has to agree on that.
-  const wantsYouTube = !!(track.id && (!track.streamUrl || track.id.length === 11));
-
   // Mirror the play intent immediately so the foreground service / notification
-  // appears on tap even if the YouTube driver still has to load.
+  // appears on tap even if the stream still has to resolve.
   syncNativePlayback({ playing: true, track, positionSec: resumeAt });
 
-  if (wantsYouTube && !ytDriverReady()) {
-    await ensureYouTubeDriver(4500);
-    // A newer play/pause decision landed while the driver was loading.
-    if (requestId !== playTrackSeq) return;
-    if (state.currentTrack !== track || !state.isPlaying) return;
-  }
-
-  if (wantsYouTube && ytDriverReady()) {
-    isYTActive = true;
-    streamFallbackActive = false;
-    if (audio) {
-      audio.pause();
-      audio.src = '';
-    }
-    try {
-      ytPlayer.unMute();
-      ytPlayer.setVolume(state.volume * 100);
-    } catch (e) {
-      console.debug('Player audio level setup warning:', e);
-    }
-    if (resumeAt > 0) {
-      ytPlayer.loadVideoById({ videoId: track.id, startSeconds: resumeAt });
-    } else {
-      ytPlayer.loadVideoById(track.id);
-    }
-    ytPlayer.playVideo();
-    state.isPlaying = true;
-    updatePlayPauseIcons(true);
-    syncNativePlayback({ force: true, playing: true, track, positionSec: resumeAt });
-    startYTProgressTracker();
-    // If the frame never reaches PLAYING, the watchdog swaps to the stream.
-    armYTFallback(track, resumeAt);
-  } else {
-    // Either the track is not a YouTube id, or the embed never became usable
-    // (blocked network, restricted video, ad scripts blocked). Stream the audio
-    // from the backend so the play button is never a silent no-op.
-    if (wantsYouTube) {
-      console.info('[Playback] YouTube driver not ready; streaming from /api/stream.');
-    }
-    await playViaAudioStream(track, resumeAt);
-  }
-
-  // Load lyrics asynchronously
+  // Lyrics start loading in parallel with audio so they are ready by the time
+  // playback starts (and prefetch the next track's lyrics once loaded).
   fetchLyrics(track);
 
   // Fetch automix recommendations in the background
@@ -3973,6 +5537,13 @@ async function playTrack(track, options = { startRadio: true }) {
 
   // Update ambient glow with soft color shift
   shiftAmbientAura(track.id);
+
+  // Stream-first playback: /api/stream serves high-quality audio from the
+  // backend (VISIONOS/Innertube + validated disk cache), works when embeds are
+  // blocked and skips the iframe handshake completely. Before starting, every
+  // other engine is muted so two tracks can never be heard at once.
+  haltAllEngines({ keepAudio: true });
+  await playViaAudioStream(track, resumeAt, { requestId });
 }
 
 function setTrackPreview(track) {
@@ -4018,6 +5589,10 @@ function updatePlayerUI(track) {
   }
 
   setSafeCoverArt($('player-cover-art'), track);
+  // Step C art targets: full-bleed cover, lyrics side art, player-look preview.
+  setSafeCoverArt($('sb-mp-cover-full-img'), track);
+  setSafeCoverArt($('sb-lyrics-side-art-img'), track);
+  setSafeCoverArt($('sb-player-preview-art'), track);
 
   // Sync Now Playing card in queue drawer
   if ($('queue-np-title')) $('queue-np-title').textContent = track.title || 'Unknown Title';
@@ -4055,6 +5630,14 @@ function updatePlayerUI(track) {
     const miniThumb = $('mobile-mini-thumb');
     if (miniThumb) setSafeCoverArt(miniThumb, track);
   }
+
+  // Sync Lyrics preview artwork and optional in-player lyric line
+  const lyricsPreviewArt = $('lyrics-preview-art');
+  if (lyricsPreviewArt) {
+    lyricsPreviewArt.alt = `${track.title || 'Track'} cover`;
+    setSafeCoverArt(lyricsPreviewArt, track);
+  }
+  updateLyricsInPlayerLine();
 
   // Sync Cinema Ambilight Mode & Dynamic Thumbnail Roaming Beam
   syncCinemaTrack(track);
@@ -4136,6 +5719,9 @@ function updatePlayPauseIcons(isPlaying) {
   if (queueEq) {
     queueEq.style.opacity = isPlaying ? '1' : '0.4';
   }
+
+  // Step C: auto-hiding player controls follow playback state.
+  schedulePlayerAutoHide();
 }
 
 function syncVinylSpinPreference() {
@@ -4148,6 +5734,7 @@ function syncVinylSpinPreference() {
   }
   $('turntable-deck')?.classList.toggle('vinyl-spin-disabled', !enabled);
   $('neu-disc-well')?.classList.toggle('vinyl-spin-disabled', !enabled);
+  syncSettingsHubDynamic();
 }
 
 function togglePlayPause() {
@@ -4180,15 +5767,9 @@ function stopCurrentPlayback({ clearTrack = false } = {}) {
   playTrackSeq++;
   cancelPendingAutoSkip();
   clearYTFallback();
+  clearStreamWatchdog();
   transportSwitching = false;
-  if (audio) {
-    try {
-      audio.pause();
-      audio.currentTime = 0;
-    } catch (e) {
-      console.debug('Audio stop warning:', e);
-    }
-  }
+  haltAllEngines();
   if (ytPlayer && typeof ytPlayer.stopVideo === 'function') {
     try {
       ytPlayer.stopVideo();
@@ -4196,6 +5777,8 @@ function stopCurrentPlayback({ clearTrack = false } = {}) {
       console.debug('YT stop warning:', e);
     }
   }
+  isYTActive = false;
+  streamFallbackActive = false;
   if (typeof stopYTProgressTracker === 'function') {
     stopYTProgressTracker();
   }
@@ -4535,6 +6118,65 @@ async function loadRadioQueue(seedId, options = {}) {
 // Synchronized Lyrics Engine
 // ============================================================================
 const clientLyricsCache = new Map();
+const LYRICS_OFFSET_LIMIT_MS = 30000;
+const LYRICS_UI_SETTINGS_KEY = 'songbuddy_lyrics_ui_settings';
+const LYRICS_SETTINGS_DEFAULTS = {
+  font_scale: 100,
+  timing_mode: 'best_timing',
+  keep_screen_on: false,
+  line_in_player: false,
+  global_offset_ms: 0,
+  multi_person: true,
+  show_translation: false,
+  show_transliteration: false
+};
+const LYRICS_LANGUAGE_SETTING_KEYS = ['multi_person', 'show_translation', 'show_transliteration'];
+let lyricsRenderGuard = false;
+let lyricsProviders = [];
+let lyricsStats = null;
+
+function readLocalLyricsSettings() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LYRICS_UI_SETTINGS_KEY) || 'null');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function normalizeLyricsSettings(raw) {
+  const out = Object.assign({}, LYRICS_SETTINGS_DEFAULTS);
+  if (!raw || typeof raw !== 'object') return out;
+  if (raw.timing_mode === 'provider_order' || raw.timing_mode === 'best_timing') out.timing_mode = raw.timing_mode;
+  const fs = Number(raw.font_scale);
+  if (Number.isFinite(fs)) out.font_scale = Math.max(70, Math.min(200, Math.round(fs)));
+  out.keep_screen_on = Boolean(raw.keep_screen_on);
+  out.line_in_player = Boolean(raw.line_in_player);
+  out.global_offset_ms = clampLyricsOffset(raw.global_offset_ms);
+  if (raw.multi_person !== undefined) out.multi_person = Boolean(raw.multi_person);
+  if (raw.show_translation !== undefined) out.show_translation = Boolean(raw.show_translation);
+  if (raw.show_transliteration !== undefined) out.show_transliteration = Boolean(raw.show_transliteration);
+  return out;
+}
+
+let lyricsUiSettings = normalizeLyricsSettings(readLocalLyricsSettings());
+
+function saveLocalLyricsSettings() {
+  try {
+    localStorage.setItem(LYRICS_UI_SETTINGS_KEY, JSON.stringify({
+      font_scale: lyricsUiSettings.font_scale,
+      timing_mode: lyricsUiSettings.timing_mode,
+      keep_screen_on: lyricsUiSettings.keep_screen_on,
+      line_in_player: lyricsUiSettings.line_in_player,
+      global_offset_ms: lyricsUiSettings.global_offset_ms,
+      multi_person: lyricsUiSettings.multi_person,
+      show_translation: lyricsUiSettings.show_translation,
+      show_transliteration: lyricsUiSettings.show_transliteration
+    }));
+  } catch (e) {
+    console.debug('Lyrics settings persistence warning:', e);
+  }
+}
 
 function cleanTitleForLyrics(raw) {
   return (raw || '')
@@ -4543,13 +6185,598 @@ function cleanTitleForLyrics(raw) {
     .trim();
 }
 
+function clampLyricsOffset(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 0;
+  return Math.max(-LYRICS_OFFSET_LIMIT_MS, Math.min(LYRICS_OFFSET_LIMIT_MS, Math.round(num)));
+}
+
+function loadLyricsOffsetMap() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('songbuddy_lyrics_offsets') || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveLyricsOffsetMap(map) {
+  try {
+    localStorage.setItem('songbuddy_lyrics_offsets', JSON.stringify(map || {}));
+  } catch (e) {
+    console.debug('Lyrics offset persistence warning:', e);
+  }
+}
+
+function formatLyricsOffset(ms) {
+  const secs = clampLyricsOffset(ms) / 1000;
+  const sign = secs > 0 ? '+' : (secs < 0 ? '−' : '');
+  return `${sign}${Math.abs(secs).toFixed(2)}s`;
+}
+
+function formatLyricsOffsetBadge(ms) {
+  const clamped = clampLyricsOffset(ms);
+  return clamped === 0 ? 'In sync' : formatLyricsOffset(clamped);
+}
+
+function getTrackOffsetOverride(trackKey) {
+  if (!trackKey) return null;
+  const map = loadLyricsOffsetMap();
+  if (!Object.prototype.hasOwnProperty.call(map, trackKey)) return null;
+  const val = Number(map[trackKey]);
+  return Number.isFinite(val) ? clampLyricsOffset(val) : null;
+}
+
+function getGlobalLyricsOffset() {
+  return clampLyricsOffset(lyricsUiSettings && lyricsUiSettings.global_offset_ms);
+}
+
+function getEffectiveLyricsOffset(trackKey) {
+  const override = getTrackOffsetOverride(trackKey);
+  return override !== null ? override : getGlobalLyricsOffset();
+}
+
+function paintSliderFill(el, value, bipolar = false) {
+  if (!el) return;
+  const min = Number(el.min);
+  const max = Number(el.max);
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return;
+  const pct = Math.max(0, Math.min(100, ((Number(value) - min) / (max - min)) * 100));
+  const track = 'var(--ly-track, rgba(255, 255, 255, 0.14))';
+  const accent = 'var(--ly-accent, #d9ff3f)';
+  if (bipolar) {
+    const zeroPct = Math.max(0, Math.min(100, ((0 - min) / (max - min)) * 100));
+    const lo = Math.min(zeroPct, pct);
+    const hi = Math.max(zeroPct, pct);
+    el.style.background = `linear-gradient(90deg, ${track} 0%, ${track} ${lo}%, ${accent} ${lo}%, ${accent} ${hi}%, ${track} ${hi}%, ${track} 100%)`;
+  } else {
+    el.style.background = `linear-gradient(90deg, ${accent} 0%, ${accent} ${pct}%, ${track} ${pct}%, ${track} 100%)`;
+  }
+}
+
+function updateLyricsOffsetUI() {
+  const ms = clampLyricsOffset(state.lyrics && state.lyrics.offsetMs);
+  const badge = formatLyricsOffsetBadge(ms);
+
+  const valueEl = $('lyrics-offset-value');
+  if (valueEl) valueEl.textContent = formatLyricsOffset(ms);
+
+  const timingState = $('lyrics-timing-state');
+  if (timingState) timingState.textContent = badge;
+
+  const previewOffset = $('lyrics-preview-offset');
+  if (previewOffset) {
+    previewOffset.textContent = badge;
+    previewOffset.classList.toggle('is-offset', ms !== 0);
+  }
+
+  const timingSlider = $('lyrics-timing-slider');
+  if (timingSlider) {
+    if (document.activeElement !== timingSlider) timingSlider.value = String(ms);
+    paintSliderFill(timingSlider, ms, true);
+  }
+
+  const globalMs = getGlobalLyricsOffset();
+  const globalValue = $('lyrics-global-offset-value');
+  if (globalValue) globalValue.textContent = formatLyricsOffset(globalMs);
+  const globalSlider = $('lyrics-global-offset-slider');
+  if (globalSlider) {
+    if (document.activeElement !== globalSlider) globalSlider.value = String(globalMs);
+    paintSliderFill(globalSlider, globalMs, true);
+  }
+
+  const note = $('lyrics-timing-scope-note');
+  if (note) {
+    if (state.lyrics.hasTrackOffsetOverride) {
+      note.textContent = 'Saved for this song. Other songs keep their own timing or the default below.';
+    } else if (globalMs !== 0) {
+      note.textContent = `Using the default for all songs (${formatLyricsOffset(globalMs)}). Move the slider to set timing just for this song.`;
+    } else {
+      note.textContent = 'Applies to the current song only. Use the default below for every song.';
+    }
+  }
+  syncSettingsHubLyricsControls();
+}
+
+function updateLyricsSettingsUI() {
+  const scale = Math.max(70, Math.min(200, Number(lyricsUiSettings && lyricsUiSettings.font_scale) || 100));
+  const fontValue = $('lyrics-font-scale-value');
+  if (fontValue) fontValue.textContent = `${scale}%`;
+  const fontSlider = $('lyrics-font-scale-slider');
+  if (fontSlider) {
+    if (document.activeElement !== fontSlider) fontSlider.value = String(scale);
+    paintSliderFill(fontSlider, scale, false);
+  }
+
+  const keepSwitch = $('toggle-lyrics-keep-screen');
+  if (keepSwitch) keepSwitch.setAttribute('aria-checked', lyricsUiSettings.keep_screen_on ? 'true' : 'false');
+  const lineSwitch = $('toggle-lyrics-line-in-player');
+  if (lineSwitch) lineSwitch.setAttribute('aria-checked', lyricsUiSettings.line_in_player ? 'true' : 'false');
+
+  const multiSwitch = $('toggle-lyrics-multi-person');
+  if (multiSwitch) multiSwitch.setAttribute('aria-checked', lyricsUiSettings.multi_person ? 'true' : 'false');
+  const translationSwitch = $('toggle-lyrics-show-translation');
+  if (translationSwitch) translationSwitch.setAttribute('aria-checked', lyricsUiSettings.show_translation ? 'true' : 'false');
+  const translitSwitch = $('toggle-lyrics-show-transliteration');
+  if (translitSwitch) translitSwitch.setAttribute('aria-checked', lyricsUiSettings.show_transliteration ? 'true' : 'false');
+
+  const bestOn = lyricsUiSettings.timing_mode !== 'provider_order';
+  const bestSwitch = $('toggle-lyrics-best-timing');
+  if (bestSwitch) bestSwitch.setAttribute('aria-checked', bestOn ? 'true' : 'false');
+  const modeDesc = $('lyrics-timing-mode-desc');
+  if (modeDesc) {
+    modeDesc.textContent = bestOn
+      ? 'Best timing from any provider; may ask more of them.'
+      : 'Provider order only: the first source with lyrics wins.';
+  }
+
+  updateLyricsOffsetUI();
+}
+
+function getCurrentLyricDisplayText() {
+  const synced = state.lyrics.synced || [];
+  if (synced.length) {
+    const idx = state.lyrics.activeIndex;
+    if (idx >= 0 && synced[idx]) return synced[idx].text;
+    return `\u266a ${synced[0].text}`;
+  }
+  if (state.lyrics.plain) return 'Lyrics available \u00b7 Tap to view';
+  return '';
+}
+
+function updateLyricsInPlayerLine() {
+  const enabled = Boolean(lyricsUiSettings && lyricsUiSettings.line_in_player);
+  const text = enabled ? getCurrentLyricDisplayText() : '';
+  const mobileEl = $('mobile-mini-lyric');
+  const playerEl = $('player-current-lyric');
+  [mobileEl, playerEl].forEach((el) => {
+    if (!el) return;
+    if (!text) {
+      el.classList.add('hidden');
+      el.textContent = '';
+    } else {
+      el.textContent = text;
+      el.classList.remove('hidden');
+    }
+  });
+  const mobilePlayer = $('mobile-mini-player');
+  if (mobilePlayer) mobilePlayer.classList.toggle('has-lyric-line', Boolean(text));
+}
+
+function updateLyricsPreviewCard() {
+  const current = $('lyrics-preview-current');
+  if (!current) return;
+  const next = $('lyrics-preview-next');
+  const synced = state.lyrics.synced || [];
+  const idx = state.lyrics.activeIndex;
+  if (synced.length) {
+    const active = idx >= 0 ? synced[idx] : null;
+    const upcoming = active ? synced[idx + 1] : synced[0];
+    current.textContent = active ? active.text : (upcoming ? upcoming.text : '');
+    if (next) next.textContent = active && synced[idx + 1] ? synced[idx + 1].text : '';
+  } else if (state.lyrics.plain) {
+    const firstLine = state.lyrics.plain.split('\n').find(line => line.trim()) || 'Lyrics available';
+    current.textContent = firstLine;
+    if (next) next.textContent = 'Tap a line to read along';
+  } else {
+    current.textContent = 'Lyrics will appear here while the song plays';
+    if (next) next.textContent = '';
+  }
+}
+
+function applyLyricsSettings(changed) {
+  const changedKeys = changed && typeof changed === 'object' ? Object.keys(changed) : null;
+  const scaleRaw = Number(lyricsUiSettings && lyricsUiSettings.font_scale);
+  const scale = (Number.isFinite(scaleRaw) && scaleRaw >= 70 && scaleRaw <= 200 ? scaleRaw : 100) / 100;
+  const wrapper = $('lyrics-lines-wrapper');
+  if (wrapper) wrapper.style.setProperty('--lyrics-font-scale', String(scale));
+
+  updateLyricsSettingsUI();
+
+  if (!changedKeys || changedKeys.includes('global_offset_ms')) {
+    if (state.currentTrack && state.lyrics.trackKey && !state.lyrics.hasTrackOffsetOverride) {
+      const nextOffset = getEffectiveLyricsOffset(state.lyrics.trackKey);
+      if (nextOffset !== state.lyrics.offsetMs) {
+        state.lyrics.offsetMs = nextOffset;
+        state.lyrics.activeIndex = -1;
+        state.lyrics.activeWordIndex = -1;
+        updateLyricsOffsetUI();
+        updateLyricsSync(getPlaybackPositionSeconds());
+      }
+    }
+  }
+
+  if (!changedKeys || changedKeys.includes('keep_screen_on')) {
+    if (lyricsUiSettings.keep_screen_on && state.lyrics.isOpen) {
+      requestScreenWakeLock();
+    } else if (!lyricsUiSettings.keep_screen_on && !state.keepScreenAwake && !state.cinemaMode) {
+      releaseScreenWakeLock();
+    }
+  }
+
+  if (!changedKeys || changedKeys.includes('line_in_player')) {
+    updateLyricsInPlayerLine();
+  }
+
+  const languageChanged = !changedKeys || changedKeys.some((key) => LYRICS_LANGUAGE_SETTING_KEYS.includes(key));
+  if (languageChanged && !lyricsRenderGuard && state.lyrics.synced.length) {
+    renderSyncedLyrics();
+  }
+}
+
+async function postLyricsSettings(patch) {
+  const res = await fetch(apiUrl('/api/lyrics/settings'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch)
+  });
+  let payload = null;
+  try {
+    payload = await res.json();
+  } catch (e) {
+    payload = null;
+  }
+  if (!res.ok) {
+    throw new Error((payload && payload.error) || `HTTP ${res.status}`);
+  }
+  return payload || {};
+}
+
+// Optimistically applies a settings change locally, then persists it on the server.
+// If the server is unreachable the local copy still drives the UI.
+let lyricsSettingsSaveSeq = 0;
+
+async function saveLyricsSettingsPatch(patch, opts = {}) {
+  const seq = ++lyricsSettingsSaveSeq;
+  lyricsUiSettings = normalizeLyricsSettings(Object.assign({}, lyricsUiSettings, patch));
+  saveLocalLyricsSettings();
+  applyLyricsSettings(patch);
+  try {
+    const payload = await postLyricsSettings(patch);
+    // A newer change is already in flight; its response will carry the latest settings.
+    if (seq !== lyricsSettingsSaveSeq) return payload;
+    if (payload && payload.settings) {
+      lyricsUiSettings = normalizeLyricsSettings(payload.settings);
+      saveLocalLyricsSettings();
+    }
+    if (payload && Array.isArray(payload.providers)) {
+      lyricsProviders = payload.providers;
+      renderLyricsProviders();
+    }
+    applyLyricsSettings();
+    return payload;
+  } catch (e) {
+    console.debug('Lyrics settings save warning:', e);
+    if (!opts.silent) {
+      showToastNotification(opts.errorMessage || 'Saved on this device — lyrics server sync unavailable');
+    }
+    return null;
+  }
+}
+
+function renderLyricsSourcesStats() {
+  let text = '';
+  if (lyricsStats && typeof lyricsStats === 'object') {
+    const cached = Number(lyricsStats.cachedTracks) || 0;
+    const word = Number(lyricsStats.wordSyncedTracks) || 0;
+    const offsets = Number(lyricsStats.customOffsets) || 0;
+    text = [
+      `${cached} song${cached === 1 ? '' : 's'} cached`,
+      `${word} word-synced`,
+      `${offsets} custom timing${offsets === 1 ? '' : 's'}`
+    ].join(' \u00b7 ');
+  }
+  // Feed both the legacy lyrics sheet and the Settings Hub Lyrics > Sources panel.
+  ['lyrics-sources-stats', 'sb-hub-lyrics-sources-stats'].forEach((id) => {
+    const el = $(id);
+    if (el) el.textContent = text;
+  });
+}
+
+function renderLyricsProviders() {
+  renderLyricsProvidersIntoList($('lyrics-providers-list'));
+  renderLyricsProvidersIntoList($('sb-hub-lyrics-providers-list'));
+  renderLyricsSourcesStats();
+}
+
+function renderLyricsProvidersIntoList(list) {
+  if (!list) return;
+  if (!Array.isArray(lyricsProviders) || !lyricsProviders.length) {
+    list.innerHTML = '<p class="lyrics-providers-empty">Lyrics sources are not available right now.</p>';
+    return;
+  }
+
+  const ordered = lyricsProviders.slice().sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0));
+  list.innerHTML = '';
+  ordered.forEach((prov, idx) => {
+    const row = document.createElement('div');
+    row.className = `lyrics-provider-row${prov.enabled ? '' : ' is-disabled'}`;
+    row.dataset.providerId = String(prov.id || '');
+
+    const rank = document.createElement('span');
+    rank.className = 'lyrics-provider-rank';
+    rank.textContent = String(idx + 1);
+
+    const copy = document.createElement('div');
+    copy.className = 'lyrics-provider-copy';
+
+    const label = document.createElement('div');
+    label.className = 'lyrics-provider-label';
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = String(prov.label || prov.id || 'Source');
+    label.appendChild(nameSpan);
+    if (prov.kind) {
+      const kind = document.createElement('span');
+      kind.className = 'lyrics-provider-kind';
+      kind.textContent = String(prov.kind).replace(/-/g, ' ');
+      label.appendChild(kind);
+    }
+    copy.appendChild(label);
+
+    if (prov.description) {
+      const desc = document.createElement('p');
+      desc.className = 'lyrics-provider-desc';
+      desc.textContent = String(prov.description);
+      copy.appendChild(desc);
+    }
+
+    const order = document.createElement('div');
+    order.className = 'lyrics-provider-order';
+    const up = document.createElement('button');
+    up.type = 'button';
+    up.className = 'lyrics-provider-move';
+    up.dataset.providerMove = 'up';
+    up.dataset.providerId = String(prov.id || '');
+    up.disabled = idx === 0;
+    up.title = 'Higher priority';
+    up.setAttribute('aria-label', `Move ${nameSpan.textContent} up`);
+    up.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 15 12 9 18 15"></polyline></svg>';
+
+    const down = document.createElement('button');
+    down.type = 'button';
+    down.className = 'lyrics-provider-move';
+    down.dataset.providerMove = 'down';
+    down.dataset.providerId = String(prov.id || '');
+    down.disabled = idx === ordered.length - 1;
+    down.title = 'Lower priority';
+    down.setAttribute('aria-label', `Move ${nameSpan.textContent} down`);
+    down.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+
+    order.appendChild(up);
+    order.appendChild(down);
+
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'sb-switch sb-switch-sm';
+    sw.dataset.providerToggle = String(prov.id || '');
+    sw.setAttribute('role', 'switch');
+    sw.setAttribute('aria-checked', prov.enabled ? 'true' : 'false');
+    sw.setAttribute('aria-label', `Enable ${nameSpan.textContent}`);
+    sw.title = prov.enabled ? 'Enabled' : 'Disabled';
+    sw.innerHTML = '<span class="sb-switch-thumb"></span>';
+
+    row.appendChild(rank);
+    row.appendChild(copy);
+    row.appendChild(order);
+    row.appendChild(sw);
+    list.appendChild(row);
+  });
+}
+
+async function moveLyricsProvider(id, direction) {
+  const ordered = (lyricsProviders || []).slice().sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0));
+  const idx = ordered.findIndex(p => p.id === id);
+  if (idx < 0) return;
+  const swap = direction === 'up' ? idx - 1 : idx + 1;
+  if (swap < 0 || swap >= ordered.length) return;
+  const tmp = ordered[idx];
+  ordered[idx] = ordered[swap];
+  ordered[swap] = tmp;
+  const ids = ordered.map(p => p.id);
+  const prev = lyricsProviders.map(p => Object.assign({}, p));
+  const seq = lyricsSettingsSaveSeq;
+  lyricsProviders = ordered.map((p, i) => Object.assign({}, p, { priority: i + 1 }));
+  renderLyricsProviders();
+  try {
+    const payload = await postLyricsSettings({ provider_order: ids });
+    if (payload && Array.isArray(payload.providers)) lyricsProviders = payload.providers;
+    if (payload && payload.settings && seq === lyricsSettingsSaveSeq) {
+      lyricsUiSettings = normalizeLyricsSettings(Object.assign({}, lyricsUiSettings, payload.settings));
+      saveLocalLyricsSettings();
+      updateLyricsSettingsUI();
+    }
+  } catch (e) {
+    console.debug('Lyrics provider reorder warning:', e);
+    lyricsProviders = prev;
+    showToastNotification('Could not change lyrics source priority');
+  }
+  renderLyricsProviders();
+}
+
+async function toggleLyricsProvider(id) {
+  const prov = (lyricsProviders || []).find(p => p.id === id);
+  if (!prov) return;
+  const nextEnabled = !prov.enabled;
+  if (!nextEnabled) {
+    const enabledCount = lyricsProviders.filter(p => p.enabled).length;
+    if (enabledCount <= 1) {
+      showToastNotification('Keep at least one lyrics source enabled');
+      return;
+    }
+  }
+  const prev = lyricsProviders.map(p => Object.assign({}, p));
+  const seq = lyricsSettingsSaveSeq;
+  lyricsProviders = lyricsProviders.map(p => (p.id === id ? Object.assign({}, p, { enabled: nextEnabled }) : p));
+  renderLyricsProviders();
+  try {
+    const payload = await postLyricsSettings({ provider_enabled: { [id]: nextEnabled } });
+    if (payload && Array.isArray(payload.providers)) lyricsProviders = payload.providers;
+    if (payload && payload.settings && seq === lyricsSettingsSaveSeq) {
+      lyricsUiSettings = normalizeLyricsSettings(Object.assign({}, lyricsUiSettings, payload.settings));
+      saveLocalLyricsSettings();
+      updateLyricsSettingsUI();
+    }
+  } catch (e) {
+    console.debug('Lyrics provider toggle warning:', e);
+    lyricsProviders = prev;
+    showToastNotification('Could not update lyrics source');
+  }
+  renderLyricsProviders();
+}
+
+function setLyricsTab(tab) {
+  const target = (tab === 'reading' || tab === 'sources' || tab === 'language') ? tab : 'read';
+  state.lyrics.activeTab = target;
+  document.querySelectorAll('#lyrics-overlay .lyrics-tab').forEach((btn) => {
+    const active = btn.dataset.lyricsTab === target;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  document.querySelectorAll('#lyrics-overlay .lyrics-panel').forEach((panel) => {
+    panel.classList.toggle('hidden', panel.dataset.lyricsPanel !== target);
+  });
+  if (target === 'read') {
+    refreshLyricsHighlight();
+  } else if (target === 'reading') {
+    updateLyricsSettingsUI();
+  } else if (target === 'language') {
+    updateLyricsSettingsUI();
+  } else if (target === 'sources') {
+    updateLyricsSettingsUI();
+    renderLyricsProviders();
+    if (!lyricsProviders.length) loadLyricsSettings();
+  }
+  updateLyricsPreviewCard();
+}
+
+async function loadLyricsSettings() {
+  const seq = lyricsSettingsSaveSeq;
+  try {
+    const res = await fetch(apiUrl('/api/lyrics/settings'));
+    if (!res.ok) {
+      renderLyricsProviders();
+      return null;
+    }
+    const payload = await res.json();
+    if (payload && payload.settings && typeof payload.settings === 'object' && seq === lyricsSettingsSaveSeq) {
+      lyricsUiSettings = normalizeLyricsSettings(payload.settings);
+      saveLocalLyricsSettings();
+    }
+    if (payload && Array.isArray(payload.providers)) lyricsProviders = payload.providers;
+    if (payload && payload.stats) lyricsStats = payload.stats;
+    applyLyricsSettings();
+    renderLyricsProviders();
+    return payload;
+  } catch (e) {
+    console.debug('Lyrics settings load warning:', e);
+    renderLyricsProviders();
+    return null;
+  }
+}
+
+// Warm the server-side lyrics engine for the next queued track so its lyrics
+// are already cached when the track starts (mirrors stream prewarming).
+function prefetchNextTrackLyrics(track) {
+  const next = typeof peekNextTrack === 'function' ? peekNextTrack(track) : null;
+  if (!next || !next.title) return;
+  const cleanTitle = cleanTitleForLyrics(next.title);
+  const cleanArtist = cleanTitleForLyrics(next.artist);
+  if (!cleanTitle) return;
+  const cacheKey = `${cleanTitle.toLowerCase()}|||${cleanArtist.toLowerCase()}`;
+  if (clientLyricsCache.has(cacheKey)) return;
+  let url = apiUrl(`/api/lyrics/prefetch?title=${encodeURIComponent(cleanTitle)}&artist=${encodeURIComponent(cleanArtist)}`);
+  const dur = Number(next.duration);
+  if (Number.isFinite(dur) && dur > 0) url += `&duration=${encodeURIComponent(dur)}`;
+  try {
+    fetch(url, { method: 'GET' }).catch(() => {});
+  } catch (e) {
+    console.debug('Lyrics prefetch warning:', e);
+  }
+}
+
+function applyLyricsPayload(data, cleanTitle, cleanArtist) {
+  if (!data || typeof data !== 'object') return false;
+  const trackKey = (typeof data.trackKey === 'string' && data.trackKey)
+    || `${cleanTitle.toLowerCase()}|${cleanArtist.toLowerCase()}`;
+  state.lyrics.trackKey = trackKey;
+  const override = getTrackOffsetOverride(trackKey);
+  if (override !== null) {
+    state.lyrics.hasTrackOffsetOverride = true;
+    state.lyrics.offsetMs = override;
+  } else if (Number(data.offsetMs)) {
+    // First time this device sees a server-stored timing for the song, keep it as the song's own override.
+    const serverOffset = clampLyricsOffset(data.offsetMs);
+    const map = loadLyricsOffsetMap();
+    map[trackKey] = serverOffset;
+    saveLyricsOffsetMap(map);
+    state.lyrics.hasTrackOffsetOverride = true;
+    state.lyrics.offsetMs = serverOffset;
+  } else {
+    state.lyrics.hasTrackOffsetOverride = false;
+    state.lyrics.offsetMs = getEffectiveLyricsOffset(trackKey);
+  }
+  state.lyrics.activeIndex = -1;
+  state.lyrics.activeWordIndex = -1;
+  updateLyricsOffsetUI();
+
+  if (data.syncedLyrics || (Array.isArray(data.lines) && data.lines.length)) {
+    const lines = buildLyricsLines(data);
+    if (lines.length) {
+      state.lyrics.synced = lines;
+      state.lyrics.plain = '';
+      renderSyncedLyrics();
+      updateLyricsSync(getPlaybackPositionSeconds());
+      updateLyricsInPlayerLine();
+      updateLyricsPreviewCard();
+      return true;
+    }
+  }
+  if (data.plainLyrics) {
+    state.lyrics.synced = [];
+    state.lyrics.plain = data.plainLyrics;
+    renderPlainLyrics();
+    updateLyricsInPlayerLine();
+    updateLyricsPreviewCard();
+    return true;
+  }
+  updateLyricsInPlayerLine();
+  updateLyricsPreviewCard();
+  return false;
+}
+
 async function fetchLyrics(track) {
   state.lyrics.synced = [];
   state.lyrics.plain = '';
   state.lyrics.activeIndex = -1;
+  state.lyrics.activeWordIndex = -1;
+  state.lyrics.offsetMs = 0;
+  state.lyrics.trackKey = '';
+  state.lyrics.hasTrackOffsetOverride = false;
 
   if ($('lyrics-track-title')) $('lyrics-track-title').textContent = track.title;
   if ($('lyrics-track-artist')) $('lyrics-track-artist').textContent = track.artist;
+  updateLyricsOffsetUI();
+  updateLyricsInPlayerLine();
   const wrapper = $('lyrics-lines-wrapper');
 
   const cleanTitle = cleanTitleForLyrics(track.title);
@@ -4559,14 +6786,19 @@ async function fetchLyrics(track) {
   // 1. Instant Cache Hit (0ms)
   if (clientLyricsCache.has(cacheKey)) {
     const cachedData = clientLyricsCache.get(cacheKey);
-    if (cachedData.syncedLyrics) {
-      state.lyrics.synced = parseLrc(cachedData.syncedLyrics);
-      renderSyncedLyrics();
-    } else if (cachedData.plainLyrics) {
-      state.lyrics.plain = cachedData.plainLyrics;
-      renderPlainLyrics();
+    if (applyLyricsPayload(cachedData, cleanTitle, cleanArtist)) {
+      if (state.lyrics.synced.length) {
+        const miniCurrent = $('mini-lyrics-current');
+        const miniNext = $('mini-lyrics-next');
+        if (miniCurrent && state.lyrics.synced[0]) miniCurrent.textContent = `"${state.lyrics.synced[0].text}"`;
+        if (miniNext && state.lyrics.synced[1]) miniNext.textContent = `"${state.lyrics.synced[1].text}"`;
+      } else if (state.lyrics.plain) {
+        if ($('mini-lyrics-current')) $('mini-lyrics-current').textContent = 'Tap to view song lyrics';
+        if ($('mini-lyrics-next')) $('mini-lyrics-next').textContent = 'Direct Audio Stream';
+      }
+      prefetchNextTrackLyrics(track);
+      return;
     }
-    return;
   }
 
   // 2. Shimmer Skeleton Loading State
@@ -4585,83 +6817,233 @@ async function fetchLyrics(track) {
   if ($('mini-lyrics-current')) $('mini-lyrics-current').textContent = 'Fetching synchronized lyrics...';
   if ($('mini-lyrics-next')) $('mini-lyrics-next').textContent = 'Direct Audio Stream';
 
-  // 3. Fast Server Call without strict duration constraint
+  // 3. Fast Server Call with duration + video id so the engine can validate
+  // timing matches and resolve placeholder artists.
   try {
-    const res = await fetch(apiUrl(`/api/lyrics?title=${encodeURIComponent(cleanTitle)}&artist=${encodeURIComponent(cleanArtist)}`));
+    const dur = Number(track.duration) || getPlaybackDurationSeconds(track);
+    let lyricsUrl = apiUrl(`/api/lyrics?title=${encodeURIComponent(cleanTitle)}&artist=${encodeURIComponent(cleanArtist)}`);
+    if (Number.isFinite(dur) && dur > 0) lyricsUrl += `&duration=${encodeURIComponent(dur)}`;
+    if (track.id && isValidYouTubeId(track.id)) lyricsUrl += `&id=${encodeURIComponent(track.id)}`;
+    const res = await fetch(lyricsUrl);
     if (!res.ok) throw new Error('Lyrics not found');
     const data = await res.json();
     clientLyricsCache.set(cacheKey, data);
 
     // Only render if this track is still the active one
     if (state.currentTrack && state.currentTrack.id === track.id) {
-      if (data.syncedLyrics) {
-        state.lyrics.synced = parseLrc(data.syncedLyrics);
-        renderSyncedLyrics();
+      const rendered = applyLyricsPayload(data, cleanTitle, cleanArtist);
+      if (rendered && state.lyrics.synced.length) {
         const miniCurrent = $('mini-lyrics-current');
         const miniNext = $('mini-lyrics-next');
         if (miniCurrent && state.lyrics.synced[0]) miniCurrent.textContent = `"${state.lyrics.synced[0].text}"`;
         if (miniNext && state.lyrics.synced[1]) miniNext.textContent = `"${state.lyrics.synced[1].text}"`;
-      } else if (data.plainLyrics) {
-        state.lyrics.plain = data.plainLyrics;
-        renderPlainLyrics();
+      } else if (rendered && state.lyrics.plain) {
         if ($('mini-lyrics-current')) $('mini-lyrics-current').textContent = 'Tap to view song lyrics';
         if ($('mini-lyrics-next')) $('mini-lyrics-next').textContent = 'Direct Audio Stream';
       } else {
         if (wrapper) wrapper.innerHTML = `<p class="lyric-line">No synchronized lyrics found for this track.</p>`;
-        if ($('mini-lyrics-current')) $('mini-lyrics-current').textContent = 'Instrumental or plain playback';
+        if ($('lyrics-preview-current')) $('lyrics-preview-current').textContent = 'No synchronized lyrics found for this track';
+        if ($('lyrics-preview-next')) $('lyrics-preview-next').textContent = '';
+        updateLyricsInPlayerLine();
       }
+      prefetchNextTrackLyrics(track);
     }
   } catch (err) {
     if (wrapper && state.currentTrack && state.currentTrack.id === track.id) {
       wrapper.innerHTML = `<p class="lyric-line">No lyrics available for this track.</p>`;
+      if ($('lyrics-preview-current')) $('lyrics-preview-current').textContent = 'No lyrics available for this track';
+      if ($('lyrics-preview-next')) $('lyrics-preview-next').textContent = '';
+      updateLyricsInPlayerLine();
     }
     if ($('mini-lyrics-current')) $('mini-lyrics-current').textContent = 'Tap for lyrics studio';
   }
 }
 
-function parseLrc(lrcText) {
-  const lines = lrcText.split('\n');
-  const result = [];
-  const regex = /\[(\d{2}):(\d{2})\.(\d{2,3})\](.*)/;
+function parseLrcTimeTag(mins, secs, frac) {
+  let ms = 0;
+  if (frac) {
+    if (frac.length === 1) ms = parseInt(frac, 10) * 100;
+    else if (frac.length === 2) ms = parseInt(frac, 10) * 10;
+    else ms = parseInt(frac.slice(0, 3), 10);
+  }
+  return parseInt(mins, 10) * 60 + parseInt(secs, 10) + ms / 1000;
+}
 
-  for (const line of lines) {
-    const match = regex.exec(line);
-    if (match) {
-      const mins = parseInt(match[1], 10);
-      const secs = parseInt(match[2], 10);
-      const ms = parseFloat(`0.${match[3]}`);
-      const time = mins * 60 + secs + ms;
-      const text = match[4].trim();
-      if (text) {
-        result.push({ time, text });
+// Parses plain LRC and enhanced LRC ([mm:ss.xx] lines with <mm:ss.xxx> word
+// timestamps) into sorted { time, text, words: [{ time, text }] } entries.
+function parseLrc(lrcText) {
+  if (!lrcText || typeof lrcText !== 'string') return [];
+  const rawLines = lrcText.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n').split('\n');
+  const lineTagRe = /^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/;
+  const wordTagRe = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/g;
+  const result = [];
+  let fileOffset = 0;
+  for (const rawLine of rawLines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const offsetMatch = /^\[offset:\s*([+-]?\d+)\s*\]$/i.exec(line);
+    if (offsetMatch) {
+      // LRC [offset:+ms] means lyrics should appear ms earlier.
+      fileOffset = -parseInt(offsetMatch[1], 10) / 1000;
+      continue;
+    }
+    const times = [];
+    let rest = line;
+    let m;
+    while ((m = lineTagRe.exec(rest))) {
+      times.push(parseLrcTimeTag(m[1], m[2], m[3]) + fileOffset);
+      rest = rest.slice(m[0].length);
+    }
+    if (!times.length) continue;
+    const body = rest;
+    const plainText = body.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    if (!plainText) continue;
+    const words = [];
+    if (body.indexOf('<') !== -1) {
+      const matches = [];
+      wordTagRe.lastIndex = 0;
+      let wm;
+      while ((wm = wordTagRe.exec(body))) matches.push(wm);
+      if (matches.length >= 2) {
+        for (let i = 0; i < matches.length; i++) {
+          const segStart = matches[i].index + matches[i][0].length;
+          const segEnd = i + 1 < matches.length ? matches[i + 1].index : body.length;
+          const seg = body.slice(segStart, segEnd);
+          if (!seg.trim()) continue;
+          words.push({
+            time: parseLrcTimeTag(matches[i][1], matches[i][2], matches[i][3]) + fileOffset,
+            text: seg
+          });
+        }
       }
     }
+    const hasWords = words.length >= 2;
+    times.forEach((t, idx) => {
+      result.push({ time: t, text: plainText, words: hasWords && idx === 0 ? words : [] });
+    });
   }
+  result.sort((a, b) => a.time - b.time);
   return result;
+}
+
+// Prefers the structured lines the lyrics engine returns (they already carry
+// word timings); falls back to parsing the enhanced LRC string.
+function buildLyricsLines(data) {
+  if (!data || typeof data !== 'object') return [];
+  if (Array.isArray(data.lines) && data.lines.length) {
+    const mapped = [];
+    for (const item of data.lines) {
+      if (!item || typeof item !== 'object') continue;
+      const time = Number(item.time);
+      const text = String(item.text || '').replace(/\s+/g, ' ').trim();
+      if (!Number.isFinite(time) || !text) continue;
+      const words = Array.isArray(item.words)
+        ? item.words
+          .filter(w => w && Number.isFinite(Number(w.time)) && String(w.text || '').trim())
+          .map(w => ({ time: Number(w.time), text: String(w.text) }))
+        : [];
+      const line = { time, text, words: words.length >= 2 ? words : [] };
+      ['agent', 'agentLabel', 'agentType', 'structure', 'key', 'translation', 'transliteration', 'translationLang', 'transliterationLang', 'language'].forEach((field) => {
+        const val = item[field];
+        if (typeof val === 'string' && val.trim()) line[field] = val.trim();
+      });
+      if (item.background) line.background = true;
+      mapped.push(line);
+    }
+    if (mapped.length) {
+      mapped.sort((a, b) => a.time - b.time);
+      return mapped;
+    }
+  }
+  return parseLrc(data.syncedLyrics || '');
+}
+
+function hasMultipleLyricAgents(lines) {
+  if (!Array.isArray(lines)) return false;
+  const agents = new Set();
+  lines.forEach((line) => {
+    const agent = line && typeof line.agent === 'string' ? line.agent.trim() : '';
+    if (agent) agents.add(agent);
+  });
+  return agents.size >= 2;
 }
 
 function renderSyncedLyrics() {
   const wrapper = $('lyrics-lines-wrapper');
   if (!wrapper) return;
   wrapper.innerHTML = '';
+  state.lyrics.activeIndex = -1;
+  state.lyrics.activeWordIndex = -1;
+  lyricsRenderGuard = true;
+  try {
+    applyLyricsSettings();
+  } finally {
+    lyricsRenderGuard = false;
+  }
+
+  const showSpeakers = Boolean(lyricsUiSettings.multi_person) && hasMultipleLyricAgents(state.lyrics.synced);
+  const showTranslation = Boolean(lyricsUiSettings.show_translation);
+  const showTransliteration = Boolean(lyricsUiSettings.show_transliteration);
 
   state.lyrics.synced.forEach((item, index) => {
     const p = document.createElement('p');
     p.className = 'lyric-line';
     p.dataset.index = index;
     p.dataset.time = item.time;
-    p.textContent = item.text;
+
+    if (showSpeakers && item.agent) {
+      const agentEl = document.createElement('span');
+      agentEl.className = 'lyric-agent';
+      agentEl.textContent = item.agentLabel || item.agent;
+      p.appendChild(agentEl);
+    }
+
+    const textEl = document.createElement('span');
+    textEl.className = 'lyric-text';
+    if (Array.isArray(item.words) && item.words.length >= 2) {
+      p.classList.add('has-word-sync');
+      item.words.forEach((word) => {
+        const span = document.createElement('span');
+        span.className = 'lyric-word';
+        span.dataset.time = word.time;
+        span.textContent = word.text;
+        textEl.appendChild(span);
+      });
+    } else {
+      textEl.textContent = item.text;
+    }
+    p.appendChild(textEl);
+
+    if (showTranslation && item.translation) {
+      const translationEl = document.createElement('span');
+      translationEl.className = 'lyric-translation';
+      if (item.translationLang) translationEl.lang = item.translationLang;
+      translationEl.textContent = item.translation;
+      p.appendChild(translationEl);
+    }
+    if (showTransliteration && item.transliteration) {
+      const translitEl = document.createElement('span');
+      translitEl.className = 'lyric-transliteration';
+      if (item.transliterationLang) translitEl.lang = item.transliterationLang;
+      translitEl.textContent = item.transliteration;
+      p.appendChild(translitEl);
+    }
+
     p.addEventListener('click', () => {
-      seekPlayerTo(item.time);
+      const offsetSec = (Number(state.lyrics.offsetMs) || 0) / 1000;
+      seekPlayerTo(item.time + offsetSec);
     });
     wrapper.appendChild(p);
   });
+  updateLyricsOffsetUI();
+  updateLyricsPreviewCard();
 }
 
 function renderPlainLyrics() {
   const wrapper = $('lyrics-lines-wrapper');
   if (!wrapper) return;
   wrapper.innerHTML = '';
+  applyLyricsSettings();
   const lines = state.lyrics.plain.split('\n');
   lines.forEach(line => {
     if (line.trim()) {
@@ -4671,59 +7053,228 @@ function renderPlainLyrics() {
       wrapper.appendChild(p);
     }
   });
+  updateLyricsPreviewCard();
 }
 
 function updateLyricsSync(currentTime) {
   if (!state.lyrics.synced.length) return;
 
+  // Positive offsetMs delays lyrics (shown later); negative shows them earlier.
+  const offsetSec = (Number(state.lyrics.offsetMs) || 0) / 1000;
+  const t = currentTime - offsetSec;
+
   let activeIdx = -1;
   for (let i = 0; i < state.lyrics.synced.length; i++) {
-    if (currentTime >= state.lyrics.synced[i].time) {
+    if (t >= state.lyrics.synced[i].time) {
       activeIdx = i;
     } else {
       break;
     }
   }
 
-  if (activeIdx !== state.lyrics.activeIndex && activeIdx !== -1) {
+  const lineChanged = activeIdx !== state.lyrics.activeIndex;
+  const activeLine = activeIdx >= 0 ? state.lyrics.synced[activeIdx] : null;
+  let activeWord = -1;
+  if (activeLine && Array.isArray(activeLine.words) && activeLine.words.length) {
+    for (let w = 0; w < activeLine.words.length; w++) {
+      if (t >= activeLine.words[w].time) {
+        activeWord = w;
+      } else {
+        break;
+      }
+    }
+  }
+  const wordChanged = activeWord !== state.lyrics.activeWordIndex;
+
+  if (lineChanged) {
     state.lyrics.activeIndex = activeIdx;
+    state.lyrics.activeWordIndex = activeWord;
+    updateLyricsInPlayerLine();
+    updateLyricsPreviewCard();
 
     // Update real-time mini lyrics in the right player column
     const miniCurrent = $('mini-lyrics-current');
     const miniNext = $('mini-lyrics-next');
-    if (miniCurrent && state.lyrics.synced[activeIdx]) {
-      miniCurrent.textContent = `"${state.lyrics.synced[activeIdx].text}"`;
-    }
-    if (miniNext) {
-      const nextLine = state.lyrics.synced[activeIdx + 1];
-      miniNext.textContent = nextLine ? `"${nextLine.text}"` : 'Direct Audio Stream';
+    if (activeLine) {
+      if (miniCurrent) miniCurrent.textContent = `"${activeLine.text}"`;
+      if (miniNext) {
+        const nextLine = state.lyrics.synced[activeIdx + 1];
+        miniNext.textContent = nextLine ? `"${nextLine.text}"` : 'Direct Audio Stream';
+      }
     }
 
     const overlay = $('lyrics-overlay');
     if (overlay && !overlay.classList.contains('hidden')) {
-      const lines = document.querySelectorAll('.lyric-line');
-      lines.forEach((line, idx) => {
-        if (idx === activeIdx) {
-          line.classList.add('active');
+      const lineEls = document.querySelectorAll('#lyrics-lines-wrapper .lyric-line');
+      lineEls.forEach((line, idx) => {
+        const isActive = idx === activeIdx;
+        line.classList.toggle('active', isActive);
+        if (isActive) {
           line.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
-        } else {
-          line.classList.remove('active');
         }
+      });
+    }
+  } else if (wordChanged) {
+    state.lyrics.activeWordIndex = activeWord;
+  } else {
+    return;
+  }
+
+  // Word-level (karaoke) highlighting for the active line only. Clear stale classes from
+  // earlier lines first (seeks/offsets can jump backwards, and the previous line's last
+  // word would otherwise keep the `.active` glow forever).
+  if (lineChanged) {
+    document.querySelectorAll('#lyrics-lines-wrapper .lyric-word').forEach((wordEl) => {
+      wordEl.classList.remove('active', 'sung');
+    });
+  } else if (wordChanged) {
+    document.querySelectorAll('#lyrics-lines-wrapper .lyric-word.active').forEach((wordEl) => {
+      wordEl.classList.remove('active');
+    });
+  }
+  if (activeLine && Array.isArray(activeLine.words) && activeLine.words.length) {
+    const lineEl = document.querySelector(`#lyrics-lines-wrapper .lyric-line[data-index="${activeIdx}"]`);
+    if (lineEl) {
+      const wordEls = lineEl.querySelectorAll('.lyric-word');
+      wordEls.forEach((wordEl, idx) => {
+        wordEl.classList.toggle('active', idx === activeWord);
+        wordEl.classList.toggle('sung', activeWord >= 0 && idx < activeWord);
       });
     }
   }
 }
 
+// Re-applies the current line/word highlight (e.g. right after the lyrics overlay opens,
+// since lines keep advancing while it is hidden).
+function refreshLyricsHighlight() {
+  if (!state.lyrics || !state.lyrics.synced.length) {
+    updateLyricsPreviewCard();
+    updateLyricsInPlayerLine();
+    return;
+  }
+  state.lyrics.activeIndex = -2;
+  state.lyrics.activeWordIndex = -2;
+  updateLyricsSync(getPlaybackPositionSeconds());
+}
+
+// Sets the effective timing offset for the song that is currently loaded.
+function setLyricsOffsetMs(value, opts = {}) {
+  const next = clampLyricsOffset(value);
+  state.lyrics.offsetMs = next;
+  if (opts.markOverride) state.lyrics.hasTrackOffsetOverride = true;
+  state.lyrics.activeIndex = -1;
+  state.lyrics.activeWordIndex = -1;
+  updateLyricsOffsetUI();
+  updateLyricsSync(getPlaybackPositionSeconds());
+  updateLyricsPreviewCard();
+}
+
+// Persists a per-song timing offset locally (instant re-use) and on the lyrics server.
+async function persistTrackLyricsOffset(nextValue) {
+  const track = state.currentTrack;
+  if (!track) return;
+  const next = clampLyricsOffset(nextValue);
+  const cleanTitle = cleanTitleForLyrics(track.title);
+  const cleanArtist = cleanTitleForLyrics(track.artist);
+  const key = state.lyrics.trackKey || `${cleanTitle.toLowerCase()}|${cleanArtist.toLowerCase()}`;
+  state.lyrics.trackKey = key;
+  state.lyrics.hasTrackOffsetOverride = true;
+  const map = loadLyricsOffsetMap();
+  map[key] = next;
+  saveLyricsOffsetMap(map);
+  updateLyricsOffsetUI();
+
+  try {
+    const res = await fetch(apiUrl('/api/lyrics/offset'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trackKey: key, title: cleanTitle, artist: cleanArtist, offsetMs: next })
+    });
+    if (!res.ok) return;
+    const saved = await res.json();
+    if (saved && Number.isFinite(Number(saved.offsetMs))) {
+      const serverOffset = clampLyricsOffset(saved.offsetMs);
+      const latestMap = loadLyricsOffsetMap();
+      latestMap[key] = serverOffset;
+      saveLyricsOffsetMap(latestMap);
+      if (serverOffset !== state.lyrics.offsetMs && state.lyrics.trackKey === key) {
+        state.lyrics.offsetMs = serverOffset;
+        state.lyrics.activeIndex = -1;
+        state.lyrics.activeWordIndex = -1;
+        updateLyricsOffsetUI();
+        updateLyricsSync(getPlaybackPositionSeconds());
+      }
+    }
+  } catch (e) {
+    console.debug('Lyrics offset sync warning:', e);
+  }
+}
+
+// Adjusts this track's timing offset by deltaMs (positive = lyrics later),
+// persists it locally for instant re-use and syncs it to the lyrics engine.
+async function adjustLyricsOffset(deltaMs) {
+  const current = clampLyricsOffset(state.lyrics.offsetMs);
+  const next = clampLyricsOffset(current + (Number(deltaMs) || 0));
+  setLyricsOffsetMs(next, { markOverride: true });
+  await persistTrackLyricsOffset(next);
+}
+
 // ============================================================================
 let desktopSearchAbort = null;
 
-function handleSearch(query, immediate = false) {
+function renderDesktopLinkError(linkUrl, err, rawQuery) {
+  const resultsList = $('search-results-list');
+  if (!resultsList) return;
+  const isHttp = !!(err && err.isHttpStatus && err.status >= 400 && err.status < 500);
+  const message = isHttp
+    ? ((err && (err.userMessage || err.message)) || "We couldn't read that link.")
+    : "We couldn't reach the link service right now. Check your connection and try again.";
+  const seed = linkTextFallbackQuery(rawQuery || linkUrl);
+  resultsList.innerHTML = '';
+  const card = document.createElement('div');
+  card.className = 'sb-link-error-card';
+  card.innerHTML = `
+    <div class="sb-link-error-head">
+      <span class="sb-link-error-icon" aria-hidden="true">!</span>
+      <div>
+        <div class="sb-link-error-title">Couldn't open that link</div>
+        <div class="sb-link-error-url">${escapeHTML(linkUrl)}</div>
+      </div>
+    </div>
+    <p class="sb-link-error-text">${escapeHTML(message)}</p>
+    <div class="sb-link-error-actions">
+      <button type="button" class="sb-ghost-btn" data-link-error-action="retry">Try again</button>
+      <button type="button" class="sb-ghost-btn" data-link-error-action="text">Search as text</button>
+    </div>
+  `;
+  resultsList.appendChild(card);
+  card.querySelector('[data-link-error-action="retry"]')?.addEventListener('click', () => {
+    handleSearch(rawQuery || linkUrl, true);
+  });
+  card.querySelector('[data-link-error-action="text"]')?.addEventListener('click', () => {
+    const searchInput = $('search-input');
+    if (!seed) {
+      if (searchInput) {
+        searchInput.value = rawQuery || linkUrl;
+        searchInput.focus();
+        try { searchInput.select(); } catch (e) { /* ignore */ }
+      }
+      showToastNotification('Edit the search text and press Enter');
+      return;
+    }
+    if (searchInput) searchInput.value = seed;
+    handleSearch(seed, true, { forceText: true });
+  });
+}
+
+function handleSearch(query, immediate = false, options = {}) {
   if (!query || !query.trim()) {
     clearTimeout(state.searchDebounceTimer);
     if (desktopSearchAbort) {
       desktopSearchAbort.abort();
       desktopSearchAbort = null;
     }
+    state.lastSearchLink = null;
     $('search-loading')?.classList.add('hidden');
     $('search-results-list')?.classList.remove('is-searching');
     switchView('home');
@@ -4731,6 +7282,8 @@ function handleSearch(query, immediate = false) {
   }
 
   const cleanQuery = query.trim();
+  const forceText = !!options.forceText;
+  const linkUrl = forceText ? null : extractMusicUrl(cleanQuery);
   switchView('search');
   $('btn-mq-podcasts')?.classList.toggle('active', cleanQuery === 'Popular Podcasts 2024');
 
@@ -4743,24 +7296,38 @@ function handleSearch(query, immediate = false) {
   const loading = $('search-loading');
   const resultsList = $('search-results-list');
   const titleEl = $('search-view-title');
-  if (titleEl) titleEl.textContent = `Search Results: "${cleanQuery}"`;
+  state.lastSearchLink = null;
+  if (titleEl) titleEl.textContent = linkUrl ? 'Shared Track' : `Search Results: "${cleanQuery}"`;
 
   clearTimeout(state.searchDebounceTimer);
 
-  // Built-in catalog matches paint instantly on the search view; fresh rows from
-  // the current query replace them once the server answers.
-  const previewLocal = searchFallbackCatalog(cleanQuery, 20);
-  const previewCached = previewLocal.length ? [] : getCachedSearchResults(cleanQuery);
-  const previewTracks = previewLocal.length ? previewLocal : previewCached;
-  if (resultsList && previewTracks.length > 0) {
-    state.lastSearchResults = previewTracks;
-    renderSearchResults(previewTracks);
-    resultsList.classList.add('is-searching');
-    if (loading) loading.classList.add('hidden');
-  } else {
+  if (linkUrl) {
+    if (resultsList) {
+      resultsList.classList.remove('is-searching');
+      resultsList.innerHTML = '';
+    }
+    const loadingLabel = loading?.querySelector('span');
+    if (loadingLabel) loadingLabel.textContent = 'Resolving shared link...';
     if (loading) loading.classList.remove('hidden');
-    // Keep previous rows visible (dimmed) rather than flashing an empty view.
-    if (resultsList && resultsList.children.length > 0) resultsList.classList.add('is-searching');
+  } else {
+    const loadingLabel = loading?.querySelector('span');
+    if (loadingLabel) loadingLabel.textContent = 'Streaming high-fidelity tracks from CDN...';
+    // Built-in catalog matches paint instantly on the search view; fresh rows from
+    // the current query replace them once the server answers.
+    const previewLocal = searchFallbackCatalog(cleanQuery, 20);
+    const previewCached = previewLocal.length ? [] : getCachedSearchResults(cleanQuery);
+    const previewTracks = previewLocal.length ? previewLocal : previewCached;
+    if (resultsList && previewTracks.length > 0) {
+      state.lastSearchResults = previewTracks;
+      renderSearchResults(previewTracks, { rememberQuery: cleanQuery });
+      resultsList.classList.add('is-searching');
+      if (loading) loading.classList.add('hidden');
+    } else {
+      if (loading) loading.classList.remove('hidden');
+      // Keep previous rows visible (dimmed) rather than flashing an empty view.
+      if (resultsList && resultsList.children.length > 0) resultsList.classList.add('is-searching');
+      else if (resultsList) resultsList.innerHTML = '';
+    }
   }
 
   const performSearch = async () => {
@@ -4770,6 +7337,7 @@ function handleSearch(query, immediate = false) {
     desktopSearchAbort = new AbortController();
 
     const activeController = desktopSearchAbort;
+    const isCurrent = () => !activeController.signal.aborted;
     const requestSearch = async (timeoutMs) => {
       const res = await fetchWithTimeout(
         apiUrl(`/api/search?q=${encodeURIComponent(cleanQuery)}&limit=20`),
@@ -4788,19 +7356,93 @@ function handleSearch(query, immediate = false) {
         : [];
     };
 
+    if (linkUrl) {
+      const requestResolve = (timeoutMs) => requestLinkResolve(linkUrl, activeController.signal, timeoutMs);
+      let resolved = null;
+      try {
+        try {
+          resolved = await requestResolve(12000);
+        } catch (firstErr) {
+          if (!isCurrent() || (firstErr && firstErr.name === 'AbortError')) return;
+          if (firstErr && firstErr.isHttpStatus && firstErr.status < 500) throw firstErr;
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          if (!isCurrent()) return;
+          try {
+            resolved = await requestResolve(9000);
+          } catch (secondErr) {
+            if (!isCurrent() || (secondErr && secondErr.name === 'AbortError')) return;
+            if (switchToHostedBackendIfNeeded()) {
+              resolved = await requestResolve(10000);
+            } else {
+              throw secondErr;
+            }
+          }
+        }
+      } catch (err) {
+        if ((err && err.name === 'AbortError') || !isCurrent()) return;
+        if (loading) loading.classList.add('hidden');
+        resultsList?.classList.remove('is-searching');
+        state.lastSearchLink = null;
+        state.lastSearchResults = [];
+        renderDesktopLinkError(linkUrl, err, cleanQuery);
+        return;
+      }
+      if (!isCurrent()) return;
+
+      const directTrack = (resolved.platform === 'youtube' && resolved.track && resolved.track.id) ? resolved.track : null;
+      const relatedQuery = String(resolved.query || '').trim();
+      let related = [];
+      if (relatedQuery) {
+        try {
+          const res = await fetchWithTimeout(
+            apiUrl(`/api/search?q=${encodeURIComponent(relatedQuery)}&limit=16`),
+            { signal: activeController.signal },
+            10000
+          );
+          if (res.ok) {
+            const data = await res.json();
+            related = Array.isArray(data)
+              ? data.filter((t) => t && typeof t === 'object' && !Array.isArray(t) && t.id)
+              : [];
+            if (related.length) saveCachedSearchResults(relatedQuery, related);
+          }
+        } catch (relErr) {
+          if (relErr && relErr.name === 'AbortError') return;
+        }
+      }
+      if (!isCurrent()) return;
+      if (loading) loading.classList.add('hidden');
+      resultsList?.classList.remove('is-searching');
+      const linkResult = { resolved, related, directTrack, query: relatedQuery };
+      state.lastSearchLink = linkResult;
+      const seen = new Set();
+      if (directTrack && directTrack.id) seen.add(String(directTrack.id));
+      const list = [];
+      related.forEach((t) => {
+        const id = String(t.id);
+        if (seen.has(id)) return;
+        seen.add(id);
+        list.push(t);
+      });
+      state.lastSearchResults = list;
+      if (titleEl) titleEl.textContent = relatedQuery ? `Shared Track: "${resolved.title || relatedQuery}"` : 'Shared Track';
+      renderSearchResults(list, { linkResult, rememberQuery: relatedQuery });
+      return;
+    }
+
     try {
       let tracks;
       try {
         tracks = await requestSearch(12000);
       } catch (firstErr) {
-        if (activeController.signal.aborted || (firstErr && firstErr.name === 'AbortError')) return;
+        if (!isCurrent() || (firstErr && firstErr.name === 'AbortError')) return;
         if (firstErr && firstErr.isHttpStatus && firstErr.status < 500) throw firstErr;
         await new Promise((resolve) => setTimeout(resolve, 500));
-        if (activeController.signal.aborted) return;
+        if (!isCurrent()) return;
         try {
           tracks = await requestSearch(8000);
         } catch (secondErr) {
-          if (activeController.signal.aborted || (secondErr && secondErr.name === 'AbortError')) return;
+          if (!isCurrent() || (secondErr && secondErr.name === 'AbortError')) return;
           if (switchToHostedBackendIfNeeded()) {
             tracks = await requestSearch(10000);
           } else {
@@ -4808,13 +7450,14 @@ function handleSearch(query, immediate = false) {
           }
         }
       }
-      if (activeController.signal.aborted) return;
+      if (!isCurrent()) return;
       if (loading) loading.classList.add('hidden');
       resultsList?.classList.remove('is-searching');
+      state.lastSearchLink = null;
       if (tracks.length > 0) {
         state.lastSearchResults = tracks;
         saveCachedSearchResults(cleanQuery, tracks);
-        renderSearchResults(tracks);
+        renderSearchResults(tracks, { rememberQuery: cleanQuery });
         return;
       }
       // Server returned nothing: fall back to built-in matches before saying "no results".
@@ -4822,12 +7465,13 @@ function handleSearch(query, immediate = false) {
       const cachedNow = localNow.length ? [] : getCachedSearchResults(cleanQuery);
       const fallback = localNow.length ? localNow : cachedNow;
       state.lastSearchResults = fallback;
-      renderSearchResults(fallback);
+      renderSearchResults(fallback, { rememberQuery: cleanQuery });
     } catch (err) {
       if (err && err.name === 'AbortError') return;
-      if (activeController.signal.aborted) return;
+      if (!isCurrent()) return;
       if (loading) loading.classList.add('hidden');
       resultsList?.classList.remove('is-searching');
+      state.lastSearchLink = null;
       const localNow = searchFallbackCatalog(cleanQuery, 20);
       const cachedNow = localNow.length ? [] : getCachedSearchResults(cleanQuery);
       const offlineTracks = localNow.length ? localNow : cachedNow;
@@ -4871,12 +7515,15 @@ function handleSearch(query, immediate = false) {
   }
 }
 
-function renderSearchResults(tracks) {
+function renderSearchResults(tracks, options = {}) {
   const container = $('search-results-list');
   if (!container) return;
   container.innerHTML = '';
 
-  let list = tracks || [];
+  const linkResult = options.linkResult !== undefined ? options.linkResult : state.lastSearchLink;
+  let list = Array.isArray(tracks)
+    ? tracks.filter((t) => t && typeof t === 'object' && !Array.isArray(t))
+    : [];
   const filter = state.activeSearchFilter || 'all';
   const currentQuery = $('search-input')?.value?.toLowerCase()?.trim() || '';
 
@@ -4892,12 +7539,103 @@ function renderSearchResults(tracks) {
     }
   }
 
+  const typedRemember = () => {
+    const typed = $('search-input')?.value?.trim() || '';
+    return extractMusicUrl(typed) ? '' : typed;
+  };
+
+  if (linkResult && linkResult.resolved) {
+    const resolved = linkResult.resolved;
+    const directTrack = linkResult.directTrack || ((resolved.platform === 'youtube' && resolved.track && resolved.track.id) ? resolved.track : null);
+    const directId = directTrack && directTrack.id ? String(directTrack.id) : '';
+    const relatedRemember = linkResult.query || '';
+
+    container.appendChild(createLinkResultCard(resolved, {
+      fromMobile: false,
+      rememberQuery: relatedRemember,
+      cardClickPlays: !!directTrack
+    }));
+
+    const seen = new Set();
+    if (directId) seen.add(directId);
+    const relatedList = [];
+    (linkResult.related || []).forEach((t) => {
+      if (!t || typeof t !== 'object' || !t.id) return;
+      const id = String(t.id);
+      if (seen.has(id)) return;
+      seen.add(id);
+      relatedList.push(t);
+    });
+
+    if (directId) {
+      if (relatedList.length > 0) {
+        const labelEl = document.createElement('div');
+        labelEl.className = 'sb-section-label';
+        labelEl.textContent = 'More like this';
+        container.appendChild(labelEl);
+        relatedList.forEach((track, index) => container.appendChild(createTrackRow(track, index + 1)));
+      }
+      return;
+    }
+
+    if (filter !== 'all' && list.length > 0) {
+      list.forEach((track, index) => container.appendChild(createTrackRow(track, index + 1)));
+      return;
+    }
+
+    if (relatedList.length === 0) {
+      const nomatch = document.createElement('div');
+      nomatch.className = 'sb-link-nomatch';
+      nomatch.innerHTML = `
+        <p class="sb-link-nomatch-title">No match for "${escapeHTML(resolved.title || 'this link')}" in SongBuddy yet.</p>
+        <p class="sb-search-empty-text">Try searching by song title or artist instead.</p>
+      `;
+      container.appendChild(nomatch);
+      return;
+    }
+
+    const labelEl = document.createElement('div');
+    labelEl.className = 'sb-section-label';
+    labelEl.textContent = 'Best match on SongBuddy';
+    container.appendChild(labelEl);
+    container.appendChild(createTopResultCard(relatedList[0], {
+      fromMobile: false,
+      eyebrow: 'Best match',
+      rememberQuery: relatedRemember
+    }));
+    if (relatedList.length > 1) {
+      const moreLabel = document.createElement('div');
+      moreLabel.className = 'sb-section-label';
+      moreLabel.textContent = 'More songs';
+      container.appendChild(moreLabel);
+      relatedList.slice(1).forEach((track, index) => container.appendChild(createTrackRow(track, index + 1)));
+    }
+    return;
+  }
+
   if (!list.length) {
     container.innerHTML = `<p style="color:var(--text-muted); padding:20px;">No matching tracks found.</p>`;
     return;
   }
 
-  list.forEach((track, index) => {
+  const rememberQuery = options.rememberQuery !== undefined ? options.rememberQuery : typedRemember();
+  const showTop = filter === 'all';
+  let rest = list;
+  if (showTop) {
+    container.appendChild(createTopResultCard(list[0], {
+      fromMobile: false,
+      eyebrow: 'Top result',
+      rememberQuery: rememberQuery || undefined
+    }));
+    rest = list.slice(1);
+    if (rest.length > 0) {
+      const labelEl = document.createElement('div');
+      labelEl.className = 'sb-section-label';
+      labelEl.textContent = 'More songs';
+      container.appendChild(labelEl);
+    }
+  }
+  rest.forEach((track, index) => {
     const row = createTrackRow(track, index + 1);
     container.appendChild(row);
   });
@@ -4920,21 +7658,23 @@ const GUEST_POPOVER_AVATAR = GUEST_AVATAR_SRC;
 
 function updateDockPopoverUser() {
   const user = state.user;
+  const identity = getProfileIdentity();
   const nameEl = $('dock-popover-name');
   const avatarEl = $('dock-popover-avatar');
   const badgeEl = $('dock-popover-badge');
   const accountLabel = $('dock-action-account-label');
   if (user) {
-    if (nameEl) nameEl.textContent = user.name || 'Listener';
-    setAvatarImage(avatarEl, user.avatar || GUEST_POPOVER_AVATAR);
+    if (nameEl) nameEl.textContent = identity.displayName || user.name || 'Listener';
+    setAvatarImage(avatarEl, identity.photo || user.avatar || GUEST_POPOVER_AVATAR);
     if (badgeEl) badgeEl.textContent = user.plan || 'Cloud Synced';
     if (accountLabel) accountLabel.textContent = 'Account / Switch';
   } else {
-    if (nameEl) nameEl.textContent = 'Guest Listener';
-    setAvatarImage(avatarEl, GUEST_POPOVER_AVATAR);
+    if (nameEl) nameEl.textContent = identity.displayName || 'Guest Listener';
+    setAvatarImage(avatarEl, identity.photo || GUEST_POPOVER_AVATAR);
     if (badgeEl) badgeEl.textContent = 'Local Only';
     if (accountLabel) accountLabel.textContent = 'Sign In / Cloud Sync';
   }
+  syncSettingsHubDynamic();
 }
 
 function toggleDockUserPopover(forceClose = false) {
@@ -5169,6 +7909,7 @@ function renderLikedTracks() {
     const row = createTrackRow(track, index + 1);
     list.appendChild(row);
   });
+  syncSettingsHubDynamic();
 }
 
 function renderLibraryHistory() {
@@ -6569,22 +9310,29 @@ function stopBackgroundAudioSession() {
 
 // Screen Wake Lock Controller
 let wakeLockSentinel = null;
+function shouldHoldWakeLock() {
+  return Boolean(
+    state.keepScreenAwake
+    || state.cinemaMode
+    || (lyricsUiSettings && lyricsUiSettings.keep_screen_on && state.lyrics.isOpen)
+  );
+}
 async function requestScreenWakeLock() {
-  if ('wakeLock' in navigator && (state.keepScreenAwake || state.cinemaMode)) {
-    try {
-      wakeLockSentinel = await navigator.wakeLock.request('screen');
-      console.log('[SongBuddy] Screen Wake Lock active');
-      wakeLockSentinel.addEventListener('release', () => {
-        wakeLockSentinel = null;
-      });
-    } catch (err) {
-      console.warn('[SongBuddy] Wake lock error:', err);
-    }
+  if (!('wakeLock' in navigator) || !shouldHoldWakeLock() || wakeLockSentinel) return;
+  try {
+    const sentinel = await navigator.wakeLock.request('screen');
+    wakeLockSentinel = sentinel;
+    console.log('[SongBuddy] Screen Wake Lock active');
+    sentinel.addEventListener('release', () => {
+      if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+    });
+  } catch (err) {
+    console.warn('[SongBuddy] Wake lock error:', err);
   }
 }
 
 function releaseScreenWakeLock() {
-  if (wakeLockSentinel && !state.keepScreenAwake && !state.cinemaMode) {
+  if (wakeLockSentinel && !shouldHoldWakeLock()) {
     try { wakeLockSentinel.release(); } catch (e) { console.debug('WakeLock release error:', e); }
     wakeLockSentinel = null;
   }
@@ -6616,6 +9364,7 @@ function updateScreenOffUI() {
   if (label) {
     label.textContent = `Screen-Off Audio: ${state.screenOffPlayback ? 'ON' : 'OFF'}`;
   }
+  syncSettingsHubDynamic();
 }
 
 function setupMediaSession() {
@@ -6696,7 +9445,7 @@ function setupAudioListeners() {
   if (!audio) return;
 
   audio.addEventListener('timeupdate', () => {
-    if (!isYTActive) {
+    if (!isYTActive && audioMatchesTrack(state.currentTrack)) {
       updateProgressUI(audio.currentTime, audio.duration);
     }
   });
@@ -6710,39 +9459,44 @@ function setupAudioListeners() {
   });
 
   audio.addEventListener('ended', () => {
-    if (!isYTActive) {
-      flushListeningStats();
-      if (state.isRepeat) {
-        resetListeningPlaySession();
-        audio.currentTime = 0;
-        audio.play();
-      } else {
-        playNextTrack(false);
-      }
+    if (isYTActive) return;
+    if (!audioMatchesTrack(state.currentTrack)) return;
+    flushListeningStats();
+    if (consumeEndOfTrackSleepTimer()) return;
+    if (state.isRepeat) {
+      resetListeningPlaySession();
+      audio.currentTime = 0;
+      audio.play();
+    } else {
+      playNextTrack(false);
     }
   });
 
   audio.addEventListener('play', () => {
-    if (isYTActive) return;
+    if (isYTActive || transportSwitching) return;
     // Ignore stale events from a superseded source (track changed / stopped).
     if (!audio.dataset.trackId || !state.currentTrack || audio.dataset.trackId !== String(state.currentTrack.id || '')) return;
     state.isPlaying = true;
     markListeningPlaybackStart();
     updatePlayPauseIcons(true);
+    startYTProgressTracker();
   });
   audio.addEventListener('playing', () => {
-    if (isYTActive) return;
+    if (isYTActive || transportSwitching) return;
     if (!audio.dataset.trackId || !state.currentTrack || audio.dataset.trackId !== String(state.currentTrack.id || '')) return;
     state.isPlaying = true;
     markListeningPlaybackStart();
     resetPlaybackFailures();
     updatePlayPauseIcons(true);
+    startYTProgressTracker();
   });
   audio.addEventListener('pause', () => {
-    if (!isYTActive) flushListeningStats();
-    if (!isYTActive && !transportSwitching && audio.paused) {
+    if (isYTActive) return;
+    flushListeningStats();
+    if (!transportSwitching && audio.paused) {
       state.isPlaying = false;
       updatePlayPauseIcons(false);
+      stopYTProgressTracker();
     }
     saveNowPlayingToStorage();
   });
@@ -6753,33 +9507,36 @@ function setupAudioListeners() {
       saveRadioQueueToStorage();
     }
   });
+  audio.addEventListener('seeked', () => {
+    // A completed seek (scrubber, lyric tap, offset change) restarts the stall clock
+    // so seeking back to a position at/below the old base time never counts as a stall.
+    if (isYTActive || !streamFallbackActive || !state.isPlaying || transportSwitching) return;
+    if (!streamStartWatchdog || !state.currentTrack || !audioMatchesTrack(state.currentTrack)) return;
+    armStreamWatchdog(state.currentTrack, playTrackSeq);
+  });
   audio.addEventListener('error', () => {
-    if (isYTActive) return;
+    // Loads we started ourselves are handled by playViaAudioStream's catch block;
+    // a cleared src or an inactive engine must never trigger fallback logic.
+    if (isYTActive || transportSwitching) return;
     // Paused or stopped by the user: a late load error must not auto-skip or
     // restart playback behind their back.
-    if (!state.isPlaying) return;
-    if (streamFallbackActive) {
-      // The backend stream was a deliberate choice; booting back to the frame
-      // that already failed would just loop between two dead transports.
-      // Skip to the next track (capped) so one dead video never stalls playback.
-      console.warn('[Stream] Backend stream failed for this track.', audio.error && audio.error.code);
-      updatePlayPauseIcons(false);
-      state.isPlaying = false;
-      scheduleAutoSkipAfterFailure();
-      return;
-    }
-    if (state.currentTrack && state.currentTrack.id && ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
-      console.info('[Failover] Native stream unavailable; seamlessly switching to YouTube player engine.');
-      isYTActive = true;
-      ytPlayer.loadVideoById(state.currentTrack.id);
-      ytPlayer.playVideo();
-      updatePlayPauseIcons(true);
-      startYTProgressTracker();
-      return;
-    }
-    updatePlayPauseIcons(false);
-    state.isPlaying = false;
-    scheduleAutoSkipAfterFailure();
+    if (!state.isPlaying || !streamFallbackActive) return;
+    const track = state.currentTrack;
+    if (!track || !track.id || !audio.dataset.trackId || audio.dataset.trackId !== String(track.id)) return;
+    const mediaErr = audio.error || null;
+    const mediaMessage = mediaErr && mediaErr.message ? String(mediaErr.message) : '';
+    console.warn('[Stream] Audio stream failed mid-playback.', mediaErr && mediaErr.code, activeStreamTransport || 'backend');
+    const resumePos = Number.isFinite(audio.currentTime) && audio.currentTime > 0.5 ? audio.currentTime : 0;
+    handleStreamFailure(track, resumePos, {
+      requestId: playTrackSeq,
+      attempt: activeStreamAttempt,
+      transport: activeStreamTransport,
+      directRetried: activeStreamDirectRetried,
+      secondaryStage: activeStreamSecondaryStage,
+      mediaErrorCode: mediaErr ? mediaErr.code : null,
+      error: mediaMessage || null,
+      reason: mediaMessage ? `MEDIA_ELEMENT_ERROR: ${mediaMessage}` : 'MEDIA_ELEMENT_ERROR'
+    });
   });
 }
 
@@ -7480,14 +10237,44 @@ function setupEventListeners() {
   const overlay = $('lyrics-overlay');
   function openLyrics() {
     if (!overlay) return;
+    // Phones: lyrics live as the third page of the swipeable player surface.
+    if (isMobileTabLayout() && typeof setMobilePlayerPage === 'function') {
+      showMobileNowPlayingTab();
+      setLyricsTab('read');
+      setMobilePlayerPage('lyrics');
+      return;
+    }
     openAccessibleModal(overlay, $('btn-close-lyrics-overlay'));
     state.lyrics.isOpen = true;
+    const track = state.currentTrack;
+    if (track) {
+      const art = $('lyrics-preview-art');
+      if (art) {
+        art.alt = `${track.title || 'Track'} cover`;
+        setSafeCoverArt(art, track);
+      }
+      // Restored or otherwise un-hydrated tracks load their lyrics on demand
+      // the first time the lyrics view is opened.
+      if (!state.lyrics.trackKey && !state.lyrics.synced.length && !state.lyrics.plain) {
+        fetchLyrics(track);
+      }
+    }
+    setLyricsTab('read');
+    refreshLyricsHighlight();
+    updateLyricsInPlayerLine();
+    if (lyricsUiSettings && lyricsUiSettings.keep_screen_on) requestScreenWakeLock();
     updateDockActive('dock-btn-music');
   }
   function closeLyrics() {
     if (!overlay) return;
+    // Embedded in the mobile pager: "close" returns to Now playing.
+    if (overlay.classList.contains('sb-mp-embedded')) {
+      setMobilePlayerPage('now');
+      return;
+    }
     closeAccessibleModal(overlay);
     state.lyrics.isOpen = false;
+    releaseScreenWakeLock();
     if (state.activeView === 'home') {
       updateDockActive('dock-btn-home');
     } else {
@@ -7518,7 +10305,7 @@ function setupEventListeners() {
   });
   $('btn-neu-more')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    toggleDockUserPopover();
+    openPlayerOptionsSheet(e.currentTarget);
   });
   $('nav-queue')?.addEventListener('click', () => openQueueDrawer());
   $('btn-close-queue')?.addEventListener('click', () => closeQueueDrawer());
@@ -7651,6 +10438,11 @@ function setupEventListeners() {
   // Mobile Search Drawer Event Listeners
   $('btn-close-mobile-search')?.addEventListener('click', closeMobileSearch);
   $('mobile-search-backdrop')?.addEventListener('click', closeMobileSearch);
+  $('mobile-search-recents-clear')?.addEventListener('click', () => {
+    saveRecentSearches([]);
+    renderRecentSearches();
+    syncRecentsVisibility();
+  });
   $('mobile-search-clear')?.addEventListener('click', () => {
     clearTimeout(mobileSearchDebounce);
     const input = $('mobile-search-input');
@@ -7659,6 +10451,7 @@ function setupEventListeners() {
       input.focus();
     }
     updateMobileSearchClearButton(false);
+    syncRecentsVisibility();
     document.querySelectorAll('.mobile-tag').forEach(t => t.classList.toggle('active', t.dataset.query === 'Trending'));
     searchMobileMusic('');
   });
@@ -7672,12 +10465,71 @@ function setupEventListeners() {
     if (clean && clean === lastMobileSearchFire.q && now - lastMobileSearchFire.at < 1200) return;
     lastMobileSearchFire = { q: clean, at: now };
     clearTimeout(mobileSearchDebounce);
+    if (clean && !extractMusicUrl(clean)) rememberRecentSearch(clean);
     searchMobileMusic(value);
   };
+
+  // Paste button: reads the clipboard, fills the pill input and runs the search
+  // (an extracted link goes through the link resolver, anything else is text).
+  // The Android shell exposes window.songBuddyClipboard because WebView denies
+  // navigator.clipboard.readText(); browsers use the async Clipboard API.
+  const readClipboardText = async () => {
+    const nativeBridge = window.songBuddyClipboard;
+    if (nativeBridge && typeof nativeBridge.readText === 'function') {
+      return String(nativeBridge.readText() || '');
+    }
+    const clipboard = navigator.clipboard;
+    if (!clipboard || typeof clipboard.readText !== 'function') {
+      const err = new Error('clipboard unavailable');
+      err.unavailable = true;
+      throw err;
+    }
+    return clipboard.readText();
+  };
+  $('mobile-search-paste-btn')?.addEventListener('click', async () => {
+    const btn = $('mobile-search-paste-btn');
+    if (!mobileSearchInput) return;
+    btn?.classList.add('is-busy');
+    let clip = '';
+    let readState = 'ok';
+    try {
+      clip = await readClipboardText();
+    } catch (e) {
+      readState = (e && e.unavailable) ? 'unavailable' : 'denied';
+    } finally {
+      btn?.classList.remove('is-busy');
+    }
+    if (readState === 'unavailable') {
+      showToastNotification('Paste is unavailable here — long-press the search box to paste.');
+      mobileSearchInput.focus();
+      return;
+    }
+    if (readState === 'denied') {
+      showToastNotification('Clipboard is blocked here — long-press the search box to paste.');
+      mobileSearchInput.focus();
+      return;
+    }
+    const text = String(clip || '').trim();
+    if (!text) {
+      showToastNotification('Nothing to paste — copy a link or song name first.');
+      mobileSearchInput.focus();
+      return;
+    }
+    const pasted = text.length > 600 ? text.slice(0, 600) : text;
+    mobileSearchInput.value = pasted;
+    updateMobileSearchClearButton(true);
+    syncRecentsVisibility();
+    document.querySelectorAll('.mobile-tag').forEach(t => t.classList.remove('active'));
+    clearTimeout(mobileSearchDebounce);
+    lastMobileSearchFire = { q: '', at: 0 };
+    searchMobileMusic(pasted);
+    mobileSearchInput.blur();
+  });
 
   mobileSearchInput?.addEventListener('input', (e) => {
     const q = e.target.value;
     updateMobileSearchClearButton(!!q.trim());
+    syncRecentsVisibility();
     document.querySelectorAll('.mobile-tag').forEach(t => t.classList.remove('active'));
     previewMobileSearch(q);
     clearTimeout(mobileSearchDebounce);
@@ -7701,6 +10553,7 @@ function setupEventListeners() {
   });
   mobileSearchInput?.addEventListener('compositionend', (e) => {
     updateMobileSearchClearButton(!!String(e.target.value || '').trim());
+    syncRecentsVisibility();
   });
   mobileSearchInput?.addEventListener('focus', () => {
     document.body.classList.add('search-input-focused');
@@ -7716,8 +10569,11 @@ function setupEventListeners() {
       tag.classList.add('active');
       const q = tag.dataset.query || tag.textContent.replace(/[^\w\s-]/g, '').trim();
       const input = $('mobile-search-input');
-      if (input) input.value = (q === 'Trending') ? '' : q;
-      searchMobileMusic((q === 'Trending') ? '' : q);
+      const value = (q === 'Trending') ? '' : q;
+      if (input) input.value = value;
+      if (value) rememberRecentSearch(value);
+      syncRecentsVisibility();
+      searchMobileMusic(value);
       input?.blur();
     });
   });
@@ -7782,6 +10638,10 @@ function setupEventListeners() {
           requestScreenWakeLock();
         }
       }
+      // "Keep screen on while viewing lyrics" also applies while paused in the lyrics view.
+      if (lyricsUiSettings && lyricsUiSettings.keep_screen_on && state.lyrics.isOpen) {
+        requestScreenWakeLock();
+      }
       // User may have granted notification permission in system settings while away.
       if (nativePlaybackStarted) refreshNativeNotificationIfGranted();
     }
@@ -7839,6 +10699,96 @@ function setupEventListeners() {
   $('player-mini-lyrics')?.addEventListener('click', openLyrics);
   $('btn-close-lyrics-overlay')?.addEventListener('click', closeLyrics);
   $('lyrics-overlay-backdrop')?.addEventListener('click', closeLyrics);
+  $('btn-lyrics-offset-minus')?.addEventListener('click', () => adjustLyricsOffset(-250));
+  $('btn-lyrics-offset-plus')?.addEventListener('click', () => adjustLyricsOffset(250));
+  $('btn-lyrics-offset-reset')?.addEventListener('click', () => {
+    const current = clampLyricsOffset(state.lyrics.offsetMs);
+    if (current !== 0) adjustLyricsOffset(-current);
+  });
+
+  // Lyrics settings surface (Reading / Sources tabs)
+  document.querySelectorAll('#lyrics-overlay .lyrics-tab').forEach((btn) => {
+    btn.addEventListener('click', () => setLyricsTab(btn.dataset.lyricsTab));
+  });
+  $('btn-lyrics-settings-shortcut')?.addEventListener('click', () => setLyricsTab('reading'));
+  $('mobile-mini-lyric')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openLyrics();
+  });
+  $('player-current-lyric')?.addEventListener('click', openLyrics);
+
+  const fontScaleSlider = $('lyrics-font-scale-slider');
+  fontScaleSlider?.addEventListener('input', () => {
+    const val = Math.max(70, Math.min(200, Math.round(Number(fontScaleSlider.value) || 100)));
+    lyricsUiSettings = normalizeLyricsSettings(Object.assign({}, lyricsUiSettings, { font_scale: val }));
+    applyLyricsSettings({ font_scale: val });
+  });
+  fontScaleSlider?.addEventListener('change', () => {
+    const val = Math.max(70, Math.min(200, Math.round(Number(fontScaleSlider.value) || 100)));
+    saveLyricsSettingsPatch({ font_scale: val }, { silent: true });
+  });
+  $('btn-lyrics-font-reset')?.addEventListener('click', () => {
+    saveLyricsSettingsPatch({ font_scale: 100 }, { silent: true });
+  });
+
+  $('toggle-lyrics-keep-screen')?.addEventListener('click', () => {
+    saveLyricsSettingsPatch({ keep_screen_on: !lyricsUiSettings.keep_screen_on });
+  });
+  $('toggle-lyrics-line-in-player')?.addEventListener('click', () => {
+    saveLyricsSettingsPatch({ line_in_player: !lyricsUiSettings.line_in_player });
+  });
+  $('toggle-lyrics-multi-person')?.addEventListener('click', () => {
+    saveLyricsSettingsPatch({ multi_person: !lyricsUiSettings.multi_person });
+  });
+  $('toggle-lyrics-show-translation')?.addEventListener('click', () => {
+    saveLyricsSettingsPatch({ show_translation: !lyricsUiSettings.show_translation });
+  });
+  $('toggle-lyrics-show-transliteration')?.addEventListener('click', () => {
+    saveLyricsSettingsPatch({ show_transliteration: !lyricsUiSettings.show_transliteration });
+  });
+  $('toggle-lyrics-best-timing')?.addEventListener('click', () => {
+    const nextMode = lyricsUiSettings.timing_mode === 'provider_order' ? 'best_timing' : 'provider_order';
+    saveLyricsSettingsPatch({ timing_mode: nextMode });
+  });
+
+  const lyricsTimingSlider = $('lyrics-timing-slider');
+  lyricsTimingSlider?.addEventListener('input', () => {
+    setLyricsOffsetMs(Number(lyricsTimingSlider.value) || 0, { markOverride: true });
+  });
+  lyricsTimingSlider?.addEventListener('change', () => {
+    const next = Number(lyricsTimingSlider.value) || 0;
+    setLyricsOffsetMs(next, { markOverride: true });
+    if (state.currentTrack) persistTrackLyricsOffset(next);
+  });
+  $('btn-lyrics-timing-reset')?.addEventListener('click', () => {
+    setLyricsOffsetMs(0, { markOverride: Boolean(state.lyrics.trackKey) });
+    if (state.currentTrack) persistTrackLyricsOffset(0);
+  });
+
+  const lyricsGlobalSlider = $('lyrics-global-offset-slider');
+  lyricsGlobalSlider?.addEventListener('input', () => {
+    const val = clampLyricsOffset(lyricsGlobalSlider.value);
+    lyricsUiSettings = normalizeLyricsSettings(Object.assign({}, lyricsUiSettings, { global_offset_ms: val }));
+    applyLyricsSettings({ global_offset_ms: val });
+  });
+  lyricsGlobalSlider?.addEventListener('change', () => {
+    saveLyricsSettingsPatch({ global_offset_ms: clampLyricsOffset(lyricsGlobalSlider.value) }, { silent: true });
+  });
+  $('btn-lyrics-global-offset-reset')?.addEventListener('click', () => {
+    saveLyricsSettingsPatch({ global_offset_ms: 0 }, { silent: true });
+  });
+
+  $('lyrics-providers-list')?.addEventListener('click', (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+    const moveBtn = target.closest('[data-provider-move]');
+    if (moveBtn) {
+      moveLyricsProvider(moveBtn.dataset.providerId, moveBtn.dataset.providerMove);
+      return;
+    }
+    const toggleBtn = target.closest('[data-provider-toggle]');
+    if (toggleBtn) toggleLyricsProvider(toggleBtn.dataset.providerToggle);
+  });
 
   // Authentication & Login Modal Listeners
   $('btn-close-auth-overlay')?.addEventListener('click', closeAuthModal);
@@ -8179,12 +11129,22 @@ window.songBuddyControls = {
   },
   toggleLyrics: () => {
     const overlay = $('lyrics-overlay');
+    if (isMobileTabLayout() && typeof setMobilePlayerPage === 'function') {
+      if (isMobilePlayerPagerActive() && getMobilePlayerPage() === 'lyrics') {
+        setMobilePlayerPage('now');
+      } else {
+        showMobileNowPlayingTab();
+        setMobilePlayerPage('lyrics');
+      }
+      return;
+    }
     if (overlay && !overlay.classList.contains('hidden')) {
       closeAccessibleModal(overlay);
       state.lyrics.isOpen = false;
     } else if (overlay) {
       openAccessibleModal(overlay, $('btn-close-lyrics-overlay'));
       state.lyrics.isOpen = true;
+      refreshLyricsHighlight();
     }
   },
   closeQueueDrawer: () => closeQueueDrawer(),
@@ -8193,6 +11153,7 @@ window.songBuddyControls = {
   closeAuthModal: () => closeAuthModal(),
   closeCinema: () => closeCinemaAmbilight(),
   closeStatsModal: () => closeStatsModal(),
+  closeProfileEditSheet: () => closeProfileEditSheet(),
   closeBluetoothModal: () => closeBluetoothModal(),
   closeAppUpdateModal: () => closeAppUpdateModal(),
   goHomeTab: () => goHomeTab()
@@ -8203,6 +11164,7 @@ window.songBuddyControls = {
 // ============================================================================
 const LISTENING_STATS_STORAGE_KEY = 'songbuddy_listening_stats';
 const LISTENING_STATS_MAX_TRACKS = 5000;
+const LISTENING_STATS_MAX_DAYS = 800;
 
 const listeningTracker = {
   sessionKey: '',
@@ -8216,7 +11178,47 @@ let listeningStatsInterval = null;
 let listeningStatsVisibilityBound = false;
 
 function createEmptyListeningStats() {
-  return { totalSeconds: 0, totalPlays: 0, tracks: {} };
+  return { totalSeconds: 0, totalPlays: 0, tracks: {}, days: {} };
+}
+
+function getLocalDateKey(ts) {
+  const d = new Date(Number.isFinite(Number(ts)) ? Number(ts) : Date.now());
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${month}-${day}`;
+}
+
+function sanitizeListeningDayEntry(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const seconds = Number(raw.seconds);
+  const plays = Number(raw.plays);
+  const cleanSeconds = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) / 1000 : 0;
+  const cleanPlays = Number.isFinite(plays) && plays > 0 ? Math.floor(plays) : 0;
+  if (cleanSeconds <= 0 && cleanPlays <= 0) return null;
+  return { seconds: cleanSeconds, plays: cleanPlays };
+}
+
+function sanitizeListeningDays(raw) {
+  const days = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return days;
+  Object.keys(raw)
+    .filter((key) => /^\d{4}-\d{2}-\d{2}$/.test(key))
+    .sort()
+    .slice(-LISTENING_STATS_MAX_DAYS)
+    .forEach((key) => {
+      const entry = sanitizeListeningDayEntry(raw[key]);
+      if (entry) days[key] = entry;
+    });
+  return days;
+}
+
+function pruneListeningDaysIfNeeded(stats) {
+  if (!stats || !stats.days || typeof stats.days !== 'object') return;
+  const keys = Object.keys(stats.days).sort();
+  if (keys.length <= LISTENING_STATS_MAX_DAYS) return;
+  keys.slice(0, keys.length - LISTENING_STATS_MAX_DAYS).forEach((key) => {
+    delete stats.days[key];
+  });
 }
 
 function sanitizeListeningTrackEntry(raw) {
@@ -8258,6 +11260,7 @@ function loadListeningStats() {
     const entry = sanitizeListeningTrackEntry(rawTracks[key]);
     if (entry) stats.tracks[String(key)] = entry;
   });
+  stats.days = sanitizeListeningDays(raw.days);
   return stats;
 }
 
@@ -8269,6 +11272,7 @@ function ensureListeningStatsShape() {
   if (!Number.isFinite(Number(stats.totalSeconds)) || stats.totalSeconds < 0) stats.totalSeconds = 0;
   if (!Number.isFinite(Number(stats.totalPlays)) || stats.totalPlays < 0) stats.totalPlays = 0;
   if (!stats.tracks || typeof stats.tracks !== 'object' || Array.isArray(stats.tracks)) stats.tracks = {};
+  if (!stats.days || typeof stats.days !== 'object' || Array.isArray(stats.days)) stats.days = {};
   return stats;
 }
 
@@ -8369,11 +11373,20 @@ function accrueListeningDelta(now) {
   entry.seconds = Math.round((Number(entry.seconds || 0) + roundedDelta) * 1000) / 1000;
   listeningTracker.sessionSeconds = Math.round((listeningTracker.sessionSeconds + roundedDelta) * 1000) / 1000;
 
+  // Daily rollup powers Listening days and streaks on the profile.
+  const dayKey = getLocalDateKey(now);
+  let dayEntry = stats.days[dayKey];
+  if (!dayEntry || typeof dayEntry !== 'object') dayEntry = { seconds: 0, plays: 0 };
+  dayEntry.seconds = Math.round((Number(dayEntry.seconds || 0) + roundedDelta) * 1000) / 1000;
+  stats.days[dayKey] = dayEntry;
+  pruneListeningDaysIfNeeded(stats);
+
   if (!listeningTracker.playCounted && listeningTracker.sessionSeconds >= 1) {
     listeningTracker.playCounted = true;
     stats.totalPlays = Math.floor(Number(stats.totalPlays || 0)) + 1;
     entry.plays = Math.floor(Number(entry.plays || 0)) + 1;
     entry.lastPlayedAt = now;
+    dayEntry.plays = Math.floor(Number(dayEntry.plays || 0)) + 1;
     persistListeningStats(true);
   }
 }
@@ -8728,6 +11741,383 @@ function initStatsFeature() {
       closeStatsModal();
     }
   });
+}
+
+// ---- Local profile: soft indigo ring, first-steps badges and edit sheet ----
+const PROFILE_STORAGE_KEY = 'songbuddy_profile_v1';
+const PROFILE_NAME_MAX = 40;
+const PROFILE_PHOTO_MAX_CHARS = 900000;
+const PROFILE_PHOTO_MAX_BYTES = 12 * 1024 * 1024;
+const PROFILE_PHOTO_PX = 256;
+const PROFILE_RING_DOTS = 48;
+const PROFILE_RING_MINUTES_PER_DOT = 10;
+const PROFILE_EDIT_ERROR_SAVE = 'Could not save your profile. Please try again.';
+const PROFILE_EDIT_ERROR_LARGE = 'Profile photo is too large';
+const PROFILE_EDIT_ERROR_READ = 'Could not read that photo. Try another image.';
+
+function createEmptyLocalProfile() {
+  return { name: '', photo: '', updatedAt: 0 };
+}
+
+function sanitizeProfilePhoto(raw) {
+  if (typeof raw !== 'string') return '';
+  const photo = raw.trim();
+  if (!photo || photo.length > PROFILE_PHOTO_MAX_CHARS) return '';
+  return /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(photo) ? photo : '';
+}
+
+function loadLocalProfile() {
+  let raw = null;
+  try {
+    raw = JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY) || 'null');
+  } catch (e) {
+    raw = null;
+  }
+  const profile = createEmptyLocalProfile();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return profile;
+  if (typeof raw.name === 'string') profile.name = raw.name.replace(/\s+/g, ' ').trim().slice(0, PROFILE_NAME_MAX);
+  profile.photo = sanitizeProfilePhoto(raw.photo);
+  const updatedAt = Number(raw.updatedAt);
+  profile.updatedAt = Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : 0;
+  return profile;
+}
+
+function saveLocalProfile(profile) {
+  const next = {
+    name: typeof profile.name === 'string' ? profile.name.replace(/\s+/g, ' ').trim().slice(0, PROFILE_NAME_MAX) : '',
+    photo: sanitizeProfilePhoto(profile.photo),
+    updatedAt: Date.now()
+  };
+  localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(next));
+  return next;
+}
+
+function getProfileIdentity() {
+  const profile = loadLocalProfile();
+  const user = state.user || null;
+  const accountName = user && user.name ? String(user.name).replace(/\s+/g, ' ').trim() : '';
+  const accountPhoto = user && typeof user.avatar === 'string' ? user.avatar : '';
+  const displayName = (profile.name || accountName || '').trim();
+  return {
+    profile,
+    accountName,
+    accountPhoto,
+    displayName,
+    heading: displayName || 'Set up your profile',
+    photo: profile.photo,
+    avatar: profile.photo || accountPhoto || GUEST_AVATAR_SRC,
+    signedIn: Boolean(user)
+  };
+}
+
+function parseLocalDateKey(key) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key || ''));
+  if (!match) return null;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function shiftLocalDateKey(key, deltaDays) {
+  const date = parseLocalDateKey(key);
+  if (!date) return '';
+  date.setDate(date.getDate() + deltaDays);
+  return getLocalDateKey(date.getTime());
+}
+
+function formatProfileListeningTime(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (total <= 0) return '0m';
+  if (total < 60) return `${total}s`;
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  return `${minutes}m`;
+}
+
+function computeProfileStats(stats) {
+  const source = stats && typeof stats === 'object' ? stats : createEmptyListeningStats();
+  const tracks = source.tracks && typeof source.tracks === 'object' && !Array.isArray(source.tracks) ? source.tracks : {};
+  const artistKeys = new Set();
+  Object.keys(tracks).forEach((key) => {
+    const entry = tracks[key];
+    if (!entry || typeof entry !== 'object') return;
+    const seconds = Number(entry.seconds) || 0;
+    const plays = Number(entry.plays) || 0;
+    if (seconds < 1 && plays <= 0) return;
+    const artist = String(entry.artist || '').trim().toLowerCase();
+    if (artist) artistKeys.add(artist);
+  });
+
+  const days = source.days && typeof source.days === 'object' && !Array.isArray(source.days) ? source.days : {};
+  const activeDays = new Set();
+  Object.keys(days).forEach((key) => {
+    const entry = days[key];
+    if (!entry || typeof entry !== 'object' || !parseLocalDateKey(key)) return;
+    if ((Number(entry.seconds) || 0) >= 1 || (Number(entry.plays) || 0) > 0) activeDays.add(key);
+  });
+
+  const sortedDays = Array.from(activeDays).sort();
+  let longestStreak = 0;
+  let run = 0;
+  let prevKey = '';
+  sortedDays.forEach((key) => {
+    run = prevKey && shiftLocalDateKey(prevKey, 1) === key ? run + 1 : 1;
+    if (run > longestStreak) longestStreak = run;
+    prevKey = key;
+  });
+
+  const todayKey = getLocalDateKey(Date.now());
+  const yesterdayKey = shiftLocalDateKey(todayKey, -1);
+  let cursorKey = activeDays.has(todayKey) ? todayKey : (activeDays.has(yesterdayKey) ? yesterdayKey : '');
+  let currentStreak = 0;
+  while (cursorKey && activeDays.has(cursorKey)) {
+    currentStreak += 1;
+    cursorKey = shiftLocalDateKey(cursorKey, -1);
+  }
+
+  const totalSeconds = Math.max(0, Number(source.totalSeconds) || 0);
+  const totalPlays = Math.max(0, Math.floor(Number(source.totalPlays) || 0));
+  const filledDots = Math.floor((totalSeconds / 60) / PROFILE_RING_MINUTES_PER_DOT);
+  return {
+    totalSeconds,
+    totalPlays,
+    artistsPlayed: artistKeys.size,
+    listeningDays: sortedDays.length,
+    currentStreak,
+    longestStreak,
+    ringFilled: Math.max(0, Math.min(PROFILE_RING_DOTS, filledDots)),
+    ringTotal: PROFILE_RING_DOTS
+  };
+}
+
+function buildProfileRingDots(container, filled) {
+  if (!container) return;
+  const total = PROFILE_RING_DOTS;
+  const count = Math.max(0, Math.min(total, Math.floor(Number(filled) || 0)));
+  let dots = container.querySelectorAll('circle[data-ring-dot]');
+  if (dots.length !== total) {
+    const svgNS = 'http://www.w3.org/2000/svg';
+    container.textContent = '';
+    for (let i = 0; i < total; i++) {
+      const angle = (-90 + (360 / total) * i) * (Math.PI / 180);
+      const dot = document.createElementNS(svgNS, 'circle');
+      dot.setAttribute('data-ring-dot', String(i));
+      dot.setAttribute('cx', (60 + 51 * Math.cos(angle)).toFixed(2));
+      dot.setAttribute('cy', (60 + 51 * Math.sin(angle)).toFixed(2));
+      dot.setAttribute('r', '2.7');
+      container.appendChild(dot);
+    }
+    dots = container.querySelectorAll('circle[data-ring-dot]');
+  }
+  dots.forEach((dot, i) => {
+    dot.classList.toggle('is-filled', i < count);
+  });
+}
+
+function syncProfileSteps() {
+  const stats = ensureListeningStatsShape();
+  const summary = computeProfileStats(stats);
+  buildProfileRingDots($('sb-prof-ring-dots'), summary.ringFilled);
+  const ring = $('sb-prof-ring');
+  if (ring) {
+    ring.setAttribute('aria-label', `Listening ring: ${summary.ringFilled} of ${summary.ringTotal} dots filled`);
+  }
+  const values = {
+    listening: formatProfileListeningTime(summary.totalSeconds),
+    songs: String(summary.totalPlays),
+    artists: String(summary.artistsPlayed),
+    days: String(summary.listeningDays),
+    currentStreak: String(summary.currentStreak),
+    longestStreak: String(summary.longestStreak)
+  };
+  const earned = {
+    listening: summary.totalSeconds >= 60,
+    songs: summary.totalPlays > 0,
+    artists: summary.artistsPlayed > 0,
+    days: summary.listeningDays > 0,
+    currentStreak: summary.currentStreak > 0,
+    longestStreak: summary.longestStreak > 0
+  };
+  Object.keys(values).forEach((key) => {
+    const valueEl = document.querySelector(`#sb-prof-badges [data-profile-value="${key}"]`);
+    if (valueEl) valueEl.textContent = values[key];
+    const badgeEl = document.querySelector(`#sb-prof-badges [data-profile-badge="${key}"]`);
+    if (badgeEl) badgeEl.classList.toggle('is-earned', Boolean(earned[key]));
+  });
+}
+
+// ---- Edit profile sheet -----------------------------------------------------
+const profileEditDraft = { name: '', photo: '', saving: false };
+
+function setProfileEditError(message) {
+  const box = $('sb-prof-edit-error');
+  if (!box) return;
+  if (message) {
+    box.textContent = message;
+    box.classList.remove('hidden');
+  } else {
+    box.textContent = '';
+    box.classList.add('hidden');
+  }
+}
+
+function syncProfileEditPreview() {
+  const identity = getProfileIdentity();
+  setAvatarImage($('sb-prof-edit-preview'), profileEditDraft.photo || identity.accountPhoto || GUEST_AVATAR_SRC);
+  const removeBtn = $('sb-prof-edit-remove-photo');
+  if (removeBtn) removeBtn.disabled = !profileEditDraft.photo;
+}
+
+function openProfileEditSheet(triggerEl = null) {
+  const sheet = $('profile-edit-sheet');
+  if (!sheet) return;
+  const profile = loadLocalProfile();
+  profileEditDraft.name = profile.name;
+  profileEditDraft.photo = profile.photo;
+  profileEditDraft.saving = false;
+  const nameInput = $('sb-prof-edit-name');
+  if (nameInput) nameInput.value = profile.name;
+  const fileInput = $('sb-prof-edit-photo-input');
+  if (fileInput) {
+    try { fileInput.value = ''; } catch (e) { /* ignore */ }
+  }
+  setProfileEditError('');
+  syncProfileEditPreview();
+  openAccessibleModal(sheet, nameInput || $('sb-prof-edit-close'), triggerEl || null);
+}
+
+function closeProfileEditSheet() {
+  const sheet = $('profile-edit-sheet');
+  if (!sheet || sheet.classList.contains('hidden')) return;
+  profileEditDraft.saving = false;
+  closeAccessibleModal(sheet);
+}
+
+function processProfilePhotoFile(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || typeof file !== 'object' || !/^image\//i.test(String(file.type || ''))) {
+      reject(new Error('Choose an image file to use as your photo.'));
+      return;
+    }
+    if (Number(file.size) > PROFILE_PHOTO_MAX_BYTES) {
+      reject(new Error(PROFILE_EDIT_ERROR_LARGE));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(PROFILE_EDIT_ERROR_READ));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error(PROFILE_EDIT_ERROR_READ));
+      img.onload = () => {
+        try {
+          const sw = img.naturalWidth || img.width;
+          const sh = img.naturalHeight || img.height;
+          if (!sw || !sh) throw new Error('empty image');
+          const canvas = document.createElement('canvas');
+          canvas.width = PROFILE_PHOTO_PX;
+          canvas.height = PROFILE_PHOTO_PX;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('no canvas');
+          const side = Math.min(sw, sh);
+          ctx.drawImage(img, (sw - side) / 2, (sh - side) / 2, side, side, 0, 0, PROFILE_PHOTO_PX, PROFILE_PHOTO_PX);
+          let dataUrl = '';
+          try { dataUrl = canvas.toDataURL('image/webp', 0.82); } catch (e) { dataUrl = ''; }
+          if (!/^data:image\/webp;base64,/.test(dataUrl)) dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+          if (!/^data:image\/(png|jpeg|webp);base64,/.test(dataUrl) || dataUrl.length > PROFILE_PHOTO_MAX_CHARS) {
+            reject(new Error(PROFILE_EDIT_ERROR_LARGE));
+            return;
+          }
+          resolve(dataUrl);
+        } catch (e) {
+          reject(new Error(PROFILE_EDIT_ERROR_READ));
+        }
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function saveProfileEditSheet() {
+  if (profileEditDraft.saving) return;
+  const nameInput = $('sb-prof-edit-name');
+  const rawName = String(nameInput ? nameInput.value : profileEditDraft.name || '');
+  let saved = null;
+  profileEditDraft.saving = true;
+  try {
+    saved = saveLocalProfile({ name: rawName.replace(/\s+/g, ' ').trim(), photo: profileEditDraft.photo });
+  } catch (e) {
+    profileEditDraft.saving = false;
+    setProfileEditError(PROFILE_EDIT_ERROR_SAVE);
+    return;
+  }
+  profileEditDraft.saving = false;
+  profileEditDraft.name = saved.name;
+  profileEditDraft.photo = saved.photo;
+  closeProfileEditSheet();
+  syncProfileIdentitySurfaces();
+  showToastNotification(saved.name ? `Profile saved — ${saved.name}` : 'Profile saved');
+}
+
+function syncProfileIdentitySurfaces() {
+  const identity = getProfileIdentity();
+  const dropdownName = $('dropdown-user-name');
+  if (dropdownName) dropdownName.textContent = identity.displayName || 'Guest Listener';
+  setAvatarImage($('dropdown-avatar'), identity.avatar);
+  updateDockPopoverUser();
+  updateMobileMasthead();
+}
+
+function initProfileEditSheet() {
+  const sheet = $('profile-edit-sheet');
+  if (!sheet || sheet.dataset.profileBound === '1') return;
+  sheet.dataset.profileBound = '1';
+  sheet.querySelectorAll('[data-profile-edit-dismiss]').forEach((el) => {
+    el.addEventListener('click', () => closeProfileEditSheet());
+  });
+  $('sb-prof-edit-name')?.addEventListener('input', () => setProfileEditError(''));
+  const fileInput = $('sb-prof-edit-photo-input');
+  $('sb-prof-edit-choose-photo')?.addEventListener('click', () => {
+    setProfileEditError('');
+    fileInput?.click();
+  });
+  fileInput?.addEventListener('change', () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    setProfileEditError('');
+    processProfilePhotoFile(file)
+      .then((dataUrl) => {
+        profileEditDraft.photo = dataUrl;
+        syncProfileEditPreview();
+      })
+      .catch((err) => {
+        setProfileEditError(err && err.message ? err.message : PROFILE_EDIT_ERROR_READ);
+      })
+      .then(() => {
+        try { fileInput.value = ''; } catch (e) { /* ignore */ }
+      });
+  });
+  $('sb-prof-edit-remove-photo')?.addEventListener('click', () => {
+    profileEditDraft.photo = '';
+    setProfileEditError('');
+    syncProfileEditPreview();
+  });
+  $('sb-prof-edit-cancel')?.addEventListener('click', () => closeProfileEditSheet());
+  $('sb-prof-edit-save')?.addEventListener('click', () => saveProfileEditSheet());
+  sheet.addEventListener('keydown', (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (e.key === 'Enter' && target && target.id === 'sb-prof-edit-name') {
+      e.preventDefault();
+      saveProfileEditSheet();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (sheet.classList.contains('hidden')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeProfileEditSheet();
+  }, true);
 }
 
 // ============================================================================
@@ -9754,6 +13144,7 @@ function updateAppUpdateBadges() {
   if (menuBtn) menuBtn.classList.toggle('has-update', available);
   const dockBtn = $('dock-action-updates');
   if (dockBtn) dockBtn.classList.toggle('has-update', available);
+  syncSettingsHubDynamic();
 }
 
 function appUpdatePhaseLabel() {
@@ -10295,48 +13686,182 @@ function initAppUpdateFeature() {
 // ============================================================================
 let _sleepTimerInterval = null;
 let _sleepTimerRemainingSec = 0;
+let _sleepTimerMode = 'off'; // 'off' | 'minutes' | 'end'
+let _sleepTimerPreset = null; // chosen minute preset while its timer runs
 
 function updateSleepTimerBadge() {
   const badge = $('sleep-timer-badge');
-  if (!badge) return;
-  if (_sleepTimerRemainingSec <= 0) {
-    badge.textContent = '';
+  const btn = $('btn-sleep-timer');
+  let text = '';
+  if (_sleepTimerMode === 'end') {
+    text = 'End';
+  } else if (_sleepTimerMode === 'minutes' && _sleepTimerRemainingSec > 0) {
+    text = _sleepTimerRemainingSec < 60
+      ? `${_sleepTimerRemainingSec}s`
+      : `${Math.ceil(_sleepTimerRemainingSec / 60)}m`;
+  }
+  if (badge) badge.textContent = text;
+  if (btn) {
+    btn.classList.toggle('is-active', Boolean(text));
+    const label = !text
+      ? 'Sleep timer'
+      : (text === 'End' ? 'Sleep timer: stops after this track' : `Sleep timer: ${text} remaining`);
+    btn.setAttribute('aria-label', label);
+  }
+  syncSettingsHubSleepTimer();
+}
+
+function updateSleepTimerSheetUI() {
+  const stateEl = $('sleep-timer-state');
+  let checkedValue = '0';
+  if (_sleepTimerMode === 'end') {
+    checkedValue = 'end';
+  } else if (_sleepTimerMode === 'minutes' && _sleepTimerRemainingSec > 0 && _sleepTimerPreset) {
+    checkedValue = String(_sleepTimerPreset);
+  }
+  document.querySelectorAll('#sleep-timer-options [data-sleep-option]').forEach((opt) => {
+    opt.setAttribute('aria-checked', opt.dataset.sleepOption === checkedValue ? 'true' : 'false');
+  });
+  if (!stateEl) return;
+  if (_sleepTimerMode === 'end') {
+    stateEl.textContent = 'Stops after this track ends — the next song will not start.';
+  } else if (_sleepTimerMode === 'minutes' && _sleepTimerRemainingSec > 0) {
+    const mins = Math.floor(_sleepTimerRemainingSec / 60);
+    const secs = _sleepTimerRemainingSec % 60;
+    stateEl.textContent = `Pauses playback in ${mins}:${String(secs).padStart(2, '0')}.`;
+  } else {
+    stateEl.textContent = 'Off — playback continues until you pause.';
+  }
+  syncSettingsHubSleepTimer();
+}
+
+function stopSleepTimerTicker() {
+  if (_sleepTimerInterval) clearInterval(_sleepTimerInterval);
+  _sleepTimerInterval = null;
+}
+
+function startSleepTimerTicker() {
+  stopSleepTimerTicker();
+  _sleepTimerInterval = setInterval(() => {
+    if (_sleepTimerMode !== 'minutes') return;
+    _sleepTimerRemainingSec -= 1;
+    if (_sleepTimerRemainingSec <= 0) {
+      _sleepTimerRemainingSec = 0;
+      stopSleepTimerTicker();
+      _sleepTimerMode = 'off';
+      _sleepTimerPreset = null;
+      updateSleepTimerBadge();
+      updateSleepTimerSheetUI();
+      pausePlayback('sleep');
+      showToastNotification('Sleep timer ended — playback paused');
+      return;
+    }
+    updateSleepTimerBadge();
+    updateSleepTimerSheetUI();
+  }, 1000);
+}
+
+function setSleepTimer(option) {
+  const raw = String(option ?? '').trim().toLowerCase();
+  stopSleepTimerTicker();
+  if (raw === '' || raw === '0' || raw === 'off') {
+    _sleepTimerMode = 'off';
+    _sleepTimerRemainingSec = 0;
+    _sleepTimerPreset = null;
+    updateSleepTimerBadge();
+    updateSleepTimerSheetUI();
+    showToastNotification('Sleep timer off');
     return;
   }
-  const mins = Math.ceil(_sleepTimerRemainingSec / 60);
-  badge.textContent = `${mins}m`;
+  if (raw === 'end') {
+    _sleepTimerMode = 'end';
+    _sleepTimerRemainingSec = 0;
+    _sleepTimerPreset = null;
+    updateSleepTimerBadge();
+    updateSleepTimerSheetUI();
+    showToastNotification('Sleep timer: stops after this track');
+    return;
+  }
+  const minutes = Math.round(Number(raw));
+  if (!Number.isFinite(minutes) || minutes <= 0) {
+    showToastNotification('Pick a sleep timer length');
+    return;
+  }
+  _sleepTimerMode = 'minutes';
+  _sleepTimerRemainingSec = minutes * 60;
+  _sleepTimerPreset = minutes;
+  updateSleepTimerBadge();
+  updateSleepTimerSheetUI();
+  showToastNotification(`Sleep timer set for ${minutes} minutes`);
+  startSleepTimerTicker();
+}
+
+// Test hook: start a short countdown without waiting a full minute.
+function setSleepTimerSeconds(sec) {
+  const seconds = Math.max(0, Math.round(Number(sec) || 0));
+  stopSleepTimerTicker();
+  if (seconds <= 0) {
+    _sleepTimerMode = 'off';
+    _sleepTimerRemainingSec = 0;
+    _sleepTimerPreset = null;
+    updateSleepTimerBadge();
+    updateSleepTimerSheetUI();
+    return;
+  }
+  _sleepTimerMode = 'minutes';
+  _sleepTimerRemainingSec = seconds;
+  _sleepTimerPreset = null;
+  updateSleepTimerBadge();
+  updateSleepTimerSheetUI();
+  startSleepTimerTicker();
+}
+
+function getSleepTimerState() {
+  return {
+    mode: _sleepTimerMode,
+    remainingSec: _sleepTimerRemainingSec,
+    active: _sleepTimerMode !== 'off',
+    badge: $('sleep-timer-badge')?.textContent || ''
+  };
+}
+
+function resetSleepTimerState() {
+  stopSleepTimerTicker();
+  _sleepTimerMode = 'off';
+  _sleepTimerRemainingSec = 0;
+  _sleepTimerPreset = null;
+  updateSleepTimerBadge();
+  updateSleepTimerSheetUI();
+}
+
+function consumeEndOfTrackSleepTimer() {
+  if (_sleepTimerMode !== 'end') return false;
+  stopSleepTimerTicker();
+  _sleepTimerMode = 'off';
+  _sleepTimerRemainingSec = 0;
+  _sleepTimerPreset = null;
+  updateSleepTimerBadge();
+  updateSleepTimerSheetUI();
+  pausePlayback('sleep');
+  showToastNotification('Sleep timer ended — playback paused');
+  return true;
+}
+
+function openSleepTimerSheet(triggerEl = null) {
+  const sheet = $('sleep-timer-sheet');
+  if (!sheet) return;
+  toggleDockUserPopover(true);
+  updateSleepTimerSheetUI();
+  openAccessibleModal(sheet, $('btn-close-sleep-timer'), triggerEl || $('btn-sleep-timer'));
+}
+
+function closeSleepTimerSheet() {
+  const sheet = $('sleep-timer-sheet');
+  if (sheet) closeAccessibleModal(sheet);
 }
 
 function cycleSleepTimer() {
-  const steps = [0, 15, 30, 60];
-  const currentMins = _sleepTimerRemainingSec > 0 ? Math.ceil(_sleepTimerRemainingSec / 60) : 0;
-  const idx = steps.findIndex(m => m >= currentMins);
-  const nextMins = steps[(idx + 1) % steps.length];
-
-  clearInterval(_sleepTimerInterval);
-  _sleepTimerInterval = null;
-
-  if (nextMins === 0) {
-    _sleepTimerRemainingSec = 0;
-    updateSleepTimerBadge();
-    showToastNotification('Sleep Timer turned off');
-    return;
-  }
-
-  _sleepTimerRemainingSec = nextMins * 60;
-  updateSleepTimerBadge();
-  showToastNotification(`Sleep Timer set for ${nextMins} minutes`);
-
-  _sleepTimerInterval = setInterval(() => {
-    _sleepTimerRemainingSec -= 1;
-    updateSleepTimerBadge();
-    if (_sleepTimerRemainingSec <= 0) {
-      clearInterval(_sleepTimerInterval);
-      _sleepTimerInterval = null;
-      if (typeof pauseTrack === 'function') pauseTrack();
-      showToastNotification('Sleep Timer ended — playback paused');
-    }
-  }, 1000);
+  openSleepTimerSheet();
 }
 
 async function runPlaylistSmartShuffle() {
@@ -10387,7 +13912,7 @@ async function runPlaylistSmartShuffle() {
 }
 
 function initSpotifyFeatureUpgrades() {
-  $('btn-sleep-timer')?.addEventListener('click', cycleSleepTimer);
+  $('btn-sleep-timer')?.addEventListener('click', (e) => openSleepTimerSheet(e.currentTarget));
   $('btn-playlist-smart-shuffle')?.addEventListener('click', runPlaylistSmartShuffle);
 
   $('btn-magic-link')?.addEventListener('click', async () => {
@@ -10416,6 +13941,2297 @@ function initSpotifyFeatureUpgrades() {
     }
   }).catch(() => {});
 }
+
+// ============================================================================
+// Player Surface (Step C): swipeable mobile pages, look settings, auto-hide,
+// sleep timer sheet.
+// ============================================================================
+const PLAYER_UI_SETTINGS_KEY = 'songbuddy_player_ui_settings_v1';
+const PLAYER_UI_DEFAULTS = Object.freeze({
+  coverStyle: 'card',
+  coverFade: 'medium',
+  wholeCover: false,
+  albumArtBesideLyrics: false,
+  miniPlayer: 'full',
+  autoHideControls: false,
+  autoHideDelay: 5000
+});
+const PLAYER_UI_OPTIONS = {
+  coverStyle: ['card', 'full'],
+  coverFade: ['short', 'medium', 'long'],
+  miniPlayer: ['full', 'compact']
+};
+const PLAYER_UI_COPY = {
+  cover: {
+    card: 'Artwork as a card above the controls.',
+    full: 'Artwork fills the top and fades into the page.'
+  },
+  whole: 'Keeps the sides of a full screen cover; it ends above the title.',
+  mini: {
+    full: 'Cover, title, artist and lyric line while browsing.',
+    compact: 'Just cover, title and play — leaves more room for browsing.'
+  }
+};
+
+function normalizePlayerUiSettings(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const out = Object.assign({}, PLAYER_UI_DEFAULTS);
+  if (PLAYER_UI_OPTIONS.coverStyle.includes(src.coverStyle)) out.coverStyle = src.coverStyle;
+  if (PLAYER_UI_OPTIONS.coverFade.includes(src.coverFade)) out.coverFade = src.coverFade;
+  if (PLAYER_UI_OPTIONS.miniPlayer.includes(src.miniPlayer)) out.miniPlayer = src.miniPlayer;
+  if (typeof src.wholeCover === 'boolean') out.wholeCover = src.wholeCover;
+  if (typeof src.albumArtBesideLyrics === 'boolean') out.albumArtBesideLyrics = src.albumArtBesideLyrics;
+  if (typeof src.autoHideControls === 'boolean') out.autoHideControls = src.autoHideControls;
+  const delay = Number(src.autoHideDelay);
+  if (Number.isFinite(delay)) out.autoHideDelay = Math.max(400, Math.min(60000, Math.round(delay)));
+  return out;
+}
+
+function readLocalPlayerUiSettings() {
+  try {
+    const raw = localStorage.getItem(PLAYER_UI_SETTINGS_KEY);
+    if (!raw) return Object.assign({}, PLAYER_UI_DEFAULTS);
+    return normalizePlayerUiSettings(JSON.parse(raw));
+  } catch (e) {
+    return Object.assign({}, PLAYER_UI_DEFAULTS);
+  }
+}
+
+let playerUiSettings = readLocalPlayerUiSettings();
+
+function saveLocalPlayerUiSettings() {
+  try {
+    localStorage.setItem(PLAYER_UI_SETTINGS_KEY, JSON.stringify(playerUiSettings));
+  } catch (e) { /* storage unavailable */ }
+}
+
+function getPlayerUiSettings() {
+  return Object.assign({}, playerUiSettings);
+}
+
+function applyPlayerUiSettings(options = {}) {
+  const s = playerUiSettings;
+  const body = document.body;
+  body.classList.toggle('sb-cover-full', s.coverStyle === 'full');
+  ['short', 'medium', 'long'].forEach((fade) => {
+    body.classList.toggle(`sb-cover-fade-${fade}`, s.coverFade === fade);
+  });
+  body.classList.toggle('sb-whole-cover', s.wholeCover);
+  body.classList.toggle('sb-lyrics-art-beside', s.albumArtBesideLyrics);
+  body.classList.toggle('sb-mini-compact', s.miniPlayer === 'compact');
+  body.classList.toggle('sb-autohide-controls', s.autoHideControls);
+  syncPlayerOptionsSheetUI();
+  if (!options || options.reschedule !== false) schedulePlayerAutoHide();
+}
+
+function updatePlayerUiSettings(patch) {
+  playerUiSettings = normalizePlayerUiSettings(Object.assign({}, playerUiSettings, patch || {}));
+  saveLocalPlayerUiSettings();
+  applyPlayerUiSettings();
+  return getPlayerUiSettings();
+}
+
+// ---- Mobile player pager ---------------------------------------------------
+const MOBILE_PLAYER_PAGES = ['now', 'queue', 'lyrics'];
+let mobilePlayerPage = 'now';
+let _playerAutoHideTimer = null;
+
+function isMobilePlayerPagerActive() {
+  return isMobileTabLayout() && !document.body.classList.contains('mobile-tab-explore');
+}
+
+function getMobilePlayerPage() {
+  return mobilePlayerPage;
+}
+
+function setMobilePlayerPage(page) {
+  mobilePlayerPage = MOBILE_PLAYER_PAGES.includes(page) ? page : 'now';
+  syncMobilePlayerPagesVisibility();
+  return mobilePlayerPage;
+}
+
+function clearPlayerAutoHideTimer() {
+  if (_playerAutoHideTimer) {
+    clearTimeout(_playerAutoHideTimer);
+    _playerAutoHideTimer = null;
+  }
+}
+
+function schedulePlayerAutoHide() {
+  clearPlayerAutoHideTimer();
+  document.body.classList.remove('sb-controls-hidden');
+  if (!playerUiSettings.autoHideControls) return;
+  if (!state.isPlaying) return;
+  if (!isMobilePlayerPagerActive()) return;
+  if (mobilePlayerPage !== 'now' && mobilePlayerPage !== 'lyrics') return;
+  const delay = Math.max(400, Number(playerUiSettings.autoHideDelay) || 5000);
+  _playerAutoHideTimer = setTimeout(() => {
+    _playerAutoHideTimer = null;
+    if (!playerUiSettings.autoHideControls) return;
+    if (!state.isPlaying || !isMobilePlayerPagerActive()) return;
+    if (mobilePlayerPage !== 'now' && mobilePlayerPage !== 'lyrics') return;
+    document.body.classList.add('sb-controls-hidden');
+  }, delay);
+}
+
+function revealPlayerControls(options = {}) {
+  document.body.classList.remove('sb-controls-hidden');
+  if (!options || options.reschedule !== false) schedulePlayerAutoHide();
+}
+
+function syncMobilePlayerPagesVisibility() {
+  if (isMobilePlayerPagerActive()) {
+    embedQueuePage();
+    embedLyricsPage();
+  } else {
+    releaseQueuePage();
+    releaseLyricsPage();
+  }
+  syncPlayerPagerChrome();
+  if (isMobilePlayerPagerActive()) {
+    revealPlayerControls();
+  } else {
+    clearPlayerAutoHideTimer();
+    document.body.classList.remove('sb-controls-hidden');
+  }
+}
+
+function embedQueuePage() {
+  const overlay = $('queue-drawer-overlay');
+  const mount = $('sb-mp-queue-mount');
+  if (!overlay || !mount) return;
+  if (overlay.parentElement !== mount) mount.appendChild(overlay);
+  const newlyEmbedded = !overlay.classList.contains('sb-mp-embedded');
+  overlay.classList.add('sb-mp-embedded');
+  overlay.classList.remove('hidden');
+  overlay.setAttribute('aria-hidden', 'false');
+  overlay.removeAttribute('aria-modal');
+  if (newlyEmbedded) renderQueueDrawer();
+}
+
+function releaseQueuePage() {
+  const overlay = $('queue-drawer-overlay');
+  if (!overlay || !overlay.classList.contains('sb-mp-embedded')) return;
+  overlay.classList.remove('sb-mp-embedded');
+  overlay.classList.add('hidden');
+  overlay.setAttribute('aria-hidden', 'true');
+  overlay.setAttribute('aria-modal', 'true');
+  if (overlay.parentElement !== document.body) document.body.appendChild(overlay);
+}
+
+function embedLyricsPage() {
+  const overlay = $('lyrics-overlay');
+  const mount = $('sb-mp-lyrics-mount');
+  if (!overlay || !mount) return;
+  if (overlay.parentElement !== mount) mount.appendChild(overlay);
+  overlay.classList.add('sb-mp-embedded');
+  overlay.classList.remove('hidden');
+  overlay.setAttribute('aria-hidden', 'false');
+  overlay.removeAttribute('aria-modal');
+  const lyricsPageActive = mobilePlayerPage === 'lyrics';
+  state.lyrics.isOpen = lyricsPageActive;
+  const track = state.currentTrack;
+  if (track) {
+    const art = $('lyrics-preview-art');
+    if (art) {
+      art.alt = `${track.title || 'Track'} cover`;
+      setSafeCoverArt(art, track);
+    }
+    setSafeCoverArt($('sb-lyrics-side-art-img'), track);
+    // Restored or otherwise un-hydrated tracks load their lyrics on demand
+    // the first time the lyrics view is available.
+    if (!state.lyrics.trackKey && !state.lyrics.synced.length && !state.lyrics.plain) {
+      fetchLyrics(track);
+    }
+  }
+  setLyricsTab(state.lyrics.activeTab || 'read');
+  refreshLyricsHighlight();
+  updateLyricsInPlayerLine();
+  if (lyricsPageActive && lyricsUiSettings && lyricsUiSettings.keep_screen_on) {
+    requestScreenWakeLock();
+  } else if (!lyricsPageActive) {
+    releaseScreenWakeLock();
+  }
+}
+
+function releaseLyricsPage() {
+  const overlay = $('lyrics-overlay');
+  if (!overlay || !overlay.classList.contains('sb-mp-embedded')) return;
+  overlay.classList.remove('sb-mp-embedded');
+  overlay.classList.add('hidden');
+  overlay.setAttribute('aria-hidden', 'true');
+  overlay.setAttribute('aria-modal', 'true');
+  if (overlay.parentElement !== document.body) document.body.appendChild(overlay);
+  state.lyrics.isOpen = false;
+  releaseScreenWakeLock();
+}
+
+function syncPlayerPagerChrome() {
+  const pager = $('sb-mp-pager');
+  const track = $('sb-mp-track');
+  const title = document.querySelector('#player-panel .neu-panel-header .neu-panel-title');
+  const titles = { now: 'Now Playing', queue: 'Queue', lyrics: 'Lyrics' };
+  if (title) title.textContent = titles[mobilePlayerPage] || 'Now Playing';
+  if (pager) {
+    pager.setAttribute('data-page', mobilePlayerPage);
+    pager.classList.remove('is-dragging');
+    // scrollIntoView() inside the lyrics page must never leave the pager
+    // scrolled sideways (it is translated with transforms, not scrolling).
+    if (pager.scrollLeft !== 0) pager.scrollLeft = 0;
+    if (pager.scrollTop !== 0) pager.scrollTop = 0;
+  }
+  if (track) track.style.transform = '';
+  document.querySelectorAll('#player-panel .sb-mp-tab').forEach((tab) => {
+    const active = tab.dataset.mpPage === mobilePlayerPage;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  const mobile = isMobileTabLayout();
+  document.querySelectorAll('#player-panel .sb-mp-page').forEach((page) => {
+    const current = page.dataset.mpPage === mobilePlayerPage;
+    if (mobile && !current) {
+      page.setAttribute('inert', '');
+      page.setAttribute('aria-hidden', 'true');
+    } else {
+      page.removeAttribute('inert');
+      page.removeAttribute('aria-hidden');
+    }
+  });
+  if (isMobilePlayerPagerActive()) {
+    const targetDock = mobilePlayerPage === 'queue' ? 'dock-btn-queue' : 'dock-btn-music';
+    const active = document.querySelector('.neu-dock-item.active');
+    if (!active || active.id !== targetDock) updateDockActive(targetDock);
+  }
+}
+
+// ---- Player look sheet -----------------------------------------------------
+function syncPlayerPreviewArt() {
+  const img = $('sb-player-preview-art');
+  if (!img) return;
+  const track = state.currentTrack
+    || (Array.isArray(state.featuredTracks) && state.featuredTracks[0])
+    || (typeof HERO_SLIDES !== 'undefined' && Array.isArray(HERO_SLIDES) ? HERO_SLIDES[0] : null);
+  if (track) setSafeCoverArt(img, track);
+  syncSettingsHubPreviewArt();
+}
+
+function syncPlayerOptionsSheetUI() {
+  const s = playerUiSettings;
+  document.querySelectorAll('#sb-player-cover-style [data-cover-style]').forEach((btn) => {
+    btn.setAttribute('aria-checked', btn.dataset.coverStyle === s.coverStyle ? 'true' : 'false');
+  });
+  document.querySelectorAll('#sb-player-cover-fade [data-cover-fade]').forEach((btn) => {
+    btn.setAttribute('aria-checked', btn.dataset.coverFade === s.coverFade ? 'true' : 'false');
+  });
+  document.querySelectorAll('#sb-player-mini-style [data-mini-style]').forEach((btn) => {
+    btn.setAttribute('aria-checked', btn.dataset.miniStyle === s.miniPlayer ? 'true' : 'false');
+  });
+  const whole = $('sb-toggle-whole-cover');
+  if (whole) whole.setAttribute('aria-checked', s.wholeCover ? 'true' : 'false');
+  const artSwitch = $('sb-toggle-lyrics-art');
+  if (artSwitch) artSwitch.setAttribute('aria-checked', s.albumArtBesideLyrics ? 'true' : 'false');
+  const autoSwitch = $('sb-toggle-autohide-controls');
+  if (autoSwitch) autoSwitch.setAttribute('aria-checked', s.autoHideControls ? 'true' : 'false');
+  const fadeRow = $('sb-player-fade-row');
+  if (fadeRow) fadeRow.classList.toggle('is-disabled', s.coverStyle !== 'full');
+  const frame = $('sb-player-preview-frame');
+  if (frame) {
+    frame.classList.toggle('is-full', s.coverStyle === 'full');
+    frame.classList.toggle('is-whole', s.wholeCover);
+    ['short', 'medium', 'long'].forEach((fade) => {
+      frame.classList.toggle(`is-fade-${fade}`, s.coverFade === fade);
+    });
+  }
+  const desc = $('sb-player-preview-desc');
+  if (desc) {
+    desc.textContent = (s.coverStyle === 'full' && s.wholeCover)
+      ? PLAYER_UI_COPY.whole
+      : (PLAYER_UI_COPY.cover[s.coverStyle] || PLAYER_UI_COPY.cover.card);
+  }
+  const coverHint = $('sb-player-cover-hint');
+  if (coverHint) coverHint.textContent = PLAYER_UI_COPY.cover[s.coverStyle] || PLAYER_UI_COPY.cover.card;
+  const miniDesc = $('sb-player-mini-desc');
+  if (miniDesc) miniDesc.textContent = PLAYER_UI_COPY.mini[s.miniPlayer] || PLAYER_UI_COPY.mini.full;
+  syncSettingsHubPlayerControls();
+}
+
+function openPlayerOptionsSheet(triggerEl = null) {
+  const sheet = $('player-options-sheet');
+  if (!sheet) return;
+  toggleDockUserPopover(true);
+  syncPlayerPreviewArt();
+  syncPlayerOptionsSheetUI();
+  openAccessibleModal(sheet, $('btn-close-player-options'), triggerEl || $('btn-neu-more'));
+}
+
+function closePlayerOptionsSheet() {
+  const sheet = $('player-options-sheet');
+  if (sheet) closeAccessibleModal(sheet);
+}
+
+// ---- Player pager swipe + keyboard -----------------------------------------
+function initPlayerPagerSwipe() {
+  const pager = $('sb-mp-pager');
+  const track = $('sb-mp-track');
+  if (!pager || !track) return;
+
+  let drag = null;
+  let lastSwipeAt = 0;
+
+  const pageIndex = () => {
+    const idx = MOBILE_PLAYER_PAGES.indexOf(mobilePlayerPage);
+    return idx < 0 ? 0 : idx;
+  };
+  const isInteractiveTarget = (target) => Boolean(
+    target && typeof target.closest === 'function'
+    && target.closest('input[type="range"], select, textarea')
+  );
+
+  function beginDrag(x, y, kind, pointerId = null) {
+    if (!isMobilePlayerPagerActive()) return;
+    drag = {
+      kind,
+      pointerId,
+      startX: x,
+      startY: y,
+      lastX: x,
+      lastT: performance.now(),
+      dx: 0,
+      velocity: 0,
+      axis: null
+    };
+  }
+
+  function moveDrag(x, y, ev) {
+    if (!drag) return;
+    const dx = x - drag.startX;
+    const dy = y - drag.startY;
+    if (!drag.axis) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      drag.axis = Math.abs(dy) > Math.abs(dx) * 1.2 ? 'y' : 'x';
+      if (drag.axis === 'y') return;
+    }
+    if (drag.axis !== 'x') return;
+    if (ev && ev.cancelable) ev.preventDefault();
+    const now = performance.now();
+    const dt = Math.max(1, now - drag.lastT);
+    const sample = (x - drag.lastX) / dt;
+    drag.velocity = drag.velocity * 0.4 + sample * 0.6;
+    drag.lastX = x;
+    drag.lastT = now;
+    const idx = pageIndex();
+    let applied = dx;
+    if ((idx === 0 && dx > 0) || (idx === MOBILE_PLAYER_PAGES.length - 1 && dx < 0)) {
+      applied = dx * 0.28;
+    }
+    drag.dx = applied;
+    pager.classList.add('is-dragging');
+    track.style.transform = `translate3d(calc(${(-idx * 33.333333).toFixed(6)}% + ${applied.toFixed(2)}px), 0, 0)`;
+  }
+
+  function finishDrag() {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    if (d.kind === 'pointer' && d.pointerId != null) {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    }
+    pager.classList.remove('is-dragging');
+    track.style.transform = '';
+    if (d.axis !== 'x') return;
+    if (Math.abs(d.dx) >= 8) lastSwipeAt = Date.now();
+    const width = pager.clientWidth || window.innerWidth || 360;
+    const threshold = Math.max(42, width * 0.18);
+    let idx = pageIndex();
+    let dir = 0;
+    if (d.dx <= -threshold) dir = 1;
+    else if (d.dx >= threshold) dir = -1;
+    else if (d.velocity <= -0.45 && d.dx <= 0) dir = 1;
+    else if (d.velocity >= 0.45 && d.dx >= 0) dir = -1;
+    if (dir !== 0) {
+      idx = Math.max(0, Math.min(MOBILE_PLAYER_PAGES.length - 1, idx + dir));
+    }
+    if (MOBILE_PLAYER_PAGES[idx] !== mobilePlayerPage) {
+      setMobilePlayerPage(MOBILE_PLAYER_PAGES[idx]);
+    } else {
+      syncPlayerPagerChrome();
+    }
+  }
+
+  function onPointerMove(e) {
+    if (!drag || drag.kind !== 'pointer' || e.pointerId !== drag.pointerId) return;
+    moveDrag(e.clientX, e.clientY, e);
+  }
+
+  function onPointerUp(e) {
+    if (!drag || drag.kind !== 'pointer' || e.pointerId !== drag.pointerId) return;
+    finishDrag();
+  }
+
+  // The pager pages are moved with transforms, never by scrolling; undo any
+  // scroll-into-view attempt on a focusable or highlighted descendant.
+  pager.addEventListener('scroll', () => {
+    if (pager.scrollLeft !== 0) pager.scrollLeft = 0;
+    if (pager.scrollTop !== 0) pager.scrollTop = 0;
+  }, { passive: true });
+
+  pager.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    if (isInteractiveTarget(e.target)) return;
+    const t = e.touches[0];
+    beginDrag(t.clientX, t.clientY, 'touch');
+  }, { passive: true });
+
+  pager.addEventListener('touchmove', (e) => {
+    if (!drag || drag.kind !== 'touch' || !e.touches.length) return;
+    const t = e.touches[0];
+    moveDrag(t.clientX, t.clientY, e);
+  }, { passive: false });
+
+  pager.addEventListener('touchend', () => {
+    if (drag && drag.kind === 'touch') finishDrag();
+  }, { passive: true });
+
+  pager.addEventListener('touchcancel', () => {
+    if (drag && drag.kind === 'touch') finishDrag();
+  }, { passive: true });
+
+  pager.addEventListener('pointerdown', (e) => {
+    revealPlayerControls();
+    if (e.pointerType === 'touch') return; // touch events drive the drag
+    if (e.button !== 0) return;
+    if (isInteractiveTarget(e.target)) return;
+    beginDrag(e.clientX, e.clientY, 'pointer', e.pointerId);
+    if (!drag) return;
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+  });
+
+  // A swipe should never activate the button/row underneath the finger.
+  pager.addEventListener('click', (e) => {
+    if (Date.now() - lastSwipeAt < 350) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (!isMobilePlayerPagerActive()) return;
+    const target = e.target;
+    if (target && typeof target.closest === 'function'
+      && target.closest('input, textarea, select, [contenteditable="true"], [role="slider"]')) return;
+    if (document.querySelector('.sb-sheet-overlay:not(.hidden)')) return;
+    const idx = pageIndex();
+    const nextIdx = e.key === 'ArrowRight' ? idx + 1 : idx - 1;
+    if (nextIdx < 0 || nextIdx >= MOBILE_PLAYER_PAGES.length) return;
+    e.preventDefault();
+    revealPlayerControls();
+    setMobilePlayerPage(MOBILE_PLAYER_PAGES[nextIdx]);
+  });
+}
+
+// ---- Init ------------------------------------------------------------------
+let _playerSurfaceBound = false;
+function initPlayerSurface() {
+  if (_playerSurfaceBound) return;
+  _playerSurfaceBound = true;
+
+  applyPlayerUiSettings({ reschedule: false });
+
+  document.querySelectorAll('#player-panel .sb-mp-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      revealPlayerControls();
+      setMobilePlayerPage(tab.dataset.mpPage);
+    });
+  });
+
+  const optionsSheet = $('player-options-sheet');
+  $('btn-close-player-options')?.addEventListener('click', closePlayerOptionsSheet);
+  $('player-options-backdrop')?.addEventListener('click', closePlayerOptionsSheet);
+  document.querySelectorAll('#sb-player-cover-style [data-cover-style]').forEach((btn) => {
+    btn.addEventListener('click', () => updatePlayerUiSettings({ coverStyle: btn.dataset.coverStyle }));
+  });
+  document.querySelectorAll('#sb-player-cover-fade [data-cover-fade]').forEach((btn) => {
+    btn.addEventListener('click', () => updatePlayerUiSettings({ coverFade: btn.dataset.coverFade }));
+  });
+  document.querySelectorAll('#sb-player-mini-style [data-mini-style]').forEach((btn) => {
+    btn.addEventListener('click', () => updatePlayerUiSettings({ miniPlayer: btn.dataset.miniStyle }));
+  });
+  $('sb-toggle-whole-cover')?.addEventListener('click', () => {
+    updatePlayerUiSettings({ wholeCover: !playerUiSettings.wholeCover });
+  });
+  $('sb-toggle-lyrics-art')?.addEventListener('click', () => {
+    updatePlayerUiSettings({ albumArtBesideLyrics: !playerUiSettings.albumArtBesideLyrics });
+  });
+  $('sb-toggle-autohide-controls')?.addEventListener('click', () => {
+    updatePlayerUiSettings({ autoHideControls: !playerUiSettings.autoHideControls });
+  });
+
+  const sleepSheet = $('sleep-timer-sheet');
+  $('btn-close-sleep-timer')?.addEventListener('click', closeSleepTimerSheet);
+  $('sleep-timer-backdrop')?.addEventListener('click', closeSleepTimerSheet);
+  document.querySelectorAll('#sleep-timer-options [data-sleep-option]').forEach((opt) => {
+    opt.addEventListener('click', () => setSleepTimer(opt.dataset.sleepOption));
+  });
+
+  // Capture phase: close an open sheet without also closing the player pages.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const optionsOpen = Boolean(optionsSheet && !optionsSheet.classList.contains('hidden'));
+    const sleepOpen = Boolean(sleepSheet && !sleepSheet.classList.contains('hidden'));
+    if (!optionsOpen && !sleepOpen) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (optionsOpen) closePlayerOptionsSheet();
+    if (sleepOpen) closeSleepTimerSheet();
+  }, true);
+
+  initPlayerPagerSwipe();
+  updateSleepTimerSheetUI();
+  updateSleepTimerBadge();
+  syncPlayerPagerChrome();
+}
+
+window.SongBuddyPlayerUI = {
+  getSettings: getPlayerUiSettings,
+  updateSettings: updatePlayerUiSettings,
+  applySettings: applyPlayerUiSettings,
+  openOptionsSheet: openPlayerOptionsSheet,
+  closeOptionsSheet: closePlayerOptionsSheet,
+  setPage: setMobilePlayerPage,
+  getPage: getMobilePlayerPage,
+  openSleepTimerSheet,
+  closeSleepTimerSheet,
+  setSleepTimer,
+  setSleepTimerSeconds,
+  getSleepTimerState,
+  scheduleAutoHide: schedulePlayerAutoHide,
+  revealControls: revealPlayerControls
+};
+
+// ============================================================================
+// SETTINGS HUB (Step D): bento home, sub-screens, in-app settings search
+// ============================================================================
+const SETTINGS_HUB_META = {
+  home: { kicker: 'SETTINGS', title: 'SongBuddy' },
+  'search-results': { kicker: 'SEARCH', title: 'Results' },
+  appearance: { kicker: 'APPEARANCE', title: 'Appearance' },
+  layout: { kicker: 'LAYOUT', title: 'Layout' },
+  player: { kicker: 'PLAYER', title: 'Player' },
+  playback: { kicker: 'PLAYBACK', title: 'Playback' },
+  lyrics: { kicker: 'LYRICS', title: 'Lyrics' },
+  search: { kicker: 'SEARCH', title: 'Search' },
+  about: { kicker: 'ABOUT', title: 'About' },
+  account: { kicker: 'YOU', title: 'Profile' }
+};
+
+const SETTINGS_HUB_SCREENS = Object.keys(SETTINGS_HUB_META);
+
+const SETTINGS_HUB_ICONS = {
+  appearance: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><path d="M12 2a10 10 0 0 0 0 20 2 2 0 0 0 2-2 2 2 0 0 1 2-2h2a4 4 0 0 0 4-4 10 10 0 0 0-10-10z"></path><circle cx="8.5" cy="9.5" r="1"></circle><circle cx="12" cy="6.5" r="1"></circle><circle cx="15.5" cy="9.5" r="1"></circle></svg>',
+  layout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="7" width="7" height="14" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect></svg>',
+  player: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"></polygon></svg>',
+  playback: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><path d="M3 12h3l2-6 4 12 3-9 2 3h4"></path></svg>',
+  lyrics: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>',
+  about: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>',
+  account: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>'
+};
+
+const SETTINGS_HUB_INDEX = [
+  // Appearance
+  { label: 'Appearance', sub: 'Light theme, palette and spinning vinyl', keywords: 'theme color colour palette light indigo mist cloud periwinkle pastel look style', section: 'Appearance', screen: 'appearance', anchor: 'sb-hub-appearance-theme', icon: 'appearance' },
+  { label: 'Theme', sub: 'Light — the look SongBuddy ships with', keywords: 'light theme mode color colour soft indigo daylight mist cloud periwinkle pastel', section: 'Appearance', screen: 'appearance', anchor: 'sb-hub-appearance-theme', icon: 'appearance' },
+  { label: 'Palette', sub: 'Mist, cloud, indigo and periwinkle accent colours', keywords: 'palette colors colours mist cloud indigo periwinkle swatches brand', section: 'Appearance', screen: 'appearance', icon: 'appearance' },
+  { label: 'Spinning vinyl', sub: 'Rotate the record while a song plays', keywords: 'vinyl spin rotate record turntable disc animation motion', section: 'Appearance', screen: 'appearance', anchor: 'sb-hub-vinyl-spin-row', icon: 'appearance' },
+
+  // Layout
+  { label: 'Layout', sub: 'Mini-player style, lyrics artwork and player look', keywords: 'layout mini player mini-player compact full browse', section: 'Layout', screen: 'layout', icon: 'layout' },
+  { label: 'Mini-player style', sub: 'Full or compact mini-player while browsing', keywords: 'mini player mini-player compact full browse bar dock', section: 'Layout', screen: 'layout', anchor: 'sb-hub-row-layout-mini', icon: 'layout' },
+  { label: 'Album art beside lyrics', sub: 'Show the cover next to the lines while reading lyrics', keywords: 'album art artwork cover lyrics beside layout', section: 'Layout', screen: 'layout', anchor: 'sb-hub-row-layout-lyrics-art', icon: 'layout' },
+  { label: 'Player look', sub: 'Cover style, fade and controls', keywords: 'player look cover fade full screen whole art auto-hide controls', section: 'Layout', screen: 'player', anchor: 'sb-hub-layout-player-link', icon: 'layout' },
+
+  // Player
+  { label: 'Player', sub: 'Cover style, fade, mini-player and auto-hide controls', keywords: 'player look cover style fade mini-player auto-hide controls', section: 'Player', screen: 'player', icon: 'player' },
+  { label: 'Cover style', sub: 'Card artwork or a full screen cover that fades into the page', keywords: 'cover style card full screen artwork album art', section: 'Player', screen: 'player', anchor: 'sb-hub-row-cover-style', icon: 'player' },
+  { label: 'Fade into the page', sub: 'Short, medium or long full screen cover fade', keywords: 'fade cover full screen short medium long gradient', section: 'Player', screen: 'player', anchor: 'sb-hub-fade-row', icon: 'player' },
+  { label: 'Keep the whole cover', sub: 'Keep the sides of a full screen cover', keywords: 'whole cover full screen sides artwork', section: 'Player', screen: 'player', anchor: 'sb-hub-row-whole-cover', icon: 'player' },
+  { label: 'Hide the controls after 5 seconds', sub: 'Auto-hide playback controls while a song plays', keywords: 'auto-hide autohide controls hide fade away immersive', section: 'Player', screen: 'player', anchor: 'sb-hub-row-autohide', icon: 'player' },
+
+  // Playback
+  { label: 'Playback', sub: 'Autoplay, screen-off audio, keep screen on and sleep timer', keywords: 'playback autoplay screen-off screen off keep awake sleep timer', section: 'Playback', screen: 'playback', icon: 'playback' },
+  { label: 'Autoplay', sub: 'Keep similar songs playing when the queue runs out', keywords: 'autoplay radio queue similar songs continue', section: 'Playback', screen: 'playback', anchor: 'sb-hub-row-autoplay', icon: 'playback' },
+  { label: 'Screen-Off Audio', sub: 'Keep audio playing when the display turns off', keywords: 'screen off screen-off audio background lock display playback', section: 'Playback', screen: 'playback', anchor: 'sb-hub-row-screenoff', icon: 'playback' },
+  { label: 'Keep screen on while playing', sub: 'Stop the display from sleeping during playback', keywords: 'keep screen on awake wake lock display sleep', section: 'Playback', screen: 'playback', anchor: 'sb-hub-row-keepawake', icon: 'playback' },
+  { label: 'Sleep timer', sub: 'Pause playback after a set time or at the end of the track', keywords: 'sleep timer pause stop minutes end track bedtime', section: 'Playback', screen: 'playback', anchor: 'sb-hub-row-sleep-timer', icon: 'playback' },
+
+  // Lyrics
+  { label: 'Lyrics', sub: 'Text size, timing, screen-on and sources', keywords: 'lyrics text size font timing offset sync screen sources providers', section: 'Lyrics', screen: 'lyrics', tab: 'reading', icon: 'lyrics' },
+  { label: 'Lyrics text size', sub: 'Scale the lines while reading lyrics', keywords: 'lyrics text size font scale bigger smaller zoom reading', section: 'Lyrics', screen: 'lyrics', anchor: 'sb-hub-row-lyrics-font', tab: 'reading', icon: 'lyrics' },
+  { label: 'Lyrics timing', sub: 'Show synced lyrics later or earlier for the current song', keywords: 'lyrics timing offset sync delay late early bluetooth current song', section: 'Lyrics', screen: 'lyrics', anchor: 'sb-hub-row-lyrics-timing', tab: 'reading', icon: 'lyrics' },
+  { label: 'Default lyrics timing for all songs', sub: 'Starting timing for songs with no adjustment of their own', keywords: 'lyrics timing default global offset sync all songs', section: 'Lyrics', screen: 'lyrics', anchor: 'sb-hub-row-lyrics-global', tab: 'reading', icon: 'lyrics' },
+  { label: 'Lyric line in player', sub: 'Show the current line under the title', keywords: 'lyrics line player title under now playing mini-player', section: 'Lyrics', screen: 'lyrics', anchor: 'sb-hub-row-lyrics-line-in-player', tab: 'reading', icon: 'lyrics' },
+  { label: 'Keep screen on while viewing lyrics', sub: 'Also while the song is paused', keywords: 'lyrics keep screen on awake reading', section: 'Lyrics', screen: 'lyrics', anchor: 'sb-hub-row-lyrics-keep-screen', tab: 'reading', icon: 'lyrics' },
+  { label: 'Best timing first', sub: 'Timing mode: best timing from any provider or provider order', keywords: 'lyrics timing mode best first provider order sources priority', section: 'Lyrics', screen: 'lyrics', anchor: 'sb-hub-row-lyrics-best-timing', tab: 'sources', icon: 'lyrics' },
+  { label: 'Lyrics provider priority', sub: 'Reorder or disable lyrics sources', keywords: 'lyrics providers sources priority order enable disable lrc genius musixmatch', section: 'Lyrics', screen: 'lyrics', anchor: 'sb-hub-lyrics-providers-list', tab: 'sources', icon: 'lyrics' },
+  { label: 'Lyrics language and speakers', sub: 'Speaker labels, translation and romanization', keywords: 'lyrics language speakers multi person duet translation transliteration romanization', section: 'Lyrics', screen: 'lyrics', tab: 'language', icon: 'lyrics' },
+  { label: 'Multiple singers', sub: 'Show who sings each line when a song has several singers', keywords: 'lyrics speakers multiple singers duet vocal group label', section: 'Lyrics', screen: 'lyrics', anchor: 'sb-hub-row-lyrics-multi-person', tab: 'language', icon: 'lyrics' },
+  { label: 'Show translation', sub: 'Show translated lyrics when a source provides them', keywords: 'lyrics translation translated language english subtitle', section: 'Lyrics', screen: 'lyrics', anchor: 'sb-hub-row-lyrics-translation', tab: 'language', icon: 'lyrics' },
+  { label: 'Show transliteration', sub: 'Show romanized lyrics when a source provides them', keywords: 'lyrics transliteration romanization romanized pronunciation language', section: 'Lyrics', screen: 'lyrics', anchor: 'sb-hub-row-lyrics-transliteration', tab: 'language', icon: 'lyrics' },
+
+  // Search
+  { label: 'Search', sub: 'Recent searches and offline search cache', keywords: 'search recent history cache offline clear', section: 'Search', screen: 'search', icon: 'search' },
+  { label: 'Recent searches', sub: 'Clear searches kept on this device', keywords: 'recent searches history clear reset queries', section: 'Search', screen: 'search', anchor: 'sb-hub-row-recents', icon: 'search' },
+  { label: 'Offline search cache', sub: 'Clear cached search results stored on this device', keywords: 'offline search cache clear results storage', section: 'Search', screen: 'search', anchor: 'sb-hub-row-search-cache', icon: 'search' },
+
+  // About
+  { label: 'About SongBuddy', sub: 'Version, build, platform and updates', keywords: 'about version build platform app info update', section: 'About', screen: 'about', anchor: 'sb-hub-about-version', icon: 'about' },
+
+  // Account & device (home actions)
+  { label: 'My Favourites', sub: 'Open your liked songs', keywords: 'my favourites favourites favorites liked saved songs heart library', section: 'Account & device', action: 'favs', icon: 'account' },
+  { label: 'Stats', sub: 'Listening time, top artists and tracks', keywords: 'stats listening time top artists tracks history insights', section: 'Account & device', action: 'stats', icon: 'account' },
+  { label: 'Device Control', sub: 'Bluetooth players and this phone', keywords: 'bluetooth device control output speaker headphones phone', section: 'Account & device', action: 'bluetooth', icon: 'account' },
+  { label: 'TV Mode', sub: 'Full-screen ambilight player', keywords: 'tv mode cinema ambilight fullscreen full-screen player f', section: 'Account & device', action: 'cinema', icon: 'account' },
+  { label: 'Check for Updates', sub: 'See if a newer build is available', keywords: 'check updates update version upgrade download apk', section: 'Account & device', action: 'updates', icon: 'account' },
+  { label: 'Install App', sub: 'Add SongBuddy to your home screen', keywords: 'install app pwa home screen add shortcut', section: 'Account & device', action: 'install', icon: 'account' },
+
+  // Profile & Account
+  { label: 'Set up your profile', sub: 'Name, photo, listening ring and first steps', keywords: 'profile set up name photo avatar ring edit listening steps badges streak', section: 'Profile', screen: 'account', anchor: 'sb-hub-account-name', icon: 'account' },
+  { label: 'Edit profile', sub: 'Change your name or profile photo', keywords: 'edit profile name photo avatar picture change', section: 'Profile', action: 'profile-edit', icon: 'account' },
+  { label: 'Your first steps', sub: 'Listening time, songs, artists, days and streaks', keywords: 'first steps badges achievements listening time songs played artists days streak profile stats', section: 'Profile', screen: 'account', anchor: 'sb-prof-steps-title', icon: 'account' },
+  { label: 'Account & cloud sync', sub: 'Sign in, switch account and keep your library backed up', keywords: 'account cloud sync sign in login sign out switch google email backup', section: 'Account', screen: 'account', anchor: 'sb-hub-account-auth', icon: 'account' },
+  { label: 'Cloud library sync', sub: "Push this device's playlists, favourites and history", keywords: 'sync cloud library push playlists favourites history backup', section: 'Account', screen: 'account', anchor: 'sb-hub-account-sync', icon: 'account' },
+  { label: 'Export Library', sub: 'Download playlists, favourites and history as JSON', keywords: 'export library backup download json playlists favourites', section: 'Account', screen: 'account', anchor: 'sb-hub-account-export', icon: 'account' },
+  { label: 'Server Connection', sub: 'Choose the backend this device talks to', keywords: 'server connection backend url lan hosted api', section: 'Account', screen: 'account', anchor: 'sb-hub-account-server', icon: 'account' },
+  { label: 'Log Out', sub: 'Sign out of cloud sync on this device', keywords: 'log out logout sign out disconnect account', section: 'Account', screen: 'account', anchor: 'sb-hub-account-logout', icon: 'account' }
+];
+
+let settingsHubScreen = 'home';
+let settingsHubHistory = [];
+let settingsHubSearchMode = false;
+let settingsHubSearchReturn = 'home';
+let settingsHubLyricsTab = 'reading';
+let settingsHubLastTrigger = null;
+let settingsHubCurrentResults = [];
+let settingsHubBound = false;
+let settingsHubHighlightTimer = null;
+let _settingsHubProvidersRequested = false;
+
+function isSettingsHubOpen() {
+  const hub = $('settings-hub');
+  return Boolean(hub && !hub.classList.contains('hidden'));
+}
+
+function getSettingsHubPlatformLabel() {
+  const api = window.songBuddyApi || {};
+  const cap = window.Capacitor;
+  if (api.isCapacitor || (cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform())) {
+    const plat = cap && typeof cap.getPlatform === 'function' ? String(cap.getPlatform() || '') : '';
+    return plat === 'ios' ? 'iOS' : 'Android';
+  }
+  if (api.isElectron || (window.electronAPI && window.electronAPI.isElectron)) return 'Desktop';
+  return 'Web';
+}
+
+// ---- Settings index search --------------------------------------------------
+function normalizeSettingsHubQueryText(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function escapeSettingsHubRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function querySettingsHubIndex(query) {
+  const normalized = normalizeSettingsHubQueryText(query);
+  if (!normalized) return [];
+  const tokens = normalized.split(' ').filter(Boolean);
+  if (!tokens.length) return [];
+  const scored = [];
+  SETTINGS_HUB_INDEX.forEach((item, index) => {
+    const label = normalizeSettingsHubQueryText(item.label);
+    const sub = normalizeSettingsHubQueryText(item.sub || '');
+    const keywords = normalizeSettingsHubQueryText(item.keywords || '');
+    const section = normalizeSettingsHubQueryText(item.section || '');
+    const haystack = `${label} ${sub} ${keywords} ${section}`;
+    let score = 0;
+    for (const token of tokens) {
+      if (!haystack.includes(token)) return;
+      if (label === token) score += 12;
+      else if (label.startsWith(token)) score += 8;
+      else if (label.includes(token)) score += 6;
+      else if (sub.includes(token)) score += 3;
+      else if (keywords.includes(token)) score += 2;
+      else score += 1;
+    }
+    if (label === normalized) score += 20;
+    else if (label.includes(normalized)) score += 10;
+    scored.push({ item, score, index });
+  });
+  scored.sort((a, b) => (b.score - a.score) || (a.index - b.index));
+  return scored.map((entry) => entry.item);
+}
+
+function highlightHubText(text, tokens) {
+  const raw = String(text || '');
+  const list = (Array.isArray(tokens) ? tokens : [])
+    .filter(Boolean)
+    .slice()
+    .sort((a, b) => b.length - a.length);
+  if (!list.length) return escapeHTML(raw);
+  const re = new RegExp(`(${list.map(escapeSettingsHubRegExp).join('|')})`, 'gi');
+  return raw
+    .split(re)
+    .map((part, idx) => (idx % 2 === 1 ? `<mark>${escapeHTML(part)}</mark>` : escapeHTML(part)))
+    .join('');
+}
+
+function renderSettingsHubSearchResults(rawQuery) {
+  const resultsEl = $('sb-hub-search-results');
+  const summaryEl = $('sb-hub-search-summary');
+  const query = String(rawQuery || '').trim();
+  const tokens = normalizeSettingsHubQueryText(query).split(' ').filter(Boolean);
+
+  if (!query) {
+    settingsHubCurrentResults = [];
+    if (summaryEl) summaryEl.textContent = '';
+    if (resultsEl) {
+      resultsEl.innerHTML = `
+        <div class="sb-hub-empty">
+          <span class="sb-hub-empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          </span>
+          <p class="sb-hub-empty-title">Search SongBuddy</p>
+          <p class="sb-hub-empty-sub">Find a setting, a screen or an action. Try <strong>lyrics</strong>, <strong>player</strong> or <strong>updates</strong>.</p>
+        </div>`;
+    }
+    return;
+  }
+
+  const results = querySettingsHubIndex(query);
+  settingsHubCurrentResults = results;
+
+  if (!results.length) {
+    if (summaryEl) summaryEl.textContent = `No matches for “${query}”`;
+    if (resultsEl) {
+      resultsEl.innerHTML = `
+        <div class="sb-hub-empty">
+          <span class="sb-hub-empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="8" y1="11" x2="14" y2="11"></line></svg>
+          </span>
+          <p class="sb-hub-empty-title">No settings found</p>
+          <p class="sb-hub-empty-sub">Nothing matches <strong>${escapeHTML(query)}</strong>. Try a shorter word like <strong>lyrics</strong> or <strong>player</strong>.</p>
+        </div>`;
+    }
+    return;
+  }
+
+  if (summaryEl) summaryEl.textContent = `${results.length} result${results.length === 1 ? '' : 's'} for “${query}”`;
+  if (!resultsEl) return;
+
+  const groups = [];
+  const groupIndex = new Map();
+  results.forEach((item, idx) => {
+    const section = item.section || 'Settings';
+    if (!groupIndex.has(section)) {
+      groupIndex.set(section, groups.length);
+      groups.push({ section, items: [] });
+    }
+    groups[groupIndex.get(section)].items.push({ item, idx });
+  });
+
+  const html = groups.map((group) => {
+    const rows = group.items.map(({ item, idx }) => {
+      const iconKey = item.icon && SETTINGS_HUB_ICONS[item.icon] ? item.icon : 'appearance';
+      const tag = item.action ? 'Action' : (item.tab === 'sources' ? 'Sources' : 'Setting');
+      const rowClass = `sb-hub-result${item.action ? ' is-action' : ''}`;
+      return `
+        <button type="button" class="${rowClass}" data-hub-result-index="${idx}">
+          <span class="sb-hub-result-icon" aria-hidden="true">${SETTINGS_HUB_ICONS[iconKey]}</span>
+          <span class="sb-hub-result-copy">
+            <span class="sb-hub-result-title">${highlightHubText(item.label, tokens)}</span>
+            <span class="sb-hub-result-sub">${highlightHubText(item.sub || '', tokens)}</span>
+          </span>
+          <span class="sb-hub-result-tag">${escapeHTML(tag)}</span>
+        </button>`;
+    }).join('');
+    return `
+      <div class="sb-hub-result-group">
+        <p class="sb-hub-result-group-title">${escapeHTML(group.section)}</p>
+        ${rows}
+      </div>`;
+  }).join('');
+  resultsEl.innerHTML = html;
+}
+
+function selectSettingsHubResult(index) {
+  const item = settingsHubCurrentResults[Number(index)];
+  if (!item) return;
+  if (item.action) {
+    runSettingsHubAction(item.action, $('sb-hub-close'));
+    return;
+  }
+  const targetScreen = SETTINGS_HUB_SCREENS.includes(item.screen) && item.screen !== 'search-results' ? item.screen : 'home';
+  if (settingsHubSearchMode) {
+    settingsHubSearchMode = false;
+    clearSettingsHubSearchChrome();
+  }
+  if (item.tab) settingsHubLyricsTab = normalizeHubLyricsTab(item.tab);
+  showSettingsHubScreen(targetScreen, { resetHistory: true });
+  if (item.anchor) highlightSettingsHubAnchor(item.anchor);
+  ensureSettingsHubFocus();
+}
+
+// ---- Highlight helper -------------------------------------------------------
+function clearSettingsHubHighlight() {
+  if (settingsHubHighlightTimer) {
+    clearTimeout(settingsHubHighlightTimer);
+    settingsHubHighlightTimer = null;
+  }
+  document.querySelectorAll('#settings-hub .is-highlight').forEach((el) => el.classList.remove('is-highlight'));
+}
+
+function highlightSettingsHubAnchor(anchorId) {
+  if (!anchorId) return;
+  const el = $(anchorId);
+  if (!el) return;
+  clearSettingsHubHighlight();
+  el.classList.remove('is-highlight');
+  // Force a reflow so the highlight animation restarts when re-selected.
+  void el.offsetWidth;
+  el.classList.add('is-highlight');
+  if (typeof el.matches === 'function' && el.matches('button, input, select, textarea, [tabindex]')) {
+    try { el.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+  }
+  requestAnimationFrame(() => {
+    try {
+      el.scrollIntoView({ block: 'center', behavior: getScrollBehavior() });
+    } catch (e) {
+      try { el.scrollIntoView(); } catch (err) { /* ignore */ }
+    }
+  });
+  settingsHubHighlightTimer = setTimeout(() => {
+    el.classList.remove('is-highlight');
+    settingsHubHighlightTimer = null;
+  }, 1700);
+}
+
+// ---- Screen rendering / navigation -----------------------------------------
+function renderSettingsHubScreen() {
+  const hub = $('settings-hub');
+  const screen = SETTINGS_HUB_SCREENS.includes(settingsHubScreen) ? settingsHubScreen : 'home';
+  if (hub) hub.dataset.hubScreen = screen;
+  document.querySelectorAll('#settings-hub .sb-hub-screen[data-hub-screen]').forEach((section) => {
+    section.classList.toggle('hidden', section.dataset.hubScreen !== screen);
+  });
+  const meta = SETTINGS_HUB_META[screen] || SETTINGS_HUB_META.home;
+  const kicker = $('sb-hub-kicker');
+  const title = $('sb-hub-title');
+  if (kicker) kicker.textContent = meta.kicker;
+  if (title) title.textContent = meta.title;
+  const back = $('sb-hub-back');
+  if (back) {
+    const showBack = !settingsHubSearchMode && screen !== 'home' && screen !== 'search-results';
+    if (showBack) back.removeAttribute('hidden');
+    else back.setAttribute('hidden', '');
+  }
+}
+
+function runSettingsHubScreenSync(screen) {
+  if (screen === 'lyrics') {
+    applySettingsHubLyricsTabUI();
+    renderLyricsProviders();
+    if (!lyricsProviders.length && !_settingsHubProvidersRequested) {
+      _settingsHubProvidersRequested = true;
+      Promise.resolve(loadLyricsSettings()).finally(() => {
+        _settingsHubProvidersRequested = false;
+      });
+    }
+  } else if (screen === 'search') {
+    syncSettingsHubSearchScreen();
+  } else if (screen === 'about') {
+    syncSettingsHubAbout();
+  } else if (screen === 'player' || screen === 'layout') {
+    syncSettingsHubPlayerControls();
+    syncSettingsHubPreviewArt();
+  } else if (screen === 'playback') {
+    syncSettingsHubSleepTimer();
+  } else if (screen === 'account' || screen === 'home') {
+    syncSettingsHubDynamic();
+  }
+}
+
+function showSettingsHubScreen(screen, opts = {}) {
+  const target = SETTINGS_HUB_SCREENS.includes(screen) && screen !== 'search-results' ? screen : 'home';
+  const prev = settingsHubScreen;
+  if (opts.resetHistory) {
+    settingsHubHistory = [];
+  } else if (!opts.fromBack && !opts.noHistory && prev !== target) {
+    if (prev === 'search-results') {
+      const returnScreen = settingsHubSearchReturn;
+      if (SETTINGS_HUB_SCREENS.includes(returnScreen) && returnScreen !== target && returnScreen !== 'search-results') {
+        settingsHubHistory.push(returnScreen);
+      }
+    } else if (SETTINGS_HUB_SCREENS.includes(prev) && prev !== 'search-results') {
+      settingsHubHistory.push(prev);
+    }
+  }
+  if (settingsHubSearchMode) {
+    settingsHubSearchMode = false;
+    clearSettingsHubSearchChrome();
+  }
+  clearSettingsHubHighlight();
+  settingsHubScreen = target;
+  renderSettingsHubScreen();
+  const body = $('sb-hub-body');
+  if (body) body.scrollTop = 0;
+  runSettingsHubScreenSync(target);
+  if (opts.highlightAnchor) highlightSettingsHubAnchor(opts.highlightAnchor);
+  ensureSettingsHubFocus();
+}
+
+function settingsHubBack() {
+  if (settingsHubSearchMode) {
+    exitSettingsHubSearch();
+    return;
+  }
+  if (settingsHubScreen === 'home' || settingsHubScreen === 'search-results') return;
+  const prev = settingsHubHistory.pop();
+  const target = prev && SETTINGS_HUB_SCREENS.includes(prev) && prev !== 'search-results' ? prev : 'home';
+  showSettingsHubScreen(target, { fromBack: true });
+}
+
+function clearSettingsHubSearchChrome() {
+  const hub = $('settings-hub');
+  if (hub) hub.classList.remove('is-searching');
+  $('sb-hub-searchbar')?.classList.add('hidden');
+  const input = $('sb-hub-search-input');
+  if (input) input.value = '';
+  $('sb-hub-search-clear')?.classList.add('hidden');
+  const results = $('sb-hub-search-results');
+  if (results) results.innerHTML = '';
+  const summary = $('sb-hub-search-summary');
+  if (summary) summary.textContent = '';
+  settingsHubCurrentResults = [];
+}
+
+function openSettingsHubSearch() {
+  const hub = $('settings-hub');
+  if (!hub || hub.classList.contains('hidden')) return;
+  clearSettingsHubHighlight();
+  if (!settingsHubSearchMode) {
+    settingsHubSearchReturn = settingsHubScreen === 'search-results' ? 'home' : settingsHubScreen;
+  }
+  settingsHubSearchMode = true;
+  hub.classList.add('is-searching');
+  $('sb-hub-searchbar')?.classList.remove('hidden');
+  const input = $('sb-hub-search-input');
+  if (input) input.value = '';
+  $('sb-hub-search-clear')?.classList.add('hidden');
+  settingsHubScreen = 'search-results';
+  renderSettingsHubScreen();
+  renderSettingsHubSearchResults('');
+  const body = $('sb-hub-body');
+  if (body) body.scrollTop = 0;
+  if (input) {
+    setTimeout(() => {
+      if (!settingsHubSearchMode) return;
+      try { input.focus({ preventScroll: true }); } catch (e) { try { input.focus(); } catch (err) { /* ignore */ } }
+    }, 40);
+  }
+}
+
+function exitSettingsHubSearch(opts = {}) {
+  if (!settingsHubSearchMode) return;
+  settingsHubSearchMode = false;
+  clearSettingsHubSearchChrome();
+  if (opts.restore !== false) {
+    const target = SETTINGS_HUB_SCREENS.includes(settingsHubSearchReturn) && settingsHubSearchReturn !== 'search-results'
+      ? settingsHubSearchReturn
+      : 'home';
+    clearSettingsHubHighlight();
+    settingsHubScreen = target;
+    renderSettingsHubScreen();
+    const body = $('sb-hub-body');
+    if (body) body.scrollTop = 0;
+    runSettingsHubScreenSync(target);
+  } else {
+    renderSettingsHubScreen();
+  }
+  ensureSettingsHubFocus();
+}
+
+function handleSettingsHubSearchInput() {
+  if (!settingsHubSearchMode) return;
+  const input = $('sb-hub-search-input');
+  const raw = input ? input.value : '';
+  const query = raw.trim();
+  const clearBtn = $('sb-hub-search-clear');
+  if (clearBtn) clearBtn.classList.toggle('hidden', !raw);
+
+  if (!query) {
+    settingsHubCurrentResults = [];
+    const results = $('sb-hub-search-results');
+    if (results) results.innerHTML = '';
+    const summary = $('sb-hub-search-summary');
+    if (summary) summary.textContent = '';
+    const target = SETTINGS_HUB_SCREENS.includes(settingsHubSearchReturn) && settingsHubSearchReturn !== 'search-results'
+      ? settingsHubSearchReturn
+      : 'home';
+    if (settingsHubScreen !== target) {
+      clearSettingsHubHighlight();
+      settingsHubScreen = target;
+      renderSettingsHubScreen();
+      const body = $('sb-hub-body');
+      if (body) body.scrollTop = 0;
+      runSettingsHubScreenSync(target);
+    }
+    return;
+  }
+
+  if (settingsHubScreen !== 'search-results') {
+    clearSettingsHubHighlight();
+    settingsHubScreen = 'search-results';
+    renderSettingsHubScreen();
+  }
+  renderSettingsHubSearchResults(query);
+}
+
+// ---- Dynamic data sync ------------------------------------------------------
+function syncSettingsHubAbout() {
+  const build = typeof APP_BUILD !== 'undefined' ? APP_BUILD : (window.SONGBUDDY_BUILD || '0.0.0');
+  const platform = getSettingsHubPlatformLabel();
+  const versionEl = $('sb-hub-about-version');
+  if (versionEl) versionEl.textContent = `Version ${build}`;
+  const buildEl = $('sb-hub-about-build');
+  if (buildEl) buildEl.textContent = build;
+  const platformEl = $('sb-hub-about-platform');
+  if (platformEl) platformEl.textContent = platform;
+  const homeSub = $('sb-hub-card-sub-about');
+  if (homeSub) homeSub.textContent = `Version ${build}`;
+  document.querySelectorAll('#settings-hub .sb-hub-footer').forEach((footer) => {
+    const screen = footer.closest('.sb-hub-screen');
+    if (screen && screen.dataset.hubScreen === 'about') footer.textContent = `SongBuddy ${build} · Light`;
+    else footer.textContent = `SongBuddy ${build}`;
+  });
+
+  const available = appUpdateUi.available === true;
+  ['sb-hub-home-update-dot', 'sb-hub-about-card-dot', 'sb-hub-about-update-dot'].forEach((id) => {
+    $(id)?.classList.toggle('hidden', !available);
+  });
+  const updatesSub = $('sb-hub-row-sub-updates');
+  if (updatesSub) updatesSub.textContent = available ? 'Update available' : `Version ${build}`;
+  const aboutUpdateSub = $('sb-hub-about-update-sub');
+  if (aboutUpdateSub) aboutUpdateSub.textContent = available ? 'Update available — tap to review' : 'See if a newer build is available';
+}
+
+function getSettingsHubSleepBadgeText() {
+  if (_sleepTimerMode === 'end') return 'End';
+  if (_sleepTimerMode === 'minutes' && _sleepTimerRemainingSec > 0) {
+    return _sleepTimerRemainingSec < 60
+      ? `${_sleepTimerRemainingSec}s`
+      : `${Math.ceil(_sleepTimerRemainingSec / 60)}m`;
+  }
+  return 'Off';
+}
+
+function syncSettingsHubSleepTimer() {
+  const text = getSettingsHubSleepBadgeText();
+  const badge = $('sb-hub-sleep-badge');
+  if (badge) {
+    badge.textContent = text;
+    badge.classList.toggle('is-active', text !== 'Off');
+  }
+  const status = $('sb-hub-sleep-status');
+  if (status) {
+    let copy = 'Off — playback continues until you pause.';
+    if (_sleepTimerMode === 'end') {
+      copy = 'Stops after this track ends — the next song will not start.';
+    } else if (_sleepTimerMode === 'minutes' && _sleepTimerRemainingSec > 0) {
+      const mins = Math.floor(_sleepTimerRemainingSec / 60);
+      const secs = _sleepTimerRemainingSec % 60;
+      copy = `Pauses playback in ${mins}:${String(secs).padStart(2, '0')}.`;
+    }
+    status.textContent = copy;
+  }
+  const sub = $('sb-hub-card-sub-playback');
+  if (sub) {
+    const autoplayOn = state.autoplay !== false;
+    const screenOffOn = Boolean(state.screenOffPlayback);
+    sub.textContent = `Autoplay ${autoplayOn ? 'on' : 'off'} · Screen-off ${screenOffOn ? 'on' : 'off'} · Sleep ${text === 'Off' ? 'off' : text}`;
+  }
+}
+
+function syncSettingsHubDynamic() {
+  const user = state.user;
+  const identity = getProfileIdentity();
+  const profileName = $('sb-hub-profile-name');
+  const profileSub = $('sb-hub-profile-sub');
+  const profileAvatar = $('sb-hub-profile-avatar');
+  const accountName = $('sb-hub-account-name');
+  const accountEmail = $('sb-hub-account-email');
+  const accountBadge = $('sb-hub-account-badge');
+  const accountAvatar = $('sb-hub-account-avatar');
+  const authLabel = $('sb-hub-account-auth-label');
+  const authSub = $('sb-hub-account-auth-sub');
+
+  // Profile heading and avatar use the local profile first, then a signed-in cloud account.
+  if (profileName) profileName.textContent = identity.heading;
+  if (profileSub) {
+    if (user) {
+      const plan = user.plan || 'Cloud Synced';
+      profileSub.textContent = user.email ? `${plan} · ${user.email}` : plan;
+    } else {
+      profileSub.textContent = 'Local Only · Sign in for cloud backup';
+    }
+  }
+  setAvatarImage(profileAvatar, identity.avatar);
+  if (accountName) accountName.textContent = identity.heading;
+  setAvatarImage(accountAvatar, identity.avatar);
+
+  if (user) {
+    const email = user.email || '';
+    const plan = user.plan || 'Cloud Synced';
+    if (accountEmail) accountEmail.textContent = email || 'Signed in';
+    if (accountBadge) {
+      accountBadge.textContent = plan;
+      accountBadge.classList.add('is-cloud');
+    }
+    if (authLabel) authLabel.textContent = 'Switch Account';
+    if (authSub) authSub.textContent = 'Change account or sign in again';
+  } else {
+    if (accountEmail) accountEmail.textContent = 'Sign in for cloud backup';
+    if (accountBadge) {
+      accountBadge.textContent = 'Local Only';
+      accountBadge.classList.remove('is-cloud');
+    }
+    if (authLabel) authLabel.textContent = 'Sign In / Cloud Sync';
+    if (authSub) authSub.textContent = 'Sign in with email or Google';
+  }
+
+  syncProfileSteps();
+
+  // Log Out mirrors the profile dropdown (only offered while signed in).
+  const logoutRow = $('sb-hub-account-logout');
+  if (logoutRow) {
+    const legacyLogout = $('btn-menu-logout');
+    const legacyHidden = Boolean(legacyLogout && legacyLogout.classList.contains('hidden'));
+    logoutRow.classList.toggle('hidden', legacyHidden || !user);
+  }
+
+  const vinyl = $('sb-hub-toggle-vinyl-spin');
+  if (vinyl) vinyl.setAttribute('aria-checked', state.vinylSpin !== false ? 'true' : 'false');
+  const screenoff = $('sb-hub-toggle-screenoff');
+  if (screenoff) screenoff.setAttribute('aria-checked', state.screenOffPlayback ? 'true' : 'false');
+  const keepawake = $('sb-hub-toggle-keepawake');
+  if (keepawake) keepawake.setAttribute('aria-checked', state.keepScreenAwake ? 'true' : 'false');
+  const autoplay = $('sb-hub-toggle-autoplay');
+  if (autoplay) autoplay.setAttribute('aria-checked', state.autoplay !== false ? 'true' : 'false');
+
+  const favs = Array.isArray(state.likedTracks) ? state.likedTracks.length : 0;
+  const favsSub = $('sb-hub-row-sub-favs');
+  if (favsSub) favsSub.textContent = `${favs} saved song${favs === 1 ? '' : 's'}`;
+
+  // Install rows follow the legacy PWA install trigger.
+  const installLegacy = $('dock-action-install');
+  const installHidden = Boolean(installLegacy && installLegacy.classList.contains('hidden'));
+  ['sb-hub-row-install', 'sb-hub-row-about-install'].forEach((id) => {
+    $(id)?.classList.toggle('hidden', installHidden);
+  });
+
+  syncSettingsHubAbout();
+  syncSettingsHubSleepTimer();
+}
+
+function syncSettingsHubPreviewArt() {
+  const img = $('sb-hub-preview-art');
+  if (!img) return;
+  const track = state.currentTrack
+    || (Array.isArray(state.featuredTracks) && state.featuredTracks[0])
+    || (typeof HERO_SLIDES !== 'undefined' && Array.isArray(HERO_SLIDES) ? HERO_SLIDES[0] : null);
+  if (track) setSafeCoverArt(img, track);
+}
+
+function syncSettingsHubPlayerControls() {
+  const s = playerUiSettings;
+  document.querySelectorAll('#sb-hub-cover-style [data-hub-cover-style]').forEach((btn) => {
+    btn.setAttribute('aria-checked', btn.dataset.hubCoverStyle === s.coverStyle ? 'true' : 'false');
+  });
+  document.querySelectorAll('#sb-hub-cover-fade [data-hub-cover-fade]').forEach((btn) => {
+    btn.setAttribute('aria-checked', btn.dataset.hubCoverFade === s.coverFade ? 'true' : 'false');
+  });
+  document.querySelectorAll('#sb-hub-mini-style [data-hub-mini-style], #sb-hub-layout-mini-style [data-hub-mini-style]').forEach((btn) => {
+    btn.setAttribute('aria-checked', btn.dataset.hubMiniStyle === s.miniPlayer ? 'true' : 'false');
+  });
+  const whole = $('sb-hub-toggle-whole-cover');
+  if (whole) whole.setAttribute('aria-checked', s.wholeCover ? 'true' : 'false');
+  document.querySelectorAll('#settings-hub [data-hub-toggle="lyrics-art"]').forEach((el) => {
+    el.setAttribute('aria-checked', s.albumArtBesideLyrics ? 'true' : 'false');
+  });
+  const auto = $('sb-hub-toggle-autohide-controls');
+  if (auto) auto.setAttribute('aria-checked', s.autoHideControls ? 'true' : 'false');
+
+  const fadeRow = $('sb-hub-fade-row');
+  if (fadeRow) fadeRow.classList.toggle('is-disabled', s.coverStyle !== 'full');
+
+  const frame = $('sb-hub-preview-frame');
+  if (frame) {
+    frame.classList.toggle('is-full', s.coverStyle === 'full');
+    frame.classList.toggle('is-whole', s.wholeCover);
+    ['short', 'medium', 'long'].forEach((fade) => {
+      frame.classList.toggle(`is-fade-${fade}`, s.coverFade === fade);
+    });
+  }
+  const desc = $('sb-hub-preview-desc');
+  if (desc) {
+    desc.textContent = (s.coverStyle === 'full' && s.wholeCover)
+      ? PLAYER_UI_COPY.whole
+      : (PLAYER_UI_COPY.cover[s.coverStyle] || PLAYER_UI_COPY.cover.card);
+  }
+  const coverHint = $('sb-hub-cover-hint');
+  if (coverHint) coverHint.textContent = PLAYER_UI_COPY.cover[s.coverStyle] || PLAYER_UI_COPY.cover.card;
+  const miniDesc = $('sb-hub-mini-desc');
+  if (miniDesc) miniDesc.textContent = PLAYER_UI_COPY.mini[s.miniPlayer] || PLAYER_UI_COPY.mini.full;
+  const layoutMiniDesc = $('sb-hub-layout-mini-desc');
+  if (layoutMiniDesc) layoutMiniDesc.textContent = PLAYER_UI_COPY.mini[s.miniPlayer] || PLAYER_UI_COPY.mini.full;
+
+  const miniPreview = $('sb-hub-mini-preview');
+  if (miniPreview) miniPreview.classList.toggle('is-compact', s.miniPlayer === 'compact');
+
+  const coverLabel = s.coverStyle === 'full' ? 'Full-screen' : 'Card';
+  const miniLabel = s.miniPlayer === 'compact' ? 'Compact' : 'Full';
+  const playerSub = `${coverLabel} cover · Fade ${s.coverFade}${s.autoHideControls ? ' · Auto-hide' : ''}`;
+  const playerSubEl = $('sb-hub-card-sub-player');
+  if (playerSubEl) playerSubEl.textContent = playerSub;
+  const layoutLinkSub = $('sb-hub-layout-player-sub');
+  if (layoutLinkSub) layoutLinkSub.textContent = playerSub;
+  const layoutSub = $('sb-hub-card-sub-layout');
+  if (layoutSub) {
+    layoutSub.textContent = `${miniLabel} mini-player · ${s.albumArtBesideLyrics ? 'Art beside lyrics' : 'One-column lyrics'}`;
+  }
+}
+
+function syncSettingsHubLyricsControls() {
+  const scale = Math.max(70, Math.min(200, Number(lyricsUiSettings && lyricsUiSettings.font_scale) || 100));
+  const fontValue = $('sb-hub-lyrics-font-value');
+  if (fontValue) fontValue.textContent = `${scale}%`;
+  const fontSlider = $('sb-hub-lyrics-font-slider');
+  if (fontSlider) {
+    if (document.activeElement !== fontSlider) fontSlider.value = String(scale);
+    paintSliderFill(fontSlider, scale, false);
+  }
+
+  const keep = $('sb-hub-toggle-lyrics-keep-screen');
+  if (keep) keep.setAttribute('aria-checked', lyricsUiSettings.keep_screen_on ? 'true' : 'false');
+  const line = $('sb-hub-toggle-lyrics-line-in-player');
+  if (line) line.setAttribute('aria-checked', lyricsUiSettings.line_in_player ? 'true' : 'false');
+  const multi = $('sb-hub-toggle-lyrics-multi-person');
+  if (multi) multi.setAttribute('aria-checked', lyricsUiSettings.multi_person ? 'true' : 'false');
+  const translation = $('sb-hub-toggle-lyrics-show-translation');
+  if (translation) translation.setAttribute('aria-checked', lyricsUiSettings.show_translation ? 'true' : 'false');
+  const translit = $('sb-hub-toggle-lyrics-show-transliteration');
+  if (translit) translit.setAttribute('aria-checked', lyricsUiSettings.show_transliteration ? 'true' : 'false');
+
+  const bestOn = lyricsUiSettings.timing_mode !== 'provider_order';
+  const best = $('sb-hub-toggle-lyrics-best-timing');
+  if (best) best.setAttribute('aria-checked', bestOn ? 'true' : 'false');
+  const modeDesc = $('sb-hub-lyrics-timing-mode-desc');
+  if (modeDesc) {
+    modeDesc.textContent = bestOn
+      ? 'Best timing from any provider; may ask more of them.'
+      : 'Provider order only: the first source with lyrics wins.';
+  }
+
+  const ms = clampLyricsOffset(state.lyrics && state.lyrics.offsetMs);
+  const timingState = $('sb-hub-lyrics-timing-state');
+  if (timingState) timingState.textContent = formatLyricsOffsetBadge(ms);
+  const timingSlider = $('sb-hub-lyrics-timing-slider');
+  if (timingSlider) {
+    if (document.activeElement !== timingSlider) timingSlider.value = String(ms);
+    paintSliderFill(timingSlider, ms, true);
+  }
+
+  const globalMs = getGlobalLyricsOffset();
+  const globalValue = $('sb-hub-lyrics-global-value');
+  if (globalValue) globalValue.textContent = formatLyricsOffset(globalMs);
+  const globalSlider = $('sb-hub-lyrics-global-slider');
+  if (globalSlider) {
+    if (document.activeElement !== globalSlider) globalSlider.value = String(globalMs);
+    paintSliderFill(globalSlider, globalMs, true);
+  }
+
+  const note = $('sb-hub-lyrics-timing-scope-note');
+  if (note) {
+    if (state.lyrics.hasTrackOffsetOverride) {
+      note.textContent = 'Saved for this song. Other songs keep their own timing or the default above.';
+    } else if (globalMs !== 0) {
+      note.textContent = `Using the default for all songs (${formatLyricsOffset(globalMs)}). Move the slider to set timing just for this song.`;
+    } else {
+      note.textContent = 'Applies to the current song only. Use the default above for every song.';
+    }
+  }
+
+  const sub = $('sb-hub-card-sub-lyrics');
+  if (sub) {
+    const parts = [`Text ${scale}%`, bestOn ? 'Best timing first' : 'Provider order'];
+    if (lyricsUiSettings.line_in_player) parts.push('Line in player');
+    sub.textContent = parts.join(' · ');
+  }
+}
+
+function syncSettingsHubSearchScreen() {
+  const recents = getRecentSearches();
+  const list = $('sb-hub-recents-list');
+  if (list) {
+    list.innerHTML = '';
+    const clockIcon = (typeof SB_ICON !== 'undefined' && SB_ICON.clock) ? SB_ICON.clock : '';
+    recents.forEach((q) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'sb-hub-chip';
+      chip.dataset.hubRecentQuery = q;
+      chip.setAttribute('aria-label', `Search again for ${q}`);
+      chip.innerHTML = `${clockIcon}<span>${escapeHTML(q)}</span>`;
+      list.appendChild(chip);
+    });
+  }
+  $('sb-hub-clear-recents')?.classList.toggle('hidden', recents.length === 0);
+  $('sb-hub-recents-empty')?.classList.toggle('hidden', recents.length > 0);
+
+  const cacheCount = Object.keys(readSearchCacheMap()).length;
+  const summary = $('sb-hub-cache-summary');
+  if (summary) {
+    summary.textContent = cacheCount === 1 ? '1 search cached.' : `${cacheCount} searches cached.`;
+  }
+
+  const homeSub = $('sb-hub-card-sub-search');
+  if (homeSub) {
+    homeSub.textContent = recents.length
+      ? `${recents.length} recent search${recents.length === 1 ? '' : 'es'}`
+      : 'No recent searches';
+  }
+}
+
+function normalizeHubLyricsTab(tab) {
+  return (tab === 'sources' || tab === 'language') ? tab : 'reading';
+}
+
+function applySettingsHubLyricsTabUI() {
+  const tab = normalizeHubLyricsTab(settingsHubLyricsTab);
+  settingsHubLyricsTab = tab;
+  document.querySelectorAll('#sb-hub-lyrics-tabs [data-hub-lyrics-tab]').forEach((btn) => {
+    const active = btn.dataset.hubLyricsTab === tab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    btn.setAttribute('aria-checked', active ? 'true' : 'false');
+  });
+  document.querySelectorAll('#settings-hub [data-hub-lyrics-panel]').forEach((panel) => {
+    panel.classList.toggle('hidden', panel.dataset.hubLyricsPanel !== tab);
+  });
+  syncSettingsHubLyricsControls();
+}
+
+function setSettingsHubLyricsTab(tab) {
+  settingsHubLyricsTab = normalizeHubLyricsTab(tab);
+  applySettingsHubLyricsTabUI();
+  const body = $('sb-hub-body');
+  if (body) body.scrollTop = 0;
+}
+
+function ensureSettingsHubFocus() {
+  const hub = $('settings-hub');
+  if (!hub || hub.classList.contains('hidden')) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && isFocusableVisible(active)) return;
+  const back = $('sb-hub-back');
+  const close = $('sb-hub-close');
+  const target = isFocusableVisible(back) ? back : (isFocusableVisible(close) ? close : null);
+  if (target) {
+    try { target.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+  }
+}
+
+// Provider rows are rebuilt whenever a provider is moved or toggled, so put
+// keyboard focus back on the same provider's control once the list settles.
+function focusSettingsHubProviderControl(providerId, moveDir = null) {
+  const hub = $('settings-hub');
+  if (!hub || hub.classList.contains('hidden')) return;
+  const id = String(providerId || '');
+  let row = null;
+  document.querySelectorAll('#sb-hub-lyrics-providers-list .lyrics-provider-row').forEach((candidate) => {
+    if (!row && String(candidate.dataset.providerId || '') === id) row = candidate;
+  });
+  if (row) {
+    const move = (dir) => row.querySelector(`[data-provider-move="${dir}"]:not(:disabled)`);
+    const toggle = row.querySelector('[data-provider-toggle]');
+    const candidates = [];
+    const push = (el) => { if (el && !candidates.includes(el)) candidates.push(el); };
+    if (moveDir === 'up' || moveDir === 'down') {
+      push(move(moveDir));
+      push(move(moveDir === 'up' ? 'down' : 'up'));
+      push(toggle);
+    } else {
+      push(toggle);
+      push(move('up'));
+      push(move('down'));
+    }
+    const target = candidates.find((el) => isFocusableVisible(el));
+    if (target) {
+      try { target.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+      if (document.activeElement === target) return;
+    }
+  }
+  ensureSettingsHubFocus();
+}
+
+function refreshSettingsHub() {
+  syncSettingsHubDynamic();
+  syncSettingsHubPlayerControls();
+  syncSettingsHubPreviewArt();
+  syncSettingsHubLyricsControls();
+  syncSettingsHubSleepTimer();
+  syncSettingsHubSearchScreen();
+  syncSettingsHubAbout();
+  applySettingsHubLyricsTabUI();
+  if (settingsHubSearchMode) {
+    const input = $('sb-hub-search-input');
+    const q = input ? input.value.trim() : '';
+    if (q) renderSettingsHubSearchResults(q);
+  }
+}
+
+// ---- Open / close -----------------------------------------------------------
+function openSettingsHub(triggerEl = null) {
+  const hub = $('settings-hub');
+  if (!hub) return;
+  if (triggerEl) settingsHubLastTrigger = triggerEl;
+  if (isSettingsHubOpen()) {
+    refreshSettingsHub();
+    return;
+  }
+  settingsHubHistory = [];
+  settingsHubSearchMode = false;
+  settingsHubSearchReturn = 'home';
+  settingsHubLyricsTab = 'reading';
+  clearSettingsHubSearchChrome();
+  clearSettingsHubHighlight();
+  settingsHubScreen = 'home';
+  refreshSettingsHub();
+  renderSettingsHubScreen();
+  const body = $('sb-hub-body');
+  if (body) body.scrollTop = 0;
+  openAccessibleModal(hub, $('sb-hub-close'), triggerEl || settingsHubLastTrigger || null);
+}
+
+function closeSettingsHub() {
+  const hub = $('settings-hub');
+  if (!hub || hub.classList.contains('hidden')) return;
+  clearSettingsHubHighlight();
+  settingsHubSearchMode = false;
+  clearSettingsHubSearchChrome();
+  closeAccessibleModal(hub);
+}
+
+// ---- Toggles, sliders, resets ----------------------------------------------
+function handleSettingsHubToggle(el) {
+  const kind = el && el.dataset ? el.dataset.hubToggle : '';
+  if (!kind) return;
+  if (kind === 'vinyl-spin') {
+    state.vinylSpin = !(state.vinylSpin !== false);
+    localStorage.setItem('songbuddy_vinyl_spin', state.vinylSpin ? 'true' : 'false');
+    syncVinylSpinPreference();
+    showToastNotification(`Spinning vinyl ${state.vinylSpin ? 'on' : 'off'}`);
+  } else if (kind === 'lyrics-art') {
+    updatePlayerUiSettings({ albumArtBesideLyrics: !playerUiSettings.albumArtBesideLyrics });
+  } else if (kind === 'whole-cover') {
+    updatePlayerUiSettings({ wholeCover: !playerUiSettings.wholeCover });
+  } else if (kind === 'autohide-controls') {
+    updatePlayerUiSettings({ autoHideControls: !playerUiSettings.autoHideControls });
+  } else if (kind === 'autoplay') {
+    state.autoplay = !(state.autoplay !== false);
+    localStorage.setItem('songbuddy_autoplay', state.autoplay ? 'true' : 'false');
+    const sw = $('queue-autoplay-switch');
+    if (sw) sw.checked = state.autoplay;
+    showToastNotification(`Autoplay ${state.autoplay ? 'Enabled' : 'Disabled'}`);
+    renderQueueDrawer();
+  } else if (kind === 'screenoff') {
+    toggleScreenOffMode();
+  } else if (kind === 'keepawake') {
+    state.keepScreenAwake = !state.keepScreenAwake;
+    localStorage.setItem('songbuddy_keepawake', state.keepScreenAwake ? 'true' : 'false');
+    if (state.keepScreenAwake) requestScreenWakeLock();
+    else releaseScreenWakeLock();
+    showToastNotification(`Keep screen on ${state.keepScreenAwake ? 'enabled' : 'disabled'}`);
+  } else if (kind === 'lyrics-keep-screen') {
+    saveLyricsSettingsPatch({ keep_screen_on: !lyricsUiSettings.keep_screen_on });
+  } else if (kind === 'lyrics-line-in-player') {
+    saveLyricsSettingsPatch({ line_in_player: !lyricsUiSettings.line_in_player });
+  } else if (kind === 'lyrics-multi-person') {
+    saveLyricsSettingsPatch({ multi_person: !lyricsUiSettings.multi_person });
+  } else if (kind === 'lyrics-translation') {
+    saveLyricsSettingsPatch({ show_translation: !lyricsUiSettings.show_translation });
+  } else if (kind === 'lyrics-transliteration') {
+    saveLyricsSettingsPatch({ show_transliteration: !lyricsUiSettings.show_transliteration });
+  } else if (kind === 'lyrics-best-timing') {
+    const nextMode = lyricsUiSettings.timing_mode === 'provider_order' ? 'best_timing' : 'provider_order';
+    saveLyricsSettingsPatch({ timing_mode: nextMode });
+  }
+  syncSettingsHubDynamic();
+  syncSettingsHubPlayerControls();
+  syncSettingsHubLyricsControls();
+}
+
+function handleSettingsHubReset(kind) {
+  if (kind === 'lyrics-font') {
+    saveLyricsSettingsPatch({ font_scale: 100 }, { silent: true });
+  } else if (kind === 'lyrics-timing') {
+    setLyricsOffsetMs(0, { markOverride: Boolean(state.lyrics.trackKey) });
+    if (state.currentTrack) persistTrackLyricsOffset(0);
+  } else if (kind === 'lyrics-global') {
+    saveLyricsSettingsPatch({ global_offset_ms: 0 }, { silent: true });
+  }
+}
+
+// ---- Actions ----------------------------------------------------------------
+function runSettingsHubTrackSearch(query) {
+  const q = String(query || '').trim();
+  if (!q) return;
+  if (isMobileTabLayout()) {
+    const top = $('search-input');
+    if (top) top.value = q;
+    openMobileSearch(q, { focusInput: false });
+    return;
+  }
+  const input = $('search-input');
+  if (input) input.value = q;
+  handleSearch(q, true);
+}
+
+function runSettingsHubRecentSearch(query) {
+  const q = String(query || '').trim();
+  if (!q) return;
+  closeSettingsHub();
+  runSettingsHubTrackSearch(q);
+}
+
+function runSettingsHubAction(action, triggerEl = null) {
+  if (!action) return;
+  if (action === 'clear-recents') {
+    saveRecentSearches([]);
+    renderRecentSearches();
+    syncSettingsHubSearchScreen();
+    showToastNotification('Recent searches cleared');
+    ensureSettingsHubFocus();
+    return;
+  }
+  if (action === 'clear-search-cache') {
+    try { localStorage.removeItem(SEARCH_CACHE_KEY); } catch (e) { /* ignore */ }
+    syncSettingsHubSearchScreen();
+    showToastNotification('Offline search cache cleared');
+    ensureSettingsHubFocus();
+    return;
+  }
+  if (action === 'profile-edit') {
+    openProfileEditSheet(triggerEl || $('sb-hub-close'));
+    return;
+  }
+
+  closeSettingsHub();
+  const returnTrigger = (settingsHubLastTrigger && isFocusableVisible(settingsHubLastTrigger))
+    ? settingsHubLastTrigger
+    : ($('user-profile-pill') || null);
+
+  switch (action) {
+    case 'favs':
+      if (isMobileTabLayout()) {
+        showMobileExploreTab('dock-btn-home');
+        switchView('library', 'favourites');
+      } else {
+        switchView('library');
+        updateDockActive('dock-btn-music');
+      }
+      break;
+    case 'stats':
+      openStatsModal(returnTrigger);
+      break;
+    case 'bluetooth':
+      openBluetoothModal(returnTrigger);
+      break;
+    case 'cinema':
+      toggleCinemaAmbilight();
+      break;
+    case 'updates':
+      openAppUpdateModal(returnTrigger);
+      break;
+    case 'install':
+      handlePWAInstallClick();
+      break;
+    case 'sleep-timer':
+      openSleepTimerSheet(returnTrigger);
+      break;
+    case 'account-sync':
+      syncCloudNow();
+      break;
+    case 'account-auth':
+      openAuthModal(returnTrigger);
+      break;
+    case 'account-export':
+      exportLibraryBackup();
+      break;
+    case 'account-server':
+      if (typeof window.openServerSettings === 'function') window.openServerSettings();
+      break;
+    case 'account-logout':
+      logoutUser();
+      break;
+    default:
+      break;
+  }
+}
+
+// ---- Init -------------------------------------------------------------------
+function initSettingsHub() {
+  if (settingsHubBound) return;
+  settingsHubBound = true;
+
+  const hub = $('settings-hub');
+  if (!hub) return;
+
+  // Entry points
+  $('dock-action-settings')?.addEventListener('click', () => {
+    toggleDockUserPopover(true);
+    openSettingsHub($('dock-btn-user'));
+  });
+  $('btn-menu-settings')?.addEventListener('click', () => {
+    closeUserDropdown();
+    openSettingsHub($('user-profile-pill'));
+  });
+
+  // Close / back / search chrome
+  $('settings-hub-backdrop')?.addEventListener('click', () => closeSettingsHub());
+  $('sb-hub-close')?.addEventListener('click', () => closeSettingsHub());
+  $('sb-hub-back')?.addEventListener('click', () => settingsHubBack());
+  $('sb-hub-search-toggle')?.addEventListener('click', () => openSettingsHubSearch());
+  $('sb-hub-search-cancel')?.addEventListener('click', () => exitSettingsHubSearch());
+  $('sb-hub-search-clear')?.addEventListener('click', () => {
+    const input = $('sb-hub-search-input');
+    if (!input) return;
+    input.value = '';
+    handleSettingsHubSearchInput();
+    try { input.focus({ preventScroll: true }); } catch (e) { try { input.focus(); } catch (err) { /* ignore */ } }
+  });
+
+  const searchInput = $('sb-hub-search-input');
+  searchInput?.addEventListener('input', () => handleSettingsHubSearchInput());
+  searchInput?.addEventListener('search', () => handleSettingsHubSearchInput());
+  searchInput?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    if (settingsHubCurrentResults.length) selectSettingsHubResult(0);
+  });
+
+  // Hub click delegation
+  hub.addEventListener('click', (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+
+    const resultBtn = target.closest('[data-hub-result-index]');
+    if (resultBtn && hub.contains(resultBtn)) {
+      selectSettingsHubResult(resultBtn.dataset.hubResultIndex);
+      return;
+    }
+    const chip = target.closest('[data-hub-recent-query]');
+    if (chip && hub.contains(chip)) {
+      runSettingsHubRecentSearch(chip.dataset.hubRecentQuery);
+      return;
+    }
+    const providerMove = target.closest('#sb-hub-lyrics-providers-list [data-provider-move]');
+    if (providerMove && hub.contains(providerMove)) {
+      const providerId = providerMove.dataset.providerId;
+      const moveDir = providerMove.dataset.providerMove;
+      Promise.resolve(moveLyricsProvider(providerId, moveDir)).catch(() => {}).then(() => focusSettingsHubProviderControl(providerId, moveDir));
+      focusSettingsHubProviderControl(providerId, moveDir);
+      return;
+    }
+    const providerToggle = target.closest('#sb-hub-lyrics-providers-list [data-provider-toggle]');
+    if (providerToggle && hub.contains(providerToggle)) {
+      const providerId = providerToggle.dataset.providerToggle;
+      Promise.resolve(toggleLyricsProvider(providerId)).catch(() => {}).then(() => focusSettingsHubProviderControl(providerId, null));
+      focusSettingsHubProviderControl(providerId, null);
+      return;
+    }
+    const go = target.closest('[data-hub-go]');
+    if (go && hub.contains(go)) {
+      showSettingsHubScreen(go.dataset.hubGo);
+      return;
+    }
+    const actionEl = target.closest('[data-hub-action]');
+    if (actionEl && hub.contains(actionEl)) {
+      if (actionEl.dataset.hubAction === 'profile-edit') {
+        openProfileEditSheet(actionEl);
+        return;
+      }
+      runSettingsHubAction(actionEl.dataset.hubAction, actionEl);
+      return;
+    }
+    const coverBtn = target.closest('[data-hub-cover-style]');
+    if (coverBtn && hub.contains(coverBtn)) {
+      updatePlayerUiSettings({ coverStyle: coverBtn.dataset.hubCoverStyle });
+      return;
+    }
+    const fadeBtn = target.closest('[data-hub-cover-fade]');
+    if (fadeBtn && hub.contains(fadeBtn)) {
+      if (playerUiSettings.coverStyle === 'full') {
+        updatePlayerUiSettings({ coverFade: fadeBtn.dataset.hubCoverFade });
+      }
+      return;
+    }
+    const miniBtn = target.closest('[data-hub-mini-style]');
+    if (miniBtn && hub.contains(miniBtn)) {
+      updatePlayerUiSettings({ miniPlayer: miniBtn.dataset.hubMiniStyle });
+      return;
+    }
+    const toggle = target.closest('[data-hub-toggle]');
+    if (toggle && hub.contains(toggle)) {
+      handleSettingsHubToggle(toggle);
+      return;
+    }
+    const tab = target.closest('[data-hub-lyrics-tab]');
+    if (tab && hub.contains(tab)) {
+      setSettingsHubLyricsTab(tab.dataset.hubLyricsTab);
+      return;
+    }
+    const reset = target.closest('[data-hub-reset]');
+    if (reset && hub.contains(reset)) {
+      handleSettingsHubReset(reset.dataset.hubReset);
+      return;
+    }
+  });
+
+  // Lyrics sliders
+  const fontSlider = $('sb-hub-lyrics-font-slider');
+  fontSlider?.addEventListener('input', () => {
+    const val = Math.max(70, Math.min(200, Math.round(Number(fontSlider.value) || 100)));
+    lyricsUiSettings = normalizeLyricsSettings(Object.assign({}, lyricsUiSettings, { font_scale: val }));
+    applyLyricsSettings({ font_scale: val });
+  });
+  fontSlider?.addEventListener('change', () => {
+    const val = Math.max(70, Math.min(200, Math.round(Number(fontSlider.value) || 100)));
+    saveLyricsSettingsPatch({ font_scale: val }, { silent: true });
+  });
+
+  const timingSlider = $('sb-hub-lyrics-timing-slider');
+  timingSlider?.addEventListener('input', () => {
+    setLyricsOffsetMs(clampLyricsOffset(Number(timingSlider.value) || 0), { markOverride: true });
+  });
+  timingSlider?.addEventListener('change', () => {
+    const next = clampLyricsOffset(Number(timingSlider.value) || 0);
+    setLyricsOffsetMs(next, { markOverride: true });
+    if (state.currentTrack) persistTrackLyricsOffset(next);
+  });
+
+  const globalSlider = $('sb-hub-lyrics-global-slider');
+  globalSlider?.addEventListener('input', () => {
+    const val = clampLyricsOffset(Number(globalSlider.value) || 0);
+    lyricsUiSettings = normalizeLyricsSettings(Object.assign({}, lyricsUiSettings, { global_offset_ms: val }));
+    saveLocalLyricsSettings();
+    applyLyricsSettings({ global_offset_ms: val });
+  });
+  globalSlider?.addEventListener('change', () => {
+    saveLyricsSettingsPatch({ global_offset_ms: clampLyricsOffset(Number(globalSlider.value) || 0) }, { silent: true });
+  });
+
+  // Capture phase: Escape steps back inside the hub (search -> back -> close).
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const editSheet = $('profile-edit-sheet');
+    if (editSheet && !editSheet.classList.contains('hidden')) return; // Edit profile closes itself first.
+    const overlay = $('settings-hub');
+    if (!overlay || overlay.classList.contains('hidden')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (settingsHubSearchMode) {
+      exitSettingsHubSearch();
+    } else if (settingsHubScreen !== 'home') {
+      settingsHubBack();
+    } else {
+      closeSettingsHub();
+    }
+  }, true);
+
+  initProfileEditSheet();
+  refreshSettingsHub();
+}
+
+window.SongBuddySettings = {
+  open: (trigger) => openSettingsHub(trigger || null),
+  close: () => closeSettingsHub(),
+  go: (screen, opts) => showSettingsHubScreen(screen, opts || {}),
+  getScreen: () => settingsHubScreen,
+  back: () => settingsHubBack(),
+  refresh: () => refreshSettingsHub(),
+  openSearch: () => openSettingsHubSearch(),
+  exitSearch: () => exitSettingsHubSearch(),
+  search: (query) => {
+    if (!isSettingsHubOpen()) return;
+    if (!settingsHubSearchMode) openSettingsHubSearch();
+    const input = $('sb-hub-search-input');
+    if (input) input.value = String(query || '');
+    handleSettingsHubSearchInput();
+  },
+  getIndex: () => SETTINGS_HUB_INDEX.slice()
+};
+
+
+// ============================================================================
+// ONBOARDING (Step E)
+// First-run welcome flow shown after the native welcome screen hands off to
+// MainActivity. Completion is stored locally; the native welcome is untouched.
+// ============================================================================
+const ONBOARDING_STORAGE_KEY = 'songbuddy_onboarding_v1';
+const ONBOARDING_STEP_COUNT = 4;
+
+let onboardingInitialized = false;
+let onboardingStep = 0;
+let onboardingReturnFocus = null;
+let onboardingNotifyState = 'off';
+let onboardingNotifyRequestId = 0;
+
+const ONBOARDING_NOTIFY_COPY = {
+  off: "Notifications are off. Turn them on to see what's playing.",
+  requesting: 'Waiting for your answer…',
+  granted: 'Notifications are on. Playback controls will show up on your lock screen and in the notification shade.',
+  denied: 'Notifications are blocked for SongBuddy right now. You can still allow them later in your device settings.',
+  unsupported: "This device can't show system notifications — playback still works inside the app."
+};
+
+function isOnboardingCompleted() {
+  try {
+    return localStorage.getItem(ONBOARDING_STORAGE_KEY) === 'done';
+  } catch (e) {
+    return false;
+  }
+}
+
+function markOnboardingCompleted() {
+  try {
+    localStorage.setItem(ONBOARDING_STORAGE_KEY, 'done');
+  } catch (e) {
+    /* Storage can be unavailable in private modes; onboarding still closes. */
+  }
+}
+
+function isOnboardingOpen() {
+  const overlay = $('onboarding-overlay');
+  return !!(overlay && !overlay.classList.contains('hidden'));
+}
+
+function setOnboardingStep(step, opts = {}) {
+  const overlay = $('onboarding-overlay');
+  if (!overlay) return;
+  const total = ONBOARDING_STEP_COUNT;
+  const next = Math.max(0, Math.min(total - 1, Number(step) || 0));
+  const changed = next !== onboardingStep;
+  onboardingStep = next;
+
+  overlay.querySelectorAll('.sb-onboard-step').forEach((section) => {
+    const active = (Number(section.dataset.onboardStep) || 0) === next;
+    section.classList.toggle('hidden', !active);
+    section.setAttribute('aria-hidden', active ? 'false' : 'true');
+  });
+
+  const title = $('sb-onboard-title-' + next);
+  const desc = $('sb-onboard-desc-' + next);
+  if (title) overlay.setAttribute('aria-labelledby', title.id);
+  if (desc) overlay.setAttribute('aria-describedby', desc.id);
+
+  const backBtn = $('sb-onboard-back');
+  if (backBtn) {
+    backBtn.classList.toggle('hidden', next === 0);
+    backBtn.disabled = next === 0;
+  }
+
+  const count = $('sb-onboard-count');
+  if (count) count.textContent = `${next + 1} / ${total}`;
+
+  const dots = $('sb-onboard-dots');
+  if (dots) {
+    dots.setAttribute('aria-valuenow', String(next + 1));
+    dots.setAttribute('aria-valuetext', `Page ${next + 1} of ${total}`);
+    dots.querySelectorAll('.sb-onboard-dot').forEach((dot, i) => {
+      dot.classList.toggle('is-active', i === next);
+      dot.classList.toggle('is-done', i < next);
+    });
+  }
+
+  const nextBtn = $('sb-onboard-next');
+  const nextLabel = $('sb-onboard-next-label');
+  const isLast = next === total - 1;
+  if (nextLabel) nextLabel.textContent = isLast ? 'Start listening' : 'Next';
+  if (nextBtn) {
+    nextBtn.setAttribute('aria-label', isLast ? 'Start listening' : `Next page, ${next + 2} of ${total}`);
+  }
+
+  const live = $('sb-onboard-live');
+  if (live && opts.announce !== false) {
+    const heading = title ? title.textContent.trim() : '';
+    live.textContent = `Page ${next + 1} of ${total}: ${heading}`;
+  }
+
+  if (changed) {
+    const stage = $('sb-onboard-stage');
+    if (stage) stage.scrollTop = 0;
+  }
+}
+
+function getOnboardingFocusable() {
+  const overlay = $('onboarding-overlay');
+  if (!overlay) return [];
+  return Array.from(overlay.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+    .filter((el) => isFocusableVisible(el));
+}
+
+function ensureOnboardingFocus() {
+  const overlay = $('onboarding-overlay');
+  if (!overlay || overlay.classList.contains('hidden')) return;
+  const active = document.activeElement;
+  if (active && overlay.contains(active) && isFocusableVisible(active)) return;
+  const nextBtn = $('sb-onboard-next');
+  const target = (nextBtn && isFocusableVisible(nextBtn)) ? nextBtn : getOnboardingFocusable()[0];
+  if (target) {
+    try { target.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+  }
+}
+
+function onboardingBack() {
+  if (!isOnboardingOpen() || onboardingStep <= 0) return;
+  const active = document.activeElement;
+  setOnboardingStep(onboardingStep - 1, { announce: true });
+  // The back button hides on page 0, so hand focus to Next when needed.
+  const nextBtn = $('sb-onboard-next');
+  const lostFocus = onboardingStep === 0 || !active || active === document.body || !isFocusableVisible(active) || !isOnboardingOpen();
+  if (lostFocus && nextBtn) {
+    try { nextBtn.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+  }
+}
+
+function handleOnboardingKeydown(e) {
+  if (!isOnboardingOpen()) return;
+  if (e.key === 'Escape') {
+    if (e.repeat) return;
+    e.preventDefault();
+    e.stopPropagation();
+    completeOnboarding('escape');
+    return;
+  }
+  if (e.key !== 'Tab') return;
+  const focusables = getOnboardingFocusable();
+  if (!focusables.length) {
+    e.preventDefault();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+  if (!active || !focusables.includes(active)) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus({ preventScroll: true });
+    return;
+  }
+  if (e.shiftKey && active === first) {
+    e.preventDefault();
+    last.focus({ preventScroll: true });
+  } else if (!e.shiftKey && active === last) {
+    e.preventDefault();
+    first.focus({ preventScroll: true });
+  }
+}
+
+function openOnboarding(opts = {}) {
+  const overlay = $('onboarding-overlay');
+  if (!overlay) return false;
+  const alreadyOpen = isOnboardingOpen();
+  if (!alreadyOpen) {
+    const active = document.activeElement;
+    onboardingReturnFocus = (active && active !== document.body && !overlay.contains(active) && isFocusableVisible(active))
+      ? active
+      : null;
+    // Onboarding owns the whole screen: dismiss competing popovers/sheets.
+    if (typeof closeUserDropdown === 'function') closeUserDropdown();
+    if (typeof isSettingsHubOpen === 'function' && isSettingsHubOpen() && typeof closeSettingsHub === 'function') {
+      closeSettingsHub();
+    }
+    document.body.classList.remove('dock-popover-open');
+    const dockPopover = $('dock-user-popover');
+    if (dockPopover) dockPopover.classList.add('hidden');
+    overlay.classList.remove('hidden');
+    overlay.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('sb-onboard-open');
+  }
+
+  onboardingStep = -1;
+  const requested = Number.isFinite(Number(opts.step)) ? Number(opts.step) : 0;
+  setOnboardingStep(requested, { announce: false });
+  const live = $('sb-onboard-live');
+  if (live) {
+    const heading = $('sb-onboard-title-' + onboardingStep);
+    live.textContent = `Page ${onboardingStep + 1} of ${ONBOARDING_STEP_COUNT}: ${heading ? heading.textContent.trim() : ''}`;
+  }
+
+  onboardingNotifyRequestId += 1;
+  onboardingNotifyState = 'off';
+  syncOnboardingNotificationUI();
+  refreshOnboardingNotificationState();
+  ensureOnboardingFocus();
+  return true;
+}
+
+function completeOnboarding(reason = 'done') {
+  const overlay = $('onboarding-overlay');
+  if (!overlay) return false;
+  const wasOpen = isOnboardingOpen();
+  markOnboardingCompleted();
+  if (!wasOpen) return false;
+
+  overlay.classList.add('hidden');
+  overlay.setAttribute('aria-hidden', 'true');
+  overlay.dataset.lastCloseReason = String(reason || 'done');
+  document.body.classList.remove('sb-onboard-open');
+  const live = $('sb-onboard-live');
+  if (live) live.textContent = '';
+
+  const prev = onboardingReturnFocus;
+  onboardingReturnFocus = null;
+  let target = (prev && isFocusableVisible(prev)) ? prev : null;
+  if (!target) {
+    const selectors = isMobileTabLayout()
+      ? ['dock-btn-home', 'dock-btn-music', 'search-input']
+      : ['user-profile-pill', 'search-input', 'btn-menu-settings'];
+    for (const id of selectors) {
+      const el = $(id);
+      if (isFocusableVisible(el)) { target = el; break; }
+    }
+  }
+  if (target) {
+    try { target.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+  }
+  return true;
+}
+
+function getOnboardingNotifyElements() {
+  return {
+    card: $('sb-onboard-perm-card'),
+    status: $('sb-onboard-notify-status'),
+    btn: $('sb-onboard-notify-btn'),
+    btnLabel: $('sb-onboard-notify-btn-label'),
+    done: $('sb-onboard-notify-done')
+  };
+}
+
+function syncOnboardingNotificationUI() {
+  const { card, status, btn, btnLabel, done } = getOnboardingNotifyElements();
+  const state = onboardingNotifyState;
+  const hadBtnFocus = !!(btn && document.activeElement === btn);
+
+  if (card) card.dataset.notifyState = state;
+  if (status) status.textContent = ONBOARDING_NOTIFY_COPY[state] || ONBOARDING_NOTIFY_COPY.off;
+
+  if (btn) {
+    const showBtn = state === 'off' || state === 'denied' || state === 'requesting';
+    btn.classList.toggle('hidden', !showBtn);
+    btn.disabled = state === 'requesting';
+    btn.setAttribute('aria-busy', state === 'requesting' ? 'true' : 'false');
+    if (hadBtnFocus && (btn.disabled || !showBtn)) {
+      // Hiding or disabling the button drops focus to <body>; land keyboard users on Next.
+      const nextBtn = $('sb-onboard-next');
+      if (nextBtn) {
+        try { nextBtn.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+      }
+    }
+  }
+  if (btnLabel) {
+    btnLabel.textContent = state === 'requesting'
+      ? 'Waiting for permission…'
+      : (state === 'denied' ? 'Try again' : 'Allow notifications');
+  }
+  if (done) {
+    const showDone = state === 'granted';
+    done.classList.toggle('hidden', !showDone);
+    done.setAttribute('aria-hidden', showDone ? 'false' : 'true');
+  }
+}
+
+function detectOnboardingNotificationState() {
+  const plugin = getNativePlaybackPlugin();
+  if (plugin && typeof plugin.getStatus === 'function') {
+    return Promise.resolve(plugin.getStatus())
+      .then((status) => (status && status.notificationPermission === true ? 'granted' : 'off'))
+      .catch(() => 'off');
+  }
+  if (typeof Notification === 'undefined') return Promise.resolve('unsupported');
+  if (Notification.permission === 'granted') return Promise.resolve('granted');
+  if (Notification.permission === 'denied') return Promise.resolve('denied');
+  return Promise.resolve('off');
+}
+
+function refreshOnboardingNotificationState() {
+  if (onboardingNotifyState === 'requesting') return Promise.resolve(onboardingNotifyState);
+  const reqId = ++onboardingNotifyRequestId;
+  return detectOnboardingNotificationState().then((state) => {
+    if (reqId !== onboardingNotifyRequestId) return onboardingNotifyState;
+    if (onboardingNotifyState === 'requesting') return onboardingNotifyState;
+    onboardingNotifyState = state;
+    syncOnboardingNotificationUI();
+    return state;
+  });
+}
+
+function requestOnboardingNotifications() {
+  if (onboardingNotifyState === 'requesting' || onboardingNotifyState === 'granted') {
+    return Promise.resolve(onboardingNotifyState);
+  }
+
+  const plugin = getNativePlaybackPlugin();
+  if (plugin && typeof plugin.requestNotificationPermission === 'function') {
+    onboardingNotifyState = 'requesting';
+    syncOnboardingNotificationUI();
+    // Onboarding asked explicitly, so playback should not prompt a second time.
+    nativePlaybackPermissionRequested = true;
+    const reqId = ++onboardingNotifyRequestId;
+    return Promise.resolve(plugin.requestNotificationPermission()).then((res) => {
+      const granted = !!(res && res.granted);
+      if (reqId === onboardingNotifyRequestId && onboardingNotifyState === 'requesting') {
+        onboardingNotifyState = granted ? 'granted' : 'denied';
+        syncOnboardingNotificationUI();
+        if (granted) refreshNativeNotificationIfGranted();
+      }
+      return onboardingNotifyState;
+    }).catch(() => {
+      if (reqId === onboardingNotifyRequestId && onboardingNotifyState === 'requesting') {
+        onboardingNotifyState = 'denied';
+        syncOnboardingNotificationUI();
+      }
+      return onboardingNotifyState;
+    });
+  }
+
+  if (typeof Notification === 'undefined') {
+    onboardingNotifyState = 'unsupported';
+    syncOnboardingNotificationUI();
+    return Promise.resolve(onboardingNotifyState);
+  }
+  if (Notification.permission === 'granted') {
+    onboardingNotifyState = 'granted';
+    syncOnboardingNotificationUI();
+    return Promise.resolve(onboardingNotifyState);
+  }
+  if (Notification.permission === 'denied') {
+    onboardingNotifyState = 'denied';
+    syncOnboardingNotificationUI();
+    return Promise.resolve(onboardingNotifyState);
+  }
+
+  onboardingNotifyState = 'requesting';
+  syncOnboardingNotificationUI();
+  const reqId = ++onboardingNotifyRequestId;
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (permission) => {
+      if (settled) return;
+      settled = true;
+      if (reqId === onboardingNotifyRequestId && onboardingNotifyState === 'requesting') {
+        onboardingNotifyState = permission === 'granted'
+          ? 'granted'
+          : (permission === 'denied' ? 'denied' : 'off');
+        syncOnboardingNotificationUI();
+      }
+      resolve(onboardingNotifyState);
+    };
+    try {
+      const maybePromise = Notification.requestPermission(finish);
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(finish).catch(() => finish(Notification.permission));
+      }
+    } catch (e) {
+      finish(Notification.permission);
+    }
+  });
+}
+
+function initOnboarding() {
+  if (onboardingInitialized) return;
+  const overlay = $('onboarding-overlay');
+  if (!overlay) return;
+  onboardingInitialized = true;
+
+  $('sb-onboard-next')?.addEventListener('click', () => {
+    if (onboardingStep >= ONBOARDING_STEP_COUNT - 1) {
+      completeOnboarding('finish');
+    } else {
+      setOnboardingStep(onboardingStep + 1, { announce: true });
+    }
+  });
+  $('sb-onboard-back')?.addEventListener('click', onboardingBack);
+  $('sb-onboard-skip')?.addEventListener('click', () => completeOnboarding('skip'));
+  $('sb-onboard-notify-btn')?.addEventListener('click', () => {
+    requestOnboardingNotifications();
+  });
+
+  document.addEventListener('keydown', handleOnboardingKeydown, true);
+  window.addEventListener('focus', () => {
+    if (isOnboardingOpen() && onboardingNotifyState !== 'requesting') {
+      refreshOnboardingNotificationState();
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && isOnboardingOpen() && onboardingNotifyState !== 'requesting') {
+      refreshOnboardingNotificationState();
+    }
+  });
+
+  // Auto-open on first run unless the native welcome already routed to sign-in.
+  const authOverlay = $('auth-overlay');
+  const authOpen = !!(authOverlay && !authOverlay.classList.contains('hidden'));
+  if (!isOnboardingCompleted() && !authOpen) {
+    openOnboarding({ auto: true });
+  }
+}
+
+window.SongBuddyOnboarding = {
+  open: (opts) => openOnboarding(opts || {}),
+  close: (reason) => completeOnboarding(reason || 'api'),
+  next: () => {
+    if (!isOnboardingOpen()) return false;
+    if (onboardingStep >= ONBOARDING_STEP_COUNT - 1) return completeOnboarding('finish');
+    setOnboardingStep(onboardingStep + 1, { announce: true });
+    return true;
+  },
+  back: () => {
+    onboardingBack();
+    return isOnboardingOpen();
+  },
+  skip: () => completeOnboarding('skip'),
+  goTo: (step) => setOnboardingStep(step, { announce: true }),
+  getStep: () => onboardingStep,
+  getStepCount: () => ONBOARDING_STEP_COUNT,
+  isOpen: () => isOnboardingOpen(),
+  isCompleted: () => isOnboardingCompleted(),
+  reset: () => {
+    try { localStorage.removeItem(ONBOARDING_STORAGE_KEY); } catch (e) { /* ignore */ }
+  },
+  refreshNotificationState: () => refreshOnboardingNotificationState(),
+  requestNotifications: () => requestOnboardingNotifications(),
+  getNotificationState: () => onboardingNotifyState
+};
 
 // Start application when DOM is ready
 if (document.readyState === 'loading') {

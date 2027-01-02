@@ -12,6 +12,7 @@ import ipaddress
 import psutil
 import urllib.parse
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from collections import OrderedDict
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
@@ -38,6 +39,7 @@ from feature_flags import (
     ENABLE_BUDDY_FEED,
     ENABLE_PARTY_JUKEBOX,
     ENABLE_SHARE_LINKS,
+    ENABLE_SECONDARY_PLAYBACK,
 )
 from auth import auth_manager, extract_bearer_token
 from validators import (
@@ -62,7 +64,14 @@ from validators import (
 )
 from rate_limiter import AdvancedRateLimiter
 from library_store import library_store
-from importer import import_playlist_by_url
+from importer import is_safe_import_url
+from job_queue import (
+    JobQueueError,
+    JobQueueUnavailable,
+    get_job_queue,
+    is_valid_job_id,
+    job_status_view,
+)
 from network_resilience import (
     cookie_pool_manager,
     fetch_sponsorblock_segments,
@@ -77,8 +86,22 @@ from social_jukebox import (
 )
 from recommender import recommendation_engine
 from search_engine import search_engine, classify_media_type
+from search_index import (
+    LocalSearchIndex,
+    ProviderRegistry,
+    fetch_youtube_music_candidates,
+    local_search_index,
+    search_provider_registry,
+)
+from lyrics_engine import (
+    lyrics_engine,
+    parse_lrc as parse_lyrics_lrc,
+    track_key as _lyrics_track_key,
+)
+from link_resolver import resolve_music_link, LinkResolveError
 from buddy_feed import buddy_feed_manager
 from kv_cache import kv_get_json, kv_set_json
+import secondary_playback
 
 # Track server start time
 SERVER_START_TIME = time.time()
@@ -156,6 +179,7 @@ FEATURE_ROUTES = (
     ("/api/social", ENABLE_BUDDY_FEED),
     ("/api/jukebox", ENABLE_PARTY_JUKEBOX),
     ("/api/share", ENABLE_SHARE_LINKS),
+    ("/api/secondary", ENABLE_SECONDARY_PLAYBACK),
 )
 
 # TODO(validate-before-re-enable): the handlers below are disabled by default
@@ -224,8 +248,21 @@ CORS_ALLOWED_HEADERS = (
 OPERATOR_HEADER_NAME = "X-Operator-Secret"
 OPERATOR_AUTH_ERROR_MESSAGE = "Operator authorization required."
 OPERATOR_SECRET_MIN_LENGTH = 32
-OPERATOR_GET_ENDPOINTS = frozenset({"/api/health/detailed", "/api/health/cookies"})
+OPERATOR_GET_ENDPOINTS = frozenset({
+    "/api/health/detailed",
+    "/api/health/cookies",
+    "/api/jobs/failed",
+})
+CRON_SECRET_MIN_LENGTH = 32
 MAX_STREAM_OFFSET = 10 ** 12
+
+
+def _constant_time_secret_match(configured: str, provided: str) -> bool:
+    """Constant-time secret comparison with a UTF-8 fallback for non-ASCII input."""
+    try:
+        return secrets.compare_digest(configured, provided)
+    except TypeError:
+        return secrets.compare_digest(configured.encode("utf-8"), provided.encode("utf-8"))
 
 
 def _normalize_origin(value: str) -> str:
@@ -285,6 +322,25 @@ def _is_allowed_http_url(value: str, max_length: int = 2048) -> bool:
     if not parsed.hostname or parsed.username is not None or parsed.password is not None:
         return False
     return True
+
+
+def _normalize_playlist_import_url(value: str) -> str:
+    """Lower-cases scheme/host, drops fragments, and strips whitespace for dedupe keys."""
+    candidate = value.strip()
+    try:
+        parsed = urllib.parse.urlsplit(candidate)
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError:
+        return candidate
+    if not host or parsed.username is not None or parsed.password is not None:
+        return candidate
+    scheme = parsed.scheme.lower()
+    default_port = (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
+    netloc = host
+    if port and not default_port:
+        netloc = f"{host}:{port}"
+    return urllib.parse.urlunsplit((scheme, netloc, parsed.path, parsed.query, ""))
 
 
 def _is_allowed_thumbnail_url(value: str) -> bool:
@@ -423,10 +479,20 @@ RATE_LIMIT_ROUTE_KEYS = {
     "/api/stream": "api_stream",
     "/api/stream/refresh": "api_stream",
     "/api/stream/prewarm": "api_stream",
+    "/api/resolve": "api_stream",
+    "/api/secondary/status": "api_stream",
+    "/api/secondary/resolve": "api_stream",
+    "/api/secondary/stream": "api_stream",
     "/api/radio": "api_radio",
     "/api/lyrics": "api_lyrics",
     "/api/lyrics/sse": "api_lyrics",
+    "/api/lyrics/prefetch": "api_lyrics",
+    "/api/lyrics/settings": "api_lyrics",
+    "/api/lyrics/search": "api_lyrics",
+    "/api/lyrics/offset": "api_lyrics",
+    "/api/lyrics/save": "api_lyrics",
     "/api/karaoke": "api_lyrics",
+    "/api/link/resolve": "api_search",
     "/api/feedback": "api_feedback",
 }
 
@@ -730,74 +796,521 @@ def get_cookie_health_status() -> Dict[str, Any]:
     """Automated probe inspecting YouTube session cookies, pool rotation, and expiry horizons."""
     return cookie_pool_manager.get_health_metrics()
 
+# Public Invidious companion mirrors queried only when direct extraction fails. Serverless or
+# datacenter egress IPs are challenged by YouTube ("Sign in to confirm you're not a bot") across
+# InnerTube and every yt-dlp client, while a public companion resolves from its own egress IP.
+# The Invidious JSON API (`/api/v1/videos`) rejects some hosted egress ranges with HTTP 403, but
+# `/companion/latest_version?id=...&itag=...&local=true` answers with a 302 to the mirror's own
+# proxied `/videoplayback` URL. `local=true` is required: the proxied URL is CORS-enabled and
+# honours Range requests (206), so browsers and the Android WebView can stream it directly after
+# /api/resolve or the /api/stream redirect.
+INVIDIOUS_COMPANION_HOSTS = tuple(
+    f"https://yt-comp{i}.chocolatemoo53.com" for i in range(1, 7)
+)
+_INVIDIOUS_FALLBACK_TIMEOUT = (3.0, 9.0)
+_INVIDIOUS_FALLBACK_BUDGET = 12.0
+_INVIDIOUS_OEMBED_URL = "https://www.youtube.com/oembed"
+_INVIDIOUS_ITAG_KBPS = {139: 50, 140: 130, 141: 256, 249: 63, 250: 80, 251: 148}
+_INVIDIOUS_QUALITY_ITAGS = {
+    "low": (249, 250, 140),
+    "medium": (251, 140),
+    "auto": (251, 140),
+    "high": (251, 140),
+}
+
+
+def _invidious_itag_candidates(quality: str) -> Tuple[int, ...]:
+    """Ordered audio itags to ask the companion mirror for, best match first."""
+    return _INVIDIOUS_QUALITY_ITAGS.get(
+        str(quality or "high").strip().lower(), _INVIDIOUS_QUALITY_ITAGS["high"]
+    )
+
+
+def _parse_invidious_companion_location(
+    location: str, requested_itag: int
+) -> Optional[Dict[str, Any]]:
+    """Validates a companion 302 Location and extracts stream metadata from its query string."""
+    loc = (location or "").strip()
+    if not _is_allowed_http_url(loc, max_length=4096):
+        return None
+    params = urllib.parse.parse_qs(urllib.parse.urlsplit(loc).query)
+
+    def _first(name: str) -> str:
+        values = params.get(name) or []
+        return values[0] if values else ""
+
+    try:
+        itag = int(_first("itag")) if _first("itag") else int(requested_itag)
+    except (TypeError, ValueError):
+        itag = int(requested_itag)
+    mime = _first("mime").strip().lower()
+    if not mime:
+        mime = "audio/webm" if itag in (249, 250, 251) else "audio/mp4"
+    if not mime.startswith("audio/"):
+        return None
+    is_webm = "webm" in mime or "opus" in mime or itag in (249, 250, 251)
+    ext = "webm" if is_webm else "m4a"
+    acodec = "opus" if is_webm else "aac"
+    try:
+        content_length = int(float(_first("clen"))) or None
+    except (TypeError, ValueError):
+        content_length = None
+    try:
+        raw_duration = float(_first("dur"))
+        duration_val = int(round(raw_duration)) if raw_duration > 0 else None
+    except (TypeError, ValueError):
+        duration_val = None
+    return {
+        "stream_url": loc,
+        "duration": duration_val,
+        "acodec": acodec,
+        "abr": _INVIDIOUS_ITAG_KBPS.get(itag, 128),
+        "ext": ext,
+        "itag": itag,
+        "content_length": content_length,
+        "expires_at": _extract_url_expire_epoch(loc),
+        "range_capable": True,
+    }
+
+
+def _fetch_invidious_oembed(video_id: str) -> Tuple[str, str]:
+    """Looks up cleaned title/artist metadata via YouTube's public oEmbed endpoint."""
+    raw_title = "Unknown Track"
+    raw_author = "Unknown Artist"
+    try:
+        resp = HTTP_SESSION.get(
+            _INVIDIOUS_OEMBED_URL,
+            params={"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"},
+            headers={"User-Agent": _DESKTOP_UA, "Accept": "application/json"},
+            timeout=_INVIDIOUS_FALLBACK_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            if isinstance(data, dict):
+                raw_title = str(data.get("title") or raw_title)
+                raw_author = str(data.get("author_name") or raw_author)
+    except Exception as oembed_err:
+        logger.info(
+            f"Invidious fallback oEmbed lookup failed for {video_id}: "
+            f"{type(oembed_err).__name__}: {oembed_err}"
+        )
+    return clean_track_title(raw_title, raw_author)
+
+
 def resolve_stream_fallback(video_id: str, quality: str = "high") -> Optional[Dict[str, Any]]:
-    """Secondary audio resolver querying high-availability Piped API and Invidious public instances."""
-    piped_instances = [
-        "https://pipedapi.kavin.rocks",
-        "https://api.piped.privacy.com.de",
-        "https://piped-api.lunar.icu"
-    ]
-    for instance in piped_instances:
-        try:
-            resp = HTTP_SESSION.get(f"{instance}/streams/{video_id}", timeout=(3.0, 5.0))
-            if resp.status_code == 200:
-                data = resp.json()
-                audio_streams = data.get("audioStreams", [])
-                if audio_streams:
-                    if quality == "low":
-                        audio_streams.sort(key=lambda s: s.get("bitrate", 0))
-                    else:
-                        audio_streams.sort(key=lambda s: s.get("bitrate", 0), reverse=True)
-                    best = audio_streams[0]
-                    raw_title = data.get("title", "Unknown Track")
-                    raw_uploader = data.get("uploader", "Unknown Artist")
-                    cleaned_title, cleaned_artist = clean_track_title(raw_title, raw_uploader)
-                    logger.info(f"Resolved secondary fallback audio via Piped for video {video_id}")
-                    return {
-                        "stream_url": best["url"],
-                        "title": cleaned_title,
-                        "artist": cleaned_artist,
-                        "duration": data.get("duration"),
-                        "acodec": best.get("codec", "opus"),
-                        "abr": (best.get("bitrate", 128000) // 1000) if best.get("bitrate") else 128,
-                        "ext": best.get("format", "webm"),
-                        "source": "piped_fallback"
-                    }
-        except Exception as pe:
-            logger.debug(f"Piped fallback via {instance} failed: {pe}")
-            continue
+    """Secondary audio resolver for hosts where direct YouTube extraction is blocked.
 
-    # Second fallback: Invidious API
-    invidious_instances = [
-        "https://inv.nadeko.net",
-        "https://invidious.nerdvpn.de"
-    ]
-    for instance in invidious_instances:
-        try:
-            resp = HTTP_SESSION.get(f"{instance}/api/v1/videos/{video_id}", timeout=(3.0, 5.0))
-            if resp.status_code == 200:
-                data = resp.json()
-                adaptive = data.get("adaptiveFormats", [])
-                audio_formats = [f for f in adaptive if "audio" in f.get("type", "").lower()]
-                if audio_formats:
-                    audio_formats.sort(key=lambda f: int(f.get("bitrate", 0)), reverse=(quality != "low"))
-                    best = audio_formats[0]
-                    cleaned_title, cleaned_artist = clean_track_title(data.get("title", ""), data.get("author", ""))
-                    logger.info(f"Resolved secondary fallback audio via Invidious for video {video_id}")
-                    return {
-                        "stream_url": best["url"],
-                        "title": cleaned_title,
-                        "artist": cleaned_artist,
-                        "duration": data.get("lengthSeconds"),
-                        "acodec": best.get("audioEncoding", "opus"),
-                        "abr": 128,
-                        "ext": "webm",
-                        "source": "invidious_fallback"
-                    }
-        except Exception:
-            continue
-
+    Asks public Invidious companion mirrors for ``latest_version`` with ``local=true``. A mirror
+    answers with a 302 to its own proxied, Range-capable media URL; track metadata comes from
+    YouTube's public oEmbed endpoint. Returns a stream-info dict shaped like
+    :func:`resolve_stream_url`, or ``None`` when every mirror fails.
+    """
+    headers = {"User-Agent": _DESKTOP_UA}
+    deadline = time.monotonic() + _INVIDIOUS_FALLBACK_BUDGET
+    for itag in _invidious_itag_candidates(quality):
+        for host in INVIDIOUS_COMPANION_HOSTS:
+            if time.monotonic() >= deadline:
+                return None
+            base = str(host).rstrip("/")
+            if not _is_allowed_http_url(base):
+                continue
+            try:
+                resp = HTTP_SESSION.get(
+                    f"{base}/companion/latest_version",
+                    params={"id": video_id, "itag": str(itag), "local": "true"},
+                    headers=headers,
+                    timeout=_INVIDIOUS_FALLBACK_TIMEOUT,
+                    allow_redirects=False,
+                )
+                location = resp.headers.get("Location") if getattr(resp, "headers", None) else None
+                if resp.status_code not in (301, 302, 303, 307, 308) or not location:
+                    logger.info(f"Invidious companion {base} itag {itag} returned HTTP {resp.status_code}")
+                    continue
+                media = _parse_invidious_companion_location(location, itag)
+                if not media:
+                    logger.info(f"Invidious companion {base} itag {itag} returned an unusable media redirect")
+                    continue
+                title, artist = _fetch_invidious_oembed(video_id)
+                media.update({"title": title, "artist": artist, "source": "invidious_fallback"})
+                logger.info(
+                    f"Resolved audio via Invidious companion fallback {base} for {video_id}: "
+                    f"itag={media['itag']} {media['ext']}/{media['acodec']} {media['abr']}kbps"
+                )
+                return media
+            except Exception as fe:
+                logger.info(f"Invidious companion {base} failed: {type(fe).__name__}: {fe}")
+                continue
     return None
+
+
+# ---------------------------------------------------------------------------
+# Fast direct InnerTube player resolver (primary stream resolution path)
+# ---------------------------------------------------------------------------
+INNERTUBE_PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+_VISIONOS_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+)
+_DESKTOP_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+# VISIONOS media URLs support arbitrary/open-ended ranges and full streaming
+# (IOS/ANDROID URLs are silently capped at the first ~768 KiB by googlevideo).
+# VISIONOS requires a visitorData token + cookies from a YouTube watch page;
+# both are cached and reused across resolves for sub-second player lookups.
+_INNERTUBE_CLIENTS = (
+    {
+        "name": "VISIONOS",
+        "version": "1.02",
+        "user_agent": _VISIONOS_UA,
+        "client_id": "101",
+        "extra": {
+            "deviceMake": "Apple",
+            "deviceModel": "RealityDevice17,1",
+            "osName": "visionOS",
+            "osVersion": "26.5.23O471",
+        },
+        "needs_visitor": True,
+        "referer_origin": True,
+    },
+    {
+        "name": "IOS",
+        "version": "21.26.4",
+        "user_agent": "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        "client_id": "5",
+        "extra": {
+            "deviceMake": "Apple",
+            "deviceModel": "iPhone16,2",
+            "osName": "iPhone",
+            "osVersion": "18.3.2.22D82",
+        },
+    },
+    {
+        "name": "ANDROID",
+        "version": "20.10.38",
+        "user_agent": "com.google.android.youtube/20.10.38 (Linux; U; Android 14; en_US) gzip",
+        "client_id": "3",
+        "extra": {
+            "androidSdkVersion": 34,
+            "osName": "Android",
+            "osVersion": "14",
+        },
+    },
+)
+_INNERTUBE_SESSION = requests.Session()
+_INNERTUBE_SESSION.headers.update({"Accept": "application/json"})
+_INNERTUBE_SESSION.headers.update({"Accept-Language": "en-US,en;q=0.9"})
+
+_VISITOR_LOCK = threading.Lock()
+_VISITOR_STATE: Dict[str, Any] = {"value": None, "ts": 0.0}
+# googlevideo silently caps VISIONOS media URLs minted from an aged visitor session
+# (first ~768 KiB streams, later ranges return 403), so recycle the identity frequently.
+_VISITOR_TTL_SECONDS = 10 * 60
+
+
+def _clear_visitor_session_locked() -> None:
+    """Drops cached visitorData AND the cookie jar bound to it. Caller must hold _VISITOR_LOCK."""
+    _VISITOR_STATE["value"] = None
+    _VISITOR_STATE["ts"] = 0.0
+    try:
+        _INNERTUBE_SESSION.cookies.clear()
+    except Exception:
+        pass
+
+
+def _rotate_youtube_visitor_session() -> Optional[str]:
+    """Forces a brand-new YouTube visitor identity (fresh visitorData + fresh watch cookies)."""
+    with _VISITOR_LOCK:
+        _clear_visitor_session_locked()
+    return _get_youtube_visitor_data(force_refresh=True)
+
+
+def _get_youtube_visitor_data(force_refresh: bool = False) -> Optional[str]:
+    """Returns a cached YouTube visitorData token (fetched via a watch page load).
+
+    A forced refresh also clears the cookie jar first: reusing the old visitor cookies makes the
+    watch page hand back the same (possibly degraded) visitor identity.
+    """
+    now = time.time()
+    with _VISITOR_LOCK:
+        if (
+            not force_refresh
+            and _VISITOR_STATE.get("value")
+            and (now - float(_VISITOR_STATE.get("ts") or 0.0)) < _VISITOR_TTL_SECONDS
+        ):
+            return _VISITOR_STATE["value"]
+        if force_refresh:
+            _clear_visitor_session_locked()
+        try:
+            resp = _INNERTUBE_SESSION.get(
+                "https://www.youtube.com/watch?v=kTJczUoc26U&hl=en",
+                headers={
+                    "User-Agent": _DESKTOP_UA,
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "en-US,en;q=0.9",
+                },
+                timeout=(5.0, 12.0),
+            )
+            if resp.status_code == 200:
+                m = re.search(r'"VISITOR_DATA":\s*"([^"]+)"', resp.text) or re.search(
+                    r'"visitorData":\s*"([^"]+)"', resp.text
+                )
+                if m:
+                    _VISITOR_STATE["value"] = m.group(1)
+                    _VISITOR_STATE["ts"] = now
+                    return m.group(1)
+        except Exception as e:
+            logger.debug(f"visitorData fetch failed: {e}")
+        return _VISITOR_STATE.get("value")
+
+
+def _extract_url_expire_epoch(url: str) -> Optional[int]:
+    """Extracts the `expire` epoch-seconds query param from a googlevideo URL."""
+    try:
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        raw = (qs.get("expire") or [None])[0]
+        return int(raw) if raw and str(raw).isdigit() else None
+    except Exception:
+        return None
+
+
+def _select_innertube_audio_format(formats: List[Dict[str, Any]], quality: str = "high") -> Optional[Dict[str, Any]]:
+    """Selects the best direct-URL audio-only format from an InnerTube streamingData payload."""
+    audio: List[Dict[str, Any]] = []
+    for fmt in formats or []:
+        if not isinstance(fmt, dict):
+            continue
+        mime = str(fmt.get("mimeType") or "").lower()
+        url = fmt.get("url")
+        if not mime.startswith("audio/") or not isinstance(url, str) or not url:
+            continue
+        if fmt.get("type") == "FORMAT_STREAM_TYPE_OTF":
+            continue
+        audio.append(fmt)
+    if not audio:
+        return None
+
+    def _bitrate(f: Dict[str, Any]) -> int:
+        try:
+            return int(f.get("bitrate") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _is_opus_webm(f: Dict[str, Any]) -> bool:
+        mime = str(f.get("mimeType") or "").lower()
+        return "webm" in mime or "opus" in mime or str(f.get("itag")) == "251"
+
+    if quality == "low":
+        # Prefer ~64 kbps WebM/Opus (itag 250) or lower; keep bandwidth small.
+        audio.sort(key=lambda f: (
+            0 if _is_opus_webm(f) else 1,
+            abs(_bitrate(f) - 64000),
+            _bitrate(f),
+        ))
+        return audio[0]
+    if quality == "high":
+        # Prefer WebM/Opus (itag 251 ~138 kbps) over AAC; highest bitrate wins within each family.
+        audio.sort(key=lambda f: (
+            0 if _is_opus_webm(f) else 1,
+            -_bitrate(f),
+        ))
+        return audio[0]
+    # auto / medium: highest bitrate available, WebM/Opus first on ties
+    audio.sort(key=lambda f: (-_bitrate(f), 0 if _is_opus_webm(f) else 1))
+    return audio[0]
+
+
+def _innertube_player_request(client: Dict[str, Any], video_id: str) -> Optional[Dict[str, Any]]:
+    """Single InnerTube player call for one client definition. Returns parsed JSON or None."""
+    visitor = _get_youtube_visitor_data() if client.get("needs_visitor") else None
+    client_ctx = {
+        "clientName": client["name"],
+        "clientVersion": client["version"],
+        "userAgent": client["user_agent"],
+        "hl": "en",
+        "gl": "US",
+        **client["extra"],
+    }
+    if visitor:
+        client_ctx["visitorData"] = visitor
+    payload = {
+        "context": {"client": client_ctx},
+        "videoId": video_id,
+        "contentCheckOk": True,
+        "racyCheckOk": True,
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": client["user_agent"],
+        "X-YouTube-Client-Name": client["client_id"],
+        "X-YouTube-Client-Version": client["version"],
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    if client.get("referer_origin"):
+        headers["Origin"] = "https://www.youtube.com"
+        headers["Referer"] = f"https://www.youtube.com/watch?v={video_id}"
+    if visitor:
+        headers["X-Goog-Visitor-Id"] = visitor
+    try:
+        resp = _INNERTUBE_SESSION.post(
+            INNERTUBE_PLAYER_URL, json=payload, headers=headers, timeout=(4.0, 10.0)
+        )
+    except requests.RequestException as e:
+        logger.debug(f"InnerTube {client['name']} network error for {video_id}: {e}")
+        return None
+    if resp.status_code != 200:
+        logger.debug(f"InnerTube {client['name']} HTTP {resp.status_code} for {video_id}")
+        return None
+    try:
+        return resp.json()
+    except ValueError:
+        return None
+
+
+def _innertube_result_from_data(
+    data: Dict[str, Any], client: Dict[str, Any], video_id: str, quality: str
+) -> Optional[Dict[str, Any]]:
+    playability = data.get("playabilityStatus") or {}
+    status = str(playability.get("status") or "")
+    if status and status not in ("OK", "LIVE_STREAM_OFFLINE"):
+        logger.debug(
+            f"InnerTube {client['name']} playability={status} for {video_id}: "
+            f"{str(playability.get('reason') or '')[:80]}"
+        )
+        return None
+    streaming = data.get("streamingData") or {}
+    formats = list(streaming.get("adaptiveFormats") or []) + list(streaming.get("formats") or [])
+    best = _select_innertube_audio_format(formats, quality=quality)
+    if not best:
+        return None
+    mime = str(best.get("mimeType") or "").lower()
+    ext = "webm" if "webm" in mime else "m4a"
+    acodec = "opus" if ("opus" in mime or "webm" in mime) else "aac"
+    try:
+        abr_kbps = int(round(int(best.get("bitrate") or 0) / 1000))
+    except (TypeError, ValueError):
+        abr_kbps = 128
+    try:
+        content_length = int(best.get("contentLength") or 0) or None
+    except (TypeError, ValueError):
+        content_length = None
+    details = data.get("videoDetails") or {}
+    raw_title = details.get("title") or "Unknown Track"
+    raw_author = details.get("author") or "Unknown Artist"
+    cleaned_title, cleaned_artist = clean_track_title(raw_title, raw_author)
+    try:
+        duration_val = int(details.get("lengthSeconds") or 0) or None
+    except (TypeError, ValueError):
+        duration_val = None
+    stream_url = best["url"]
+    logger.info(
+        f"Resolved audio via InnerTube {client['name']} for {video_id}: "
+        f"itag={best.get('itag')} {ext}/{acodec} {abr_kbps}kbps"
+    )
+    return {
+        "stream_url": stream_url,
+        "title": cleaned_title,
+        "artist": cleaned_artist,
+        "duration": duration_val,
+        "acodec": acodec,
+        "abr": abr_kbps or 128,
+        "ext": ext,
+        "itag": best.get("itag"),
+        "content_length": content_length,
+        "source": f"innertube_{client['name'].lower()}",
+        "expires_at": _extract_url_expire_epoch(stream_url),
+        "range_capable": client["name"] == "VISIONOS",
+    }
+
+
+def resolve_stream_innertube(
+    video_id: str, quality: str = "high", rotate_visitor: bool = False
+) -> Optional[Dict[str, Any]]:
+    """Resolves a direct audio stream URL via InnerTube (VISIONOS first: full range support).
+
+    `rotate_visitor=True` discards the cached VISIONOS visitorData + cookies before resolving.
+    Forced refreshes must rotate: reusing a degraded visitor session mints another CDN-capped URL.
+    """
+    if rotate_visitor:
+        _rotate_youtube_visitor_session()
+    for client in _INNERTUBE_CLIENTS:
+        try:
+            data = _innertube_player_request(client, video_id)
+            # VISIONOS tokens occasionally expire/challenge: rotate visitor + cookies once and retry.
+            if client.get("needs_visitor") and (
+                not data
+                or str((data.get("playabilityStatus") or {}).get("status") or "") in ("LOGIN_REQUIRED", "ERROR")
+            ):
+                _rotate_youtube_visitor_session()
+                data = _innertube_player_request(client, video_id)
+            if not data:
+                continue
+            result = _innertube_result_from_data(data, client, video_id, quality)
+            if result:
+                return result
+        except Exception as e:
+            logger.debug(f"InnerTube {client['name']} resolver failed for {video_id}: {e}")
+            continue
+    return None
+
+
+def _parse_content_range(value: Optional[str]) -> Optional[Tuple[int, int, Optional[int]]]:
+    """Parses a Content-Range header (`bytes start-end/total`) into (start, end, total)."""
+    if not value:
+        return None
+    m = re.match(r"^\s*bytes\s+(\d+)-(\d+)/(\d+|\*)\s*$", str(value), re.IGNORECASE)
+    if not m:
+        return None
+    try:
+        start = int(m.group(1))
+        end = int(m.group(2))
+        total = None if m.group(3) == "*" else int(m.group(3))
+    except (TypeError, ValueError):
+        return None
+    if end < start:
+        return None
+    return start, end, total
+
+
+def _range_is_open_from_zero(range_header: Optional[str]) -> bool:
+    """True when the request either has no Range or asks for `bytes=0-` (unbounded)."""
+    if not range_header:
+        return True
+    m = re.match(r"^\s*bytes=(\d+)-(\d*)\s*$", str(range_header).strip(), re.IGNORECASE)
+    return bool(m and m.group(1) == "0" and not m.group(2))
+
+
+def _response_is_complete_audio(range_header: Optional[str], status_code: int, resp_headers: Any) -> bool:
+    """Returns True only when the upstream response carries the complete audio file (not a bounded slice)."""
+    if status_code == 200:
+        # Whole representation (upstream ignored/never saw Range). Safe to cache when not a bounded request.
+        return not range_header or _range_is_open_from_zero(range_header)
+    if status_code != 206:
+        return False
+    if not _range_is_open_from_zero(range_header):
+        return False
+    content_range = _parse_content_range(resp_headers.get("Content-Range"))
+    if content_range is None:
+        # No Content-Range: trust only an explicit unbounded bytes=0- request.
+        return bool(range_header)
+    start, end, total = content_range
+    if start != 0:
+        return False
+    if total is not None:
+        return end == total - 1
+    cl = resp_headers.get("Content-Length")
+    return bool(cl and str(cl).strip().isdigit() and int(str(cl).strip()) == (end - start + 1))
+
+
+def _ytdlp_js_runtime_opts() -> Dict[str, Any]:
+    """Enables yt-dlp's JS challenge solver when a Node.js runtime is installed."""
+    node_path = shutil.which("node")
+    if not node_path:
+        return {}
+    return {"js_runtimes": {"node": {"path": node_path}}}
+
 
 def resolve_stream_url(video_id: str, quality: str = "high", force_refresh: bool = False) -> Dict[str, Any]:
     """Resolves direct audio stream URL with clean zero-cookie extraction, quality selection & secondary fallbacks."""
@@ -819,6 +1332,31 @@ def resolve_stream_url(video_id: str, quality: str = "high", force_refresh: bool
                 return cached
 
         with EXTRACTION_SEMAPHORE:
+            # Operator escape hatch (also used to verify the hosted fallback path): when
+            # FORCE_INVIDIOUS_FALLBACK is truthy, resolve through the Invidious proxy first,
+            # skipping InnerTube/yt-dlp. Falls through to the normal ladder if the proxy fails.
+            if str(os.getenv("FORCE_INVIDIOUS_FALLBACK", "")).strip().lower() in ("1", "true", "yes", "on"):
+                try:
+                    forced_info = resolve_stream_fallback(video_id, quality=quality)
+                except Exception as forced_err:
+                    logger.warning(f"Forced Invidious fallback failed for {video_id}: {forced_err}")
+                    forced_info = None
+                if forced_info:
+                    STREAM_CACHE.set(cache_key, forced_info)
+                    return forced_info
+
+            # Primary: Fast direct InnerTube player API (IOS/ANDROID clients, cookie-free, ~2s cold).
+            try:
+                innertube_info = resolve_stream_innertube(
+                    video_id, quality=quality, rotate_visitor=force_refresh
+                )
+                if innertube_info:
+                    STREAM_CACHE.set(cache_key, innertube_info)
+                    cookie_pool_manager.report_success()
+                    return innertube_info
+            except Exception as it_err:
+                logger.warning(f"InnerTube primary resolver failed for {video_id}: {it_err}")
+
             url = f"https://www.youtube.com/watch?v={video_id}"
 
             # Fast-stream audio format prioritizing instantaneous WebM Opus decoding
@@ -836,6 +1374,20 @@ def resolve_stream_url(video_id: str, quality: str = "high", force_refresh: bool
             info = None
             last_err = None
 
+            # Hosted/serverless fast path: datacenter egress IPs are bot-checked by YouTube for
+            # every yt-dlp client, so try the Invidious proxy before burning the 30 s function
+            # budget on guaranteed failures. Self-hosted deployments keep yt-dlp as the second
+            # tier (residential IPs often succeed) and reach the proxy only after it fails.
+            hosted = bool(os.getenv("VERCEL"))
+            if hosted:
+                try:
+                    info = resolve_stream_fallback(video_id, quality=quality)
+                except Exception as fb_err:
+                    logger.warning(f"Invidious fallback failed for {video_id}: {fb_err}")
+                if info:
+                    STREAM_CACHE.set(cache_key, info)
+                    return info
+
             # Attempt 1: Modern mobile/visionos clients (visionos, android) WITHOUT cookies, skipping heavy DASH/HLS manifests
             try:
                 opts_tier1 = {
@@ -848,10 +1400,11 @@ def resolve_stream_url(video_id: str, quality: str = "high", force_refresh: bool
                     'youtube_include_hls_manifest': False,
                     'extractor_args': {
                         'youtube': {
-                            'player_client': ['android', 'ios', 'web_safari'],
+                            'player_client': ['visionos', 'android', 'ios', 'web_safari'],
                             'skip': ['dash', 'hls', 'translated_subs', 'comments']
                         }
-                    }
+                    },
+                    **_ytdlp_js_runtime_opts(),
                 }
                 if proxy_url:
                     opts_tier1['proxy'] = proxy_url
@@ -878,7 +1431,8 @@ def resolve_stream_url(video_id: str, quality: str = "high", force_refresh: bool
                                 'player_client': ['web_safari', 'tv', 'web'],
                                 'skip': ['dash', 'hls', 'translated_subs', 'comments']
                             }
-                        }
+                        },
+                        **_ytdlp_js_runtime_opts(),
                     }
                     if proxy_url:
                         opts_tier2['proxy'] = proxy_url
@@ -899,6 +1453,7 @@ def resolve_stream_url(video_id: str, quality: str = "high", force_refresh: bool
                         'skip_download': True,
                         'youtube_include_dash_manifest': False,
                         'youtube_include_hls_manifest': False,
+                        **_ytdlp_js_runtime_opts(),
                     }
                     if cookie_path and cookie_path.exists():
                         opts_tier3['cookiefile'] = str(cookie_path)
@@ -910,9 +1465,9 @@ def resolve_stream_url(video_id: str, quality: str = "high", force_refresh: bool
                     last_err = e3
                     logger.warning(f"Tier 3 extraction failed for {video_id}: {e3}")
 
-            # Attempt 4: High-Availability Secondary Resolvers (Piped / Invidious)
-            if not info:
-                logger.warning(f"All yt-dlp tiers failed for {video_id}. Attempting secondary audio resolvers...")
+            # Attempt 4: Invidious proxy fallback (already tried above on serverless hosts)
+            if not info and not hosted:
+                logger.warning(f"All yt-dlp tiers failed for {video_id}. Attempting Invidious fallback...")
                 info = resolve_stream_fallback(video_id, quality=quality)
                 if info:
                     STREAM_CACHE.set(cache_key, info)
@@ -934,6 +1489,10 @@ def resolve_stream_url(video_id: str, quality: str = "high", force_refresh: bool
             raw_desc = info.get("description", "") or ""
             cleaned_title, cleaned_artist = clean_track_title(raw_title, raw_artist, description=raw_desc)
 
+            try:
+                ytdlp_size = int(info.get("filesize") or info.get("filesize_approx") or 0) or None
+            except (TypeError, ValueError):
+                ytdlp_size = None
             result = {
                 "stream_url": stream_url,
                 "title": cleaned_title,
@@ -941,12 +1500,978 @@ def resolve_stream_url(video_id: str, quality: str = "high", force_refresh: bool
                 "duration": info.get("duration"),
                 "acodec": info.get("acodec", "aac"),
                 "abr": info.get("abr", 128),
-                "ext": info.get("ext", "m4a")
+                "ext": info.get("ext", "m4a"),
+                "content_length": ytdlp_size,
+                "source": "ytdlp",
+                "expires_at": _extract_url_expire_epoch(stream_url),
             }
             STREAM_CACHE.set(cache_key, result)
             return result
     finally:
         vlock.release()
+
+
+# ---------------------------------------------------------------------------
+# Background full-track downloader / prewarmer (feeds the validated disk cache)
+# ---------------------------------------------------------------------------
+PREWARM_LOCK = threading.Lock()
+PREWARM_INFLIGHT: set = set()
+PREWARM_HEAD_BYTES = 262144
+PREWARM_SEMAPHORE = threading.Semaphore(2)
+
+
+class _ChunkFetcher:
+    """Fetches bounded byte ranges of a stream URL with single-refresh recovery on 401/403/410."""
+
+    def __init__(self, video_id: str, quality: str, stream_info: Dict[str, Any]):
+        self.video_id = video_id
+        self.quality = quality
+        self.stream_info = dict(stream_info or {})
+        self.url = self.stream_info.get("stream_url")
+        self._refresh_lock = threading.Lock()
+        self._refreshed = False
+        self.refresh_count = 0
+        self.max_refreshes = 2
+        self.saw_whole_response = False
+
+    def refresh(self) -> bool:
+        with self._refresh_lock:
+            if self.refresh_count >= self.max_refreshes:
+                return False
+            self.refresh_count += 1
+            self._refreshed = True
+            try:
+                STREAM_CACHE.pop(f"{self.video_id}_{self.quality}", None)
+                fresh = resolve_stream_url(self.video_id, quality=self.quality, force_refresh=True)
+            except Exception as e:
+                logger.debug(f"Chunk fetcher refresh failed for {self.video_id}: {e}")
+                return False
+            new_url = fresh.get("stream_url") if isinstance(fresh, dict) else None
+            if isinstance(new_url, str) and _is_allowed_http_url(new_url, max_length=8192):
+                self.url = new_url
+                self.stream_info = dict(fresh)
+                return True
+            return False
+
+    def fetch_chunk(self, start: int, end: int, max_attempts: int = 9) -> bytes:
+        """Returns bytes for [start, end]. Retries with exponential backoff on CDN throttle/403.
+
+        googlevideo applies a temporary (~10-30s) per-IP 403 throttle if too many range requests
+        arrive in a burst. A single refreshed URL is tried first, then we wait out the throttle.
+        """
+        want = end - start + 1
+        backoff = 1.0
+        last_status = 0
+        for attempt in range(max_attempts):
+            if not isinstance(self.url, str) or not self.url:
+                raise RuntimeError("missing stream url")
+            try:
+                r = MEDIA_HTTP.get(
+                    self.url,
+                    headers=_media_upstream_headers(self.stream_info, f"bytes={start}-{end}"),
+                    stream=True,
+                    timeout=(6.0, 30.0),
+                )
+            except requests.RequestException as exc:
+                logger.debug(f"Chunk fetch network error for {self.video_id} ({start}-{end}): {exc}")
+                if attempt < max_attempts - 1:
+                    time.sleep(min(backoff, 4.0))
+                    backoff = min(backoff * 1.5, 6.0)
+                    continue
+                raise RuntimeError(f"chunk fetch network error: {exc}") from exc
+            try:
+                last_status = r.status_code
+                if r.status_code == 206:
+                    data = r.content
+                    cr = _parse_content_range(r.headers.get("Content-Range"))
+                    if cr is not None:
+                        crs, cre, _crt = cr
+                        if crs <= start < crs + len(data):
+                            data = data[start - crs:]
+                        elif crs != start:
+                            data = b""
+                    if data:
+                        return data[:want]
+                elif r.status_code == 200:
+                    # Upstream ignored Range and sent the whole representation.
+                    data = r.content
+                    self.saw_whole_response = True
+                    return data[start: end + 1]
+                elif r.status_code in (401, 403, 410):
+                    if not self._refreshed and self.refresh():
+                        continue
+                    if attempt < max_attempts - 1:
+                        wait = min(backoff, 8.0)
+                        logger.info(
+                            f"CDN throttled chunk {start}-{end} for {self.video_id} "
+                            f"(HTTP {r.status_code}); backing off {wait:.1f}s"
+                        )
+                        time.sleep(wait)
+                        backoff = min(backoff * 1.6, 12.0)
+                        continue
+                    raise RuntimeError(f"upstream HTTP {r.status_code}")
+                elif r.status_code in (429, 500, 502, 503, 504):
+                    if attempt < max_attempts - 1:
+                        time.sleep(min(backoff, 4.0))
+                        backoff = min(backoff * 1.5, 6.0)
+                        continue
+                else:
+                    raise RuntimeError(f"upstream HTTP {r.status_code}")
+            finally:
+                r.close()
+        raise RuntimeError(f"chunk fetch failed after retries (HTTP {last_status})")
+
+
+def _download_full_audio_to_cache(video_id: str, quality: str, stream_info: Dict[str, Any]) -> bool:
+    """Downloads a COMPLETE track to the validated disk cache via a single resumable stream.
+
+    Prefers one open-ended Range (`bytes=<offset>-`) GET on the pooled keep-alive session, which
+    streams a full ~3 MB track in a few seconds. Premature EOF / stale URL / CDN throttle is handled
+    by resuming from the last written byte, refreshing the media URL when needed.
+    """
+    if not isinstance(stream_info, dict):
+        return False
+    stream_url = stream_info.get("stream_url")
+    if not isinstance(stream_url, str) or not _is_allowed_http_url(stream_url, max_length=8192):
+        return False
+    try:
+        total = int(stream_info.get("content_length") or stream_info.get("filesize") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    ext = str(stream_info.get("ext") or "webm").lower()
+    if ext not in ("webm", "m4a", "mp3"):
+        ext = "webm"
+    temp_p, final_p = audio_disk_cache.get_cache_writer(video_id, ext=ext, quality=quality)
+    fetcher = _ChunkFetcher(video_id, quality, stream_info)
+    source = stream_info.get("source", "prewarm")
+    try:
+        head = bytearray()
+        written = 0
+        raw_ctype = ""
+        total_start = time.time()
+        deadline = total_start + 300.0
+        with open(temp_p, "wb") as fh:
+            failures = 0
+            while True:
+                if total > 0 and written >= total:
+                    break
+                if time.time() > deadline:
+                    raise RuntimeError("download timed out")
+                rng = f"bytes={written}-" if written > 0 else "bytes=0-"
+                try:
+                    resp = MEDIA_HTTP.get(
+                        fetcher.url,
+                        headers=_media_upstream_headers(fetcher.stream_info, rng),
+                        stream=True,
+                        timeout=(8.0, 40.0),
+                    )
+                except requests.RequestException as exc:
+                    failures += 1
+                    if failures > 8:
+                        raise RuntimeError(f"network error: {exc}") from exc
+                    time.sleep(min(0.6 * failures, 4.0))
+                    continue
+                try:
+                    status = resp.status_code
+                    if status in (401, 403, 410):
+                        if fetcher.refresh():
+                            continue
+                        failures += 1
+                        if failures > 5:
+                            raise RuntimeError(f"upstream HTTP {status}")
+                        wait = min(1.0 * failures, 5.0)
+                        logger.info(f"Prewarm {video_id} got HTTP {status}; retrying in {wait:.1f}s")
+                        time.sleep(wait)
+                        continue
+                    if status in (429, 500, 502, 503, 504):
+                        failures += 1
+                        if failures > 8:
+                            raise RuntimeError(f"upstream HTTP {status}")
+                        time.sleep(min(0.8 * failures, 5.0))
+                        continue
+                    if status == 206:
+                        cr = _parse_content_range(resp.headers.get("Content-Range"))
+                        if not cr:
+                            raise RuntimeError("upstream 206 without valid Content-Range")
+                        crs, cre, crt = cr
+                        if crt is not None and total <= 0:
+                            total = crt
+                        if crs > written:
+                            raise RuntimeError(f"unexpected range start {crs} > {written}")
+                        skip = written - crs
+                        remainder = cre - crs + 1 - skip
+                        if remainder <= 0:
+                            failures += 1
+                            if failures > 6:
+                                raise RuntimeError("upstream returned an exhausted range")
+                            time.sleep(0.4)
+                            continue
+                    elif status == 200:
+                        # Whole representation: accept only if it starts at byte 0.
+                        skip = written
+                        remainder = None
+                    else:
+                        raise RuntimeError(f"upstream HTTP {status}")
+
+                    if not raw_ctype:
+                        raw_ctype = resp.headers.get("Content-Type") or ""
+                        base_ctype = raw_ctype.split(";")[0].strip().lower()
+                        if base_ctype and not base_ctype.startswith(("audio/", "video/")) and base_ctype not in (
+                            "application/octet-stream", "binary/octet-stream"
+                        ):
+                            raise RuntimeError(f"non-audio content-type '{raw_ctype}'")
+                        if total <= 0 and status == 200:
+                            cl_hdr = (resp.headers.get("Content-Length") or "").strip()
+                            if cl_hdr.isdigit():
+                                total = int(cl_hdr)
+
+                    progressed = False
+                    skip_left = skip
+                    buf = bytearray()
+                    while True:
+                        if total > 0 and written >= total:
+                            break
+                        if remainder is not None and remainder <= 0:
+                            break
+                        want = 65536
+                        if remainder is not None:
+                            want = min(want, remainder)
+                        if total > 0:
+                            want = min(want, max(1, total - written))
+                        if skip_left > 0:
+                            discard = resp.raw.read(min(65536, skip_left))
+                            if not discard:
+                                break
+                            skip_left -= len(discard)
+                            continue
+                        part = resp.raw.read(want)
+                        if not part:
+                            break
+                        fh.write(part)
+                        written += len(part)
+                        progressed = True
+                        if remainder is not None:
+                            remainder -= len(part)
+                        if len(head) < PREWARM_HEAD_BYTES:
+                            buf.extend(part[: PREWARM_HEAD_BYTES - len(head) - len(buf)])
+                    if buf:
+                        head.extend(buf)
+
+                    if progressed:
+                        failures = 0
+                        if total > 0 and written >= total:
+                            break
+                        if status == 200 and remainder is None:
+                            # Unknown-length whole body: EOF means done unless Content-Length disagrees.
+                            break
+                        if remainder is None and status == 206:
+                            break
+                        if remainder is not None and remainder <= 0:
+                            continue
+                    # No progress: count a failure and retry/resume.
+                    failures += 1
+                    if failures > 8:
+                        raise RuntimeError("download stalled without progress")
+                    time.sleep(min(0.5 * failures, 3.0))
+                finally:
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+        if written <= audio_disk_cache.MIN_FINALIZE_BYTES or (total > 0 and written != total):
+            audio_disk_cache.discard_cache_file(temp_p)
+            return False
+        ctype = audio_disk_cache.content_type_for_ext(ext)
+        if raw_ctype and raw_ctype.split(";")[0].strip().lower().startswith("audio/"):
+            ctype = raw_ctype.strip()
+        meta: Dict[str, Any] = {
+            "video_id": video_id,
+            "quality": quality,
+            "source": source,
+            "content_type": ctype,
+            "ext": ext,
+        }
+        if fetcher.stream_info.get("abr"):
+            meta["abr"] = fetcher.stream_info.get("abr")
+        audio_disk_cache.finalize_cache_file(temp_p, final_p, meta=meta)
+        if not final_p.exists():
+            return False
+        if head and not audio_disk_cache.get_head_chunk(video_id):
+            audio_disk_cache.save_head_chunk(video_id, bytes(head))
+        logger.info(
+            f"Prewarmed full audio cache for {video_id} ({written} bytes, {ext}) in "
+            f"{time.time() - total_start:.1f}s"
+        )
+        return True
+    except Exception as e:
+        audio_disk_cache.discard_cache_file(temp_p)
+        logger.info(f"Full audio prewarm download failed for {video_id}: {e}")
+        return False
+
+
+def _download_with_ytdlp(video_id: str, quality: str = "high") -> bool:
+    """Last-resort prewarm path: let yt-dlp (with Node JS runtime) download straight to the cache."""
+    if quality == "low":
+        audio_fmt = "bestaudio[ext=webm][abr<=80]/250/249/bestaudio[ext=webm]/bestaudio"
+    elif quality == "high":
+        audio_fmt = "bestaudio[ext=webm][abr>=128]/251/bestaudio[ext=webm]/bestaudio[ext=m4a]/140/bestaudio/best"
+    else:
+        audio_fmt = "bestaudio[ext=webm]/251/250/249/bestaudio[ext=m4a]/140/bestaudio/best"
+    temp_p, final_p = audio_disk_cache.get_cache_writer(video_id, ext="webm", quality=quality)
+    for p in temp_p.parent.glob(temp_p.name + ".*"):
+        try:
+            p.unlink()
+        except Exception:
+            pass
+    opts = {
+        "format": audio_fmt,
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "socket_timeout": 30,
+        "retries": 2,
+        "outtmpl": str(temp_p) + ".%(ext)s",
+        "youtube_include_dash_manifest": False,
+        "youtube_include_hls_manifest": False,
+        **_ytdlp_js_runtime_opts(),
+    }
+    proxy_url = os.getenv("YOUTUBE_PROXY") or os.getenv("HTTP_PROXY")
+    if proxy_url:
+        opts["proxy"] = proxy_url
+    downloaded: Optional[Path] = None
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
+        candidates = sorted(temp_p.parent.glob(temp_p.name + ".*"))
+        downloaded = next(
+            (p for p in candidates if p.suffix.lower() in (".webm", ".m4a", ".mp3", ".opus", ".ogg")),
+            None,
+        )
+        if downloaded is None or downloaded.stat().st_size <= audio_disk_cache.MIN_FINALIZE_BYTES:
+            return False
+        ext = downloaded.suffix.lower().lstrip(".")
+        if ext not in ("webm", "m4a", "mp3"):
+            ext = "webm"
+        meta = {
+            "video_id": video_id,
+            "quality": quality,
+            "source": "ytdlp_prewarm",
+            "content_type": audio_disk_cache.content_type_for_ext(ext),
+            "ext": ext,
+            "complete": True,
+            "size": downloaded.stat().st_size,
+        }
+        audio_disk_cache.finalize_cache_file(downloaded, final_p, meta=meta)
+        if final_p.exists():
+            logger.info(f"Prewarmed full audio cache for {video_id} via yt-dlp ({downloaded.stat().st_size} bytes)")
+            return True
+        return False
+    except Exception as e:
+        logger.info(f"yt-dlp prewarm fallback failed for {video_id}: {str(e)[:180]}")
+        return False
+    finally:
+        for p in temp_p.parent.glob(temp_p.name + ".*"):
+            try:
+                p.unlink()
+            except Exception:
+                pass
+        try:
+            temp_p.unlink()
+        except Exception:
+            pass
+
+
+def prewarm_audio_to_cache(video_id: str, quality: str = "high") -> bool:
+    """Resolves and fully downloads a track to the validated disk cache. Deduplicates in-flight work."""
+    key = f"{video_id}_{quality}"
+    with PREWARM_LOCK:
+        if key in PREWARM_INFLIGHT:
+            return False
+        PREWARM_INFLIGHT.add(key)
+    try:
+        if audio_disk_cache.find_cached_file(video_id, quality=quality):
+            return True
+        with PREWARM_SEMAPHORE:
+            if audio_disk_cache.find_cached_file(video_id, quality=quality):
+                return True
+            for attempt in range(2):
+                try:
+                    if attempt == 0:
+                        stream_info = resolve_stream_url(video_id, quality=quality)
+                    else:
+                        STREAM_CACHE.pop(f"{video_id}_{quality}", None)
+                        stream_info = resolve_stream_url(video_id, quality=quality, force_refresh=True)
+                except Exception as e:
+                    logger.debug(f"Prewarm resolve attempt {attempt + 1} failed for {video_id}: {e}")
+                    continue
+                if not stream_info or not stream_info.get("stream_url"):
+                    continue
+                if _download_full_audio_to_cache(video_id, quality, stream_info):
+                    return True
+            # Last resort: yt-dlp's own downloader (Node JS runtime enabled) writing straight to cache.
+            return _download_with_ytdlp(video_id, quality=quality)
+    finally:
+        with PREWARM_LOCK:
+            PREWARM_INFLIGHT.discard(key)
+
+
+# ---------------------------------------------------------------------------
+# Chunked audio relay for direct googlevideo CDN URLs
+# ---------------------------------------------------------------------------
+UPSTREAM_CHUNK_SIZE = 256 * 1024
+
+# Shared pooled HTTP client for googlevideo range reads (keep-alive reuse across chunks & requests).
+MEDIA_HTTP = requests.Session()
+_MEDIA_ADAPTER = requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=24, max_retries=0)
+MEDIA_HTTP.mount("https://", _MEDIA_ADAPTER)
+MEDIA_HTTP.mount("http://", _MEDIA_ADAPTER)
+MEDIA_HTTP.headers.update({"Accept-Encoding": "identity"})
+
+
+def _media_upstream_headers(stream_info: Optional[Dict[str, Any]], range_value: str) -> Dict[str, str]:
+    """Request headers for a media range GET against a resolved stream URL.
+
+    Invidious-proxied fallback URLs sit behind an nginx proxy that rejects non-browser
+    User-Agents (python-requests/curl receive HTTP 403), so present a browser UA for those.
+    Other sources keep the default headers so googlevideo URLs stay bound to the InnerTube
+    client that minted them.
+    """
+    headers = {"Range": range_value}
+    if isinstance(stream_info, dict) and stream_info.get("source") == "invidious_fallback":
+        headers["User-Agent"] = _DESKTOP_UA
+    return headers
+
+
+class _StreamFetchError(Exception):
+    def __init__(self, status_code: int = 0, message: str = ""):
+        super().__init__(message or f"upstream status {status_code}")
+        self.status_code = status_code
+
+
+def _parse_client_range(range_header: Optional[str]) -> Dict[str, Any]:
+    """Parses a single-range `bytes=` request header. Multi-range/invalid syntax falls back to full."""
+    if not range_header:
+        return {"mode": "full"}
+    m = re.match(r"^\s*bytes=(\d+)-(\d*)\s*$", str(range_header), re.IGNORECASE)
+    if not m:
+        return {"mode": "full"}
+    try:
+        start = int(m.group(1))
+        end = int(m.group(2)) if m.group(2) else None
+    except (TypeError, ValueError):
+        return {"mode": "full"}
+    if end is not None and end < start:
+        return {"mode": "invalid"}
+    return {"mode": "range", "start": start, "end": end}
+
+
+class _AudioStreamRelay:
+    """Stream relay between an HTTP client (single 200/206 response) and googlevideo.
+
+    VisionOS media URLs accept open-ended Range requests, so the relay streams the whole response
+    through one keep-alive upstream connection and resumes transparently if it drops. For sources
+    that reject open-ended ranges (legacy InnerTube / proxy URLs), it falls back to bounded 256 KiB
+    range requests while still presenting the client one continuous, correctly framed response.
+    """
+
+    def __init__(self, handler, video_id: str, quality: str, stream_info: Dict[str, Any]):
+        self.handler = handler
+        self.video_id = video_id
+        self.quality = quality
+        self.stream_info = dict(stream_info or {})
+        self.stream_url = self.stream_info.get("stream_url")
+        self.refreshed = False
+        self.use_bounded = False
+        self.close_connection = False
+
+    def _known_total(self) -> Optional[int]:
+        for key in ("content_length", "contentLength", "filesize"):
+            try:
+                v = int(self.stream_info.get(key) or 0)
+                if v > 0:
+                    return v
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    def _refresh_url(self) -> bool:
+        if self.refreshed:
+            return False
+        self.refreshed = True
+        try:
+            STREAM_CACHE.pop(f"{self.video_id}_{self.quality}", None)
+            fresh = resolve_stream_url(self.video_id, quality=self.quality, force_refresh=True)
+        except Exception as e:
+            logger.warning(f"CDN stream refresh failed for {self.video_id}: {e}")
+            return False
+        new_url = fresh.get("stream_url") if isinstance(fresh, dict) else None
+        if isinstance(new_url, str) and _is_allowed_http_url(new_url, max_length=8192):
+            self.stream_url = new_url
+            self.stream_info = dict(fresh)
+            return True
+        return False
+
+    def _open_upstream(self, start: int, end: Optional[int] = None, retries: int = 4):
+        """Open an upstream GET for `bytes=start-` (open) or `bytes=start-end` (bounded)."""
+        last_status = 0
+        last_err: Optional[Exception] = None
+        backoff = 0.4
+        range_value = f"bytes={start}-{end}" if end is not None else f"bytes={start}-"
+        attempts = max(1, retries)
+        for attempt in range(attempts):
+            if not isinstance(self.stream_url, str) or not self.stream_url:
+                raise _StreamFetchError(last_status, "missing stream url")
+            try:
+                r = MEDIA_HTTP.get(
+                    self.stream_url,
+                    headers=_media_upstream_headers(self.stream_info, range_value),
+                    stream=True,
+                    timeout=(6.0, 25.0),
+                )
+            except requests.RequestException as exc:
+                last_err = exc
+                if attempt < attempts - 1:
+                    time.sleep(min(backoff, 1.5))
+                    backoff = min(backoff * 1.6, 3.0)
+                    continue
+                break
+            if r.status_code in (200, 206):
+                return r
+            status = r.status_code
+            last_status = status
+            try:
+                r.close()
+            except Exception:
+                pass
+            if status in (401, 403, 410):
+                if not self.refreshed and self._refresh_url():
+                    continue
+                if attempt < attempts - 1:
+                    wait = min(backoff, 2.5)
+                    logger.info(
+                        f"CDN rejected range {range_value} for {self.video_id} "
+                        f"(HTTP {status}); backing off {wait:.1f}s"
+                    )
+                    time.sleep(wait)
+                    backoff = min(backoff * 1.8, 4.0)
+                    continue
+                raise _StreamFetchError(status, f"upstream HTTP {status}")
+            if status in (429, 500, 502, 503, 504) and attempt < attempts - 1:
+                time.sleep(min(backoff, 2.0))
+                backoff = min(backoff * 1.6, 4.0)
+                continue
+            raise _StreamFetchError(status, f"upstream HTTP {status}")
+        raise _StreamFetchError(last_status, f"upstream fetch failed: {last_err}")
+
+    @staticmethod
+    def _skip_and_read(resp, want: int, skip: int = 0) -> bytes:
+        """Reads up to `want` bytes from a streamed response after discarding `skip` leading bytes."""
+        remaining_skip = skip
+        while remaining_skip > 0:
+            try:
+                part = resp.raw.read(min(65536, remaining_skip))
+            except Exception:
+                return b""
+            if not part:
+                return b""
+            remaining_skip -= len(part)
+        buf = bytearray()
+        while len(buf) < want:
+            try:
+                part = resp.raw.read(min(65536, want - len(buf)))
+            except Exception:
+                break
+            if not part:
+                break
+            buf.extend(part)
+        return bytes(buf)
+
+    def run(self):
+        handler = self.handler
+        parsed = _parse_client_range(handler.headers.get("Range"))
+        if parsed.get("mode") == "invalid":
+            handler.send_response(416)
+            known = self._known_total()
+            if known:
+                handler.send_header("Content-Range", f"bytes */{known}")
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+            return
+
+        known_total = self._known_total()
+        is_range_request = parsed.get("mode") == "range"
+        req_start = int(parsed.get("start", 0)) if is_range_request else 0
+        req_end = parsed.get("end") if is_range_request else None
+
+        if known_total is not None and is_range_request and req_start >= known_total:
+            handler.send_response(416)
+            handler.send_header("Content-Range", f"bytes */{known_total}")
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+            return
+
+        resp = None
+        cache_fh = None
+        temp_path: Optional[Path] = None
+        final_path: Optional[Path] = None
+        finalized = False
+        headers_sent = False
+        client_aborted = False
+
+        try:
+            # First upstream request BEFORE sending headers so total length/content-type are known.
+            try:
+                resp = self._open_upstream(req_start, None, retries=1)
+            except _StreamFetchError as open_err:
+                if open_err.status_code in (400, 403, 416):
+                    # Source rejects open-ended ranges: switch to bounded chunk mode.
+                    self.use_bounded = True
+                    resp = self._open_upstream(
+                        req_start, req_start + UPSTREAM_CHUNK_SIZE - 1, retries=5
+                    )
+                else:
+                    raise
+
+            upstream_ctype = (resp.headers.get("Content-Type") or "").strip()
+            base_ctype = upstream_ctype.split(";")[0].strip().lower()
+            if not base_ctype or base_ctype in ("application/octet-stream", "binary/octet-stream"):
+                content_type = audio_disk_cache.content_type_for_ext(
+                    self.stream_info.get("ext") or audio_disk_cache.ext_for_content_type(upstream_ctype)
+                )
+            elif base_ctype.startswith(("audio/", "video/")):
+                content_type = upstream_ctype
+            else:
+                raise _StreamFetchError(502, f"upstream sent non-audio content-type '{upstream_ctype}'")
+
+            first_total = known_total
+            first_skip = 0
+            first_avail: Optional[int] = None
+            if resp.status_code == 206:
+                cr = _parse_content_range(resp.headers.get("Content-Range"))
+                if not cr:
+                    raise _StreamFetchError(502, "upstream 206 without valid Content-Range")
+                crs, cre, crt = cr
+                if crt is not None:
+                    first_total = crt
+                if crs > req_start:
+                    raise _StreamFetchError(502, "upstream returned an unexpected range start")
+                first_skip = req_start - crs
+                first_avail = max(0, cre - req_start + 1)
+            else:
+                cl_hdr = (resp.headers.get("Content-Length") or "").strip()
+                if cl_hdr.isdigit():
+                    first_total = int(cl_hdr)
+                first_skip = req_start
+                first_avail = None
+
+            if is_range_request and first_total is not None and req_start >= first_total:
+                resp.close()
+                resp = None
+                handler.send_response(416)
+                handler.send_header("Content-Range", f"bytes */{first_total}")
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
+                return
+
+            if is_range_request:
+                resp_status = 206
+                range_start = req_start
+                if first_total is not None:
+                    range_end = (first_total - 1) if req_end is None else min(req_end, first_total - 1)
+                else:
+                    range_end = req_end
+                body_len = (range_end - range_start + 1) if range_end is not None else None
+            else:
+                resp_status = 200
+                range_start = 0
+                range_end = (first_total - 1) if first_total is not None else None
+                body_len = first_total
+
+            cache_eligible = (
+                req_start == 0
+                and first_total is not None
+                and first_total > 0
+                and (range_end is None or range_end >= first_total - 1)
+                and (resp.headers.get("Content-Encoding") or "").strip().lower() in ("", "identity")
+            )
+
+            if cache_eligible:
+                ext = str(self.stream_info.get("ext") or "webm").lower()
+                if ext not in ("webm", "m4a", "mp3"):
+                    ext = audio_disk_cache.ext_for_content_type(content_type, default="webm")
+                try:
+                    temp_path, final_path = audio_disk_cache.get_cache_writer(
+                        self.video_id, ext=ext, quality=self.quality
+                    )
+                    cache_fh = open(temp_path, "wb")
+                except Exception as cache_err:
+                    logger.debug(f"Could not open cache writer for {self.video_id}: {cache_err}")
+                    cache_fh = None
+                    temp_path = None
+                    final_path = None
+
+            handler.send_response(resp_status)
+            handler.send_header("Content-Type", content_type)
+            handler.send_header("Accept-Ranges", "bytes")
+            handler.send_header("Cache-Control", "public, max-age=86400")
+            if resp_status == 206:
+                if range_end is not None and first_total is not None:
+                    handler.send_header("Content-Range", f"bytes {range_start}-{range_end}/{first_total}")
+                    handler.send_header("Content-Length", str(body_len))
+                elif range_end is not None:
+                    handler.send_header("Content-Range", f"bytes {range_start}-{range_end}/*")
+                    handler.send_header("Content-Length", str(body_len))
+                else:
+                    # Unknown total with open-ended range: delimit by connection close.
+                    self.close_connection = True
+            elif first_total is not None:
+                handler.send_header("Content-Length", str(first_total))
+            else:
+                self.close_connection = True
+            handler.end_headers()
+            headers_sent = True
+            if self.close_connection:
+                handler.close_connection = True
+
+            remaining = body_len  # bytes still owed to the client (None = until upstream EOF)
+            current = req_start   # next upstream byte offset needed
+            avail = first_avail
+            skip = first_skip
+            head = bytearray()
+            bytes_written = 0
+            no_progress = 0
+
+            while True:
+                if remaining is not None and remaining <= 0:
+                    break
+                if first_total is not None and current >= first_total:
+                    break
+
+                if resp is None:
+                    # Reopen upstream at the current offset.
+                    try:
+                        if self.use_bounded:
+                            end = current + UPSTREAM_CHUNK_SIZE - 1
+                            if first_total is not None:
+                                end = min(end, first_total - 1)
+                            resp = self._open_upstream(current, end, retries=5)
+                        else:
+                            try:
+                                resp = self._open_upstream(current, None, retries=2)
+                            except _StreamFetchError as reopen_err:
+                                if reopen_err.status_code in (400, 403, 416):
+                                    self.use_bounded = True
+                                    no_progress += 1
+                                    if no_progress > 12:
+                                        raise
+                                    continue
+                                raise
+                    except _StreamFetchError:
+                        # Try bounded mode as a last resort before giving up mid-stream.
+                        if not self.use_bounded:
+                            self.use_bounded = True
+                            no_progress += 1
+                            if no_progress > 12:
+                                raise
+                            continue
+                        raise
+                    if resp.status_code == 206:
+                        cr = _parse_content_range(resp.headers.get("Content-Range"))
+                        if not cr:
+                            raise _StreamFetchError(502, "upstream 206 without valid Content-Range")
+                        crs, cre, crt = cr
+                        if crt is not None and first_total is None:
+                            first_total = crt
+                        if crs > current:
+                            raise _StreamFetchError(502, "upstream returned an unexpected range start")
+                        skip = current - crs
+                        avail = max(0, cre - current + 1)
+                        if avail <= 0 and first_total is not None and current < first_total:
+                            resp.close()
+                            resp = None
+                            no_progress += 1
+                            if no_progress > 12:
+                                raise _StreamFetchError(502, "upstream returned an exhausted range")
+                            continue
+                    else:
+                        cl_hdr = (resp.headers.get("Content-Length") or "").strip()
+                        if first_total is None and cl_hdr.isdigit():
+                            first_total = int(cl_hdr)
+                        skip = current
+                        avail = None
+
+                want = 65536
+                if avail is not None:
+                    want = min(want, max(0, avail))
+                if remaining is not None:
+                    want = min(want, remaining)
+                if first_total is not None:
+                    want = min(want, max(0, first_total - current))
+                if want <= 0:
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+                    resp = None
+                    if avail is not None and avail <= 0:
+                        continue
+                    break
+
+                data = self._skip_and_read(resp, want, skip=skip)
+                skip = 0
+                if not data:
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+                    resp = None
+                    if first_total is not None and current < first_total:
+                        no_progress += 1
+                        if no_progress > 10:
+                            break
+                        time.sleep(min(0.25 * no_progress, 1.5))
+                        continue
+                    break
+
+                no_progress = 0
+                if avail is not None:
+                    avail -= len(data)
+                if cache_fh:
+                    try:
+                        cache_fh.write(data)
+                    except Exception:
+                        pass
+                if len(head) < PREWARM_HEAD_BYTES:
+                    head.extend(data[: PREWARM_HEAD_BYTES - len(head)])
+                try:
+                    handler.wfile.write(data)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    client_aborted = True
+                    break
+                bytes_written += len(data)
+                current += len(data)
+                if remaining is not None:
+                    remaining -= len(data)
+
+                if avail is not None and avail <= 0:
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+                    resp = None
+
+            # ---- Finalize cache ONLY when the complete file (0..total-1) was relayed intact.
+            complete = bool(
+                not client_aborted
+                and first_total is not None
+                and req_start == 0
+                and bytes_written == first_total
+                and remaining is not None
+                and remaining <= 0
+            )
+            if cache_fh:
+                try:
+                    cache_fh.close()
+                except Exception:
+                    pass
+                cache_fh = None
+            if complete and temp_path and final_path:
+                meta: Dict[str, Any] = {
+                    "video_id": self.video_id,
+                    "quality": self.quality,
+                    "source": self.stream_info.get("source", "stream_proxy"),
+                    "content_type": content_type,
+                }
+                if self.stream_info.get("abr"):
+                    meta["abr"] = self.stream_info.get("abr")
+                audio_disk_cache.finalize_cache_file(temp_path, final_path, meta=meta)
+                finalized = final_path.exists()
+                if finalized:
+                    temp_path = None
+                    if head and not audio_disk_cache.get_head_chunk(self.video_id):
+                        audio_disk_cache.save_head_chunk(self.video_id, bytes(head))
+
+        except _StreamFetchError as exc:
+            logger.warning(f"Audio relay failed for {self.video_id}: {exc.status_code} {exc}")
+            if not headers_sent:
+                try:
+                    handler.send_json_error(502, "Audio stream unavailable.")
+                except Exception:
+                    pass
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as exc:
+            logger.error(f"Stream playback error for {self.video_id}: {exc}")
+            if not headers_sent:
+                try:
+                    handler.send_json_error(500, "Streaming proxy error.")
+                except Exception:
+                    pass
+        finally:
+            if cache_fh:
+                try:
+                    cache_fh.close()
+                except Exception:
+                    pass
+            if temp_path and not finalized:
+                audio_disk_cache.discard_cache_file(temp_path)
+            if resp is not None:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
+
+
+def _proxy_audio_stream(handler, video_id: str, quality: str, stream_info: Dict[str, Any]):
+    relay = _AudioStreamRelay(handler, video_id, quality, stream_info)
+    relay.run()
+    # Mirror close_connection decisions made by the relay.
+    if getattr(relay, "close_connection", False):
+        handler.close_connection = True
+
+
+def _resolve_secondary_stream(
+    video_id: str, quality: str = "high", force_refresh: bool = False
+) -> Optional[Dict[str, Any]]:
+    """Resolves a stream through the opt-in secondary InnerTube resolver.
+
+    Kept as a module-level indirection so tests can monkeypatch it without any
+    live network traffic. The primary resolve_stream_url path is untouched.
+    """
+    resolver = secondary_playback.get_default_resolver()
+    return resolver.resolve(video_id, quality=quality, force_refresh=force_refresh)
+
+
+class _SecondaryAudioStreamRelay(_AudioStreamRelay):
+    """Audio relay whose CDN refresh path stays inside secondary playback."""
+
+    def _refresh_url(self) -> bool:
+        if self.refreshed:
+            return False
+        self.refreshed = True
+        try:
+            fresh = _resolve_secondary_stream(
+                self.video_id, quality=self.quality, force_refresh=True
+            )
+        except Exception as e:
+            logger.warning(f"Secondary CDN stream refresh failed for {self.video_id}: {e}")
+            return False
+        new_url = fresh.get("stream_url") if isinstance(fresh, dict) else None
+        if isinstance(new_url, str) and _is_allowed_http_url(new_url, max_length=8192):
+            self.stream_url = new_url
+            self.stream_info = dict(fresh)
+            return True
+        return False
+
+
+def _proxy_secondary_audio_stream(
+    handler, video_id: str, quality: str, stream_info: Dict[str, Any]
+):
+    relay = _SecondaryAudioStreamRelay(handler, video_id, quality, stream_info)
+    relay.run()
+    if getattr(relay, "close_connection", False):
+        handler.close_connection = True
+
 
 def score_search_candidate(cand: Dict[str, Any], query: str) -> float:
     """
@@ -1061,6 +2586,71 @@ def _raw_fetch_youtube_candidates(query: str, limit: int = 25) -> List[Dict[str,
         return tracks
 
 
+_SEARCH_PROVIDER_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="search-provider")
+
+
+def _fetch_combined_external_candidates(query: str, limit: int = 25) -> List[Dict[str, Any]]:
+    """Merges YouTube Music (official audio songs), yt-dlp fallback and the local FTS index.
+
+    YouTube Music is the fast primary catalog (canonical artist/album/duration
+    metadata). yt-dlp is only used when the primary catalog is empty or thin, so
+    the common case stays fast and free of noisy video rows. Fetched YouTube Music
+    rows are indexed locally; the local SQLite FTS index is consulted as a fallback
+    when fresh providers return fewer rows than requested.
+    """
+    q_clean = str(query or "").strip()
+    if not q_clean:
+        return []
+    per_provider = max(limit, 12)
+    youtube_music: List[Dict[str, Any]] = []
+    youtube_fallback: List[Dict[str, Any]] = []
+    try:
+        ytm_future = _SEARCH_PROVIDER_POOL.submit(fetch_youtube_music_candidates, q_clean, per_provider)
+        ytm_result = ytm_future.result(timeout=5.0)
+        if isinstance(ytm_result, list):
+            youtube_music = [c for c in ytm_result if isinstance(c, dict) and c.get("id")]
+    except Exception as e:
+        logger.debug(f"YouTube Music candidate fetch failed: {e}")
+
+    if youtube_music:
+        try:
+            local_search_index.index_tracks(youtube_music)
+        except Exception as e:
+            logger.debug(f"Local search index write failed: {e}")
+
+    if len(youtube_music) < max(1, min(limit, 10)):
+        # Primary catalog failed or returned too few songs: use yt-dlp video search.
+        try:
+            yt_future = _SEARCH_PROVIDER_POOL.submit(_raw_fetch_youtube_candidates, q_clean, limit)
+            yt_result = yt_future.result(timeout=12.0)
+            if isinstance(yt_result, list):
+                youtube_fallback = [c for c in yt_result if isinstance(c, dict) and c.get("id")]
+        except Exception as e:
+            logger.debug(f"yt-dlp candidate fetch failed: {e}")
+
+    combined: List[Dict[str, Any]] = []
+    seen_ids: set = set()
+
+    def _add(bucket: List[Dict[str, Any]]) -> None:
+        for cand in bucket:
+            vid = str(cand.get("id") or "").strip()
+            if not vid or vid in seen_ids:
+                continue
+            seen_ids.add(vid)
+            combined.append(cand)
+
+    _add(youtube_music)
+    _add(youtube_fallback)
+    if len(combined) < max(1, limit):
+        try:
+            local_hits = local_search_index.search(q_clean, limit=min(max(limit, 10), 40))
+        except Exception as e:
+            logger.debug(f"Local search index lookup failed: {e}")
+            local_hits = []
+        _add(local_hits)
+    return combined
+
+
 SEARCH_INFLIGHT_WAIT_SECONDS = 25.0
 _SEARCH_INFLIGHT: Dict[Any, "_SearchFlight"] = {}
 _SEARCH_INFLIGHT_LOCK = threading.Lock()
@@ -1142,7 +2732,7 @@ def search_tracks(query: str, limit: int = 15, structured: bool = False, user_id
             user_id=user_id,
             limit=limit,
             structured=structured,
-            external_fetcher=_raw_fetch_youtube_candidates
+            external_fetcher=_fetch_combined_external_candidates
         )
 
     try:
@@ -1167,7 +2757,7 @@ def search_tracks(query: str, limit: int = 15, structured: bool = False, user_id
             user_id=user_id,
             limit=limit,
             structured=structured,
-            external_fetcher=_raw_fetch_youtube_candidates
+            external_fetcher=_fetch_combined_external_candidates
         )
         flight.result = result
         if _is_cacheable_search_result(result, structured):
@@ -1185,6 +2775,61 @@ def search_tracks(query: str, limit: int = 15, structured: bool = False, user_id
         with _SEARCH_INFLIGHT_LOCK:
             if _SEARCH_INFLIGHT.get(cache_key) is flight:
                 del _SEARCH_INFLIGHT[cache_key]
+
+
+def _attach_lyrics_flags(results: Any) -> Any:
+    """Returns a copy of search results annotated with cached lyrics status flags.
+
+    Flags are cache-only (never triggers provider lookups): each track gets
+    ``hasSyncedLyrics`` (bool) and ``lyricsStatus`` ("word"|"synced"|"plain"|None).
+    Shared cached result objects are copied so concurrent requests never mutate them.
+    """
+    def _decorate(track: Dict[str, Any], status: Dict[str, Any]) -> Dict[str, Any]:
+        out = dict(track)
+        out["hasSyncedLyrics"] = bool(status.get("hasSyncedLyrics"))
+        out["lyricsStatus"] = status.get("status")
+        return out
+
+    if isinstance(results, dict):
+        top = results.get("top_result")
+        tracks = results.get("tracks")
+        top_dict = top if isinstance(top, dict) else None
+        track_dicts = [t for t in tracks if isinstance(t, dict)] if isinstance(tracks, list) else []
+        batch: List[Dict[str, Any]] = []
+        if top_dict is not None:
+            batch.append(top_dict)
+        batch.extend(track_dicts)
+        statuses = lyrics_engine.cached_lyrics_statuses(batch)
+        out = dict(results)
+        cursor = 0
+        if top_dict is not None:
+            out["top_result"] = _decorate(top_dict, statuses[cursor])
+            cursor += 1
+        if isinstance(tracks, list):
+            new_tracks = []
+            for track in tracks:
+                if isinstance(track, dict):
+                    new_tracks.append(_decorate(track, statuses[cursor]))
+                    cursor += 1
+                else:
+                    new_tracks.append(track)
+            out["tracks"] = new_tracks
+        return out
+
+    if isinstance(results, list):
+        track_dicts = [t for t in results if isinstance(t, dict)]
+        statuses = lyrics_engine.cached_lyrics_statuses(track_dicts)
+        out_list = []
+        cursor = 0
+        for track in results:
+            if isinstance(track, dict):
+                out_list.append(_decorate(track, statuses[cursor]))
+                cursor += 1
+            else:
+                out_list.append(track)
+        return out_list
+    return results
+
 
 # Regional & Linguistic Context Detection
 HINDI_SCRIPT_RE = re.compile(r'[\u0900-\u097F\u0A00-\u0A7F\u0980-\u09FF\u0B80-\u0BFF\u0C00-\u0C7F\u0600-\u06FF]')
@@ -1625,6 +3270,11 @@ def fetch_lyrics(track_title: str, artist_name: str, duration: Optional[float] =
     cache_key = (clean_t.lower(), clean_a.lower())
     cached = LYRICS_CACHE.get(cache_key)
     if cached is not None:
+        if isinstance(cached, dict):
+            cached = dict(cached)
+            if "provider" in cached:
+                cached["cached"] = True
+            cached["offsetMs"] = lyrics_engine.get_offset(_lyrics_track_key(clean_t, clean_a))
         return cached
 
     # 1. Check local curated lyrics store (e.g. SickLot - La La La)
@@ -1634,74 +3284,36 @@ def fetch_lyrics(track_title: str, artist_name: str, duration: Optional[float] =
             LYRICS_CACHE.set(cache_key, val)
             return val
 
-    # 2. Direct LRCLIB /api/get
-    if clean_a:
-        params: Dict[str, Any] = {
-            "track_name": clean_t,
-            "artist_name": clean_a
-        }
-        if duration:
-            params["duration"] = round(duration)
-
-        lrclib_get_url = "https://lrclib.net/api/get"
-        try:
-            resp = HTTP_SESSION.get(lrclib_get_url, params=params, timeout=(2.0, 4.0))
-            if resp.status_code == 200:
-                data = resp.json()
-                if is_valid_lyrics_match(data, clean_t, clean_a):
-                    result = {
-                        "syncedLyrics": data.get("syncedLyrics"),
-                        "plainLyrics": data.get("plainLyrics"),
-                        "instrumental": data.get("instrumental", False)
-                    }
-                    LYRICS_CACHE.set(cache_key, result)
-                    return result
-        except Exception as e:
-            logger.debug(f"Direct LRCLIB query failed: {e}")
-
-    # 3. Fuzzy search on LRCLIB with strict candidate validation
+    # 2-3. Multi-provider lyrics engine (LRCLIB, LyricsPlus, lrc.red) with
+    # word-sync detection, provider priority / best-timing selection and cache.
     try:
-        search_query = f"{clean_t} {clean_a}".strip()
-        search_res = HTTP_SESSION.get("https://lrclib.net/api/search", params={"q": search_query}, timeout=(2.0, 3.0))
-        if search_res.status_code == 200:
-            hits = search_res.json()
-            if isinstance(hits, list):
-                for hit in hits:
-                    if is_valid_lyrics_match(hit, clean_t, clean_a):
-                        result = {
-                            "syncedLyrics": hit.get("syncedLyrics"),
-                            "plainLyrics": hit.get("plainLyrics"),
-                            "instrumental": hit.get("instrumental", False)
-                        }
-                        LYRICS_CACHE.set(cache_key, result)
-                        return result
+        result = lyrics_engine.get_lyrics(clean_t, clean_a, duration)
+        if result and (result.get("syncedLyrics") or result.get("plainLyrics")):
+            result.setdefault("instrumental", False)
+            LYRICS_CACHE.set(cache_key, result)
+            return result
     except Exception as e:
-        logger.debug(f"Fuzzy LRCLIB query failed: {e}")
+        logger.debug(f"Lyrics engine query failed: {e}")
 
-    empty_result = {"syncedLyrics": None, "plainLyrics": None, "instrumental": False}
+    empty_result = {
+        "syncedLyrics": None,
+        "plainLyrics": None,
+        "instrumental": False,
+        "hasWordSync": False,
+        "lines": [],
+        "offsetMs": lyrics_engine.get_offset(_lyrics_track_key(clean_t, clean_a)),
+    }
     LYRICS_CACHE.set(cache_key, empty_result)
     return empty_result
 
 def parse_lrc_to_cues(lrc_text: Optional[str]) -> List[Dict[str, Any]]:
-    """Parses standard LRC synced lyrics into millisecond-accurate timeline cues."""
+    """Parses LRC / enhanced LRC into millisecond-accurate timeline cues."""
     if not lrc_text:
         return []
-    cues = []
-    regex = re.compile(r"\[(\d{2}):(\d{2})\.(\d{2,3})\](.*)")
-    for line in lrc_text.splitlines():
-        match = regex.match(line.strip())
-        if match:
-            mins = int(match.group(1))
-            secs = int(match.group(2))
-            ms_str = match.group(3)
-            ms = float(f"0.{ms_str}")
-            total_sec = round(mins * 60 + secs + ms, 3)
-            text = match.group(4).strip()
-            if text:
-                cues.append({
-                    "time": total_sec,
-                    "text": text
-                })
+    parsed = parse_lyrics_lrc(lrc_text)
+    if not parsed:
+        return []
+    cues = [{"time": round(line["time"], 3), "text": line["text"]} for line in parsed]
     cues.sort(key=lambda x: x["time"])
     for i in range(len(cues)):
         if i < len(cues) - 1:
@@ -1983,9 +3595,27 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         self._normalize_request_path()
         path = urllib.parse.urlparse(self.path).path
         if path == "/api/user" or path.startswith("/api/user/") or _is_disabled_feature_path(path):
+            self._drain_small_request_body()
             self.send_error(404, "Endpoint not found.")
             return True
         return False
+
+    def _drain_small_request_body(self) -> None:
+        """Consume a small request body before closing early-error responses.
+
+        Closing a socket while request bytes are still unread makes the OS send a TCP RST
+        (notably on Windows), which can discard the 404 before the client reads it.
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            return
+        if length <= 0 or length > 65536:
+            return
+        try:
+            self.rfile.read(length)
+        except Exception:
+            pass
 
     def do_HEAD(self):
         if self._reject_disabled_feature():
@@ -2117,16 +3747,111 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         if len(configured) < OPERATOR_SECRET_MIN_LENGTH or not provided:
             self.send_json_error(403, OPERATOR_AUTH_ERROR_MESSAGE)
             return False
-        try:
-            matched = secrets.compare_digest(configured, provided)
-        except TypeError:
-            matched = secrets.compare_digest(
-                configured.encode("utf-8"), provided.encode("utf-8")
-            )
-        if not matched:
+        if not _constant_time_secret_match(configured, provided):
             self.send_json_error(403, OPERATOR_AUTH_ERROR_MESSAGE)
             return False
         return True
+
+    def require_processor_auth(self) -> bool:
+        """Verifies operator secret or Bearer CRON_SECRET for job processing.
+
+        ``X-Operator-Secret`` must match ``OPERATOR_SECRET`` (>= 32 chars) or
+        ``Authorization: Bearer`` must match ``CRON_SECRET`` (>= 32 chars).
+        JWTs are never accepted as a fallback. Every failure returns the same
+        JSON 403 response.
+        """
+        operator_secret = (os.getenv("OPERATOR_SECRET") or "").strip()
+        provided_operator = (self.headers.get(OPERATOR_HEADER_NAME) or "").strip()
+        if (
+            len(operator_secret) >= OPERATOR_SECRET_MIN_LENGTH
+            and provided_operator
+            and _constant_time_secret_match(operator_secret, provided_operator)
+        ):
+            return True
+        cron_secret = (os.getenv("CRON_SECRET") or "").strip()
+        token = extract_bearer_token(self.headers.get("Authorization")) or ""
+        if (
+            len(cron_secret) >= CRON_SECRET_MIN_LENGTH
+            and token
+            and _constant_time_secret_match(cron_secret, token)
+        ):
+            return True
+        self.send_json_error(403, OPERATOR_AUTH_ERROR_MESSAGE)
+        return False
+
+    def _handle_jobs_process(self, params: Dict[str, List[str]], post_data: Optional[Dict[str, Any]] = None):
+        """Processes a bounded batch of due jobs and returns a report + summary."""
+        try:
+            queue = get_job_queue()
+        except JobQueueError:
+            logger.warning("Job processing requested but queue backend is unavailable.")
+            self.send_json_error(503, "Job queue unavailable.")
+            return
+        try:
+            if isinstance(post_data, dict) and "limit" in post_data:
+                limit = parse_json_int(
+                    post_data, "limit", default=queue.process_batch, min_value=1, max_value=20
+                )
+            else:
+                limit = parse_query_int(
+                    params, "limit", default=queue.process_batch, min_value=1, max_value=20
+                )
+        except InputValidationError as input_err:
+            self.send_json_error(400, str(input_err))
+            return
+        try:
+            report = queue.process_due(limit=limit)
+            summary = queue.summary()
+        except JobQueueError:
+            logger.warning("Job processing failed: queue backend unavailable.")
+            self.send_json_error(503, "Job queue unavailable.")
+            return
+        except Exception:
+            logger.error("Unexpected job processing failure", exc_info=True)
+            self.send_json_error(500, "Job processing failed.")
+            return
+        response = dict(report)
+        response["summary"] = summary
+        self.send_json_response(response)
+
+    def _handle_job_summary(self):
+        """Returns public aggregate queue counts for the UI status indicator."""
+        try:
+            summary = get_job_queue().summary()
+        except JobQueueError:
+            logger.warning("Job queue summary requested but queue backend is unavailable.")
+            self.send_json_error(503, "Job queue unavailable.")
+            return
+        except Exception:
+            logger.error("Unexpected job queue summary failure", exc_info=True)
+            self.send_json_error(503, "Job queue unavailable.")
+            return
+        self.send_json_response(summary)
+
+    def _handle_failed_jobs(self, params: Dict[str, List[str]]):
+        """Operator-only listing of terminal failures (no payloads or owner ids)."""
+        try:
+            limit = parse_query_int(params, "limit", default=50, min_value=1, max_value=200)
+        except InputValidationError as input_err:
+            self.send_json_error(400, str(input_err))
+            return
+        try:
+            queue = get_job_queue()
+            jobs = queue.list_failed(limit)
+        except JobQueueError:
+            logger.warning("Failed jobs requested but queue backend is unavailable.")
+            self.send_json_error(503, "Job queue unavailable.")
+            return
+        except Exception:
+            logger.error("Unexpected failed jobs listing failure", exc_info=True)
+            self.send_json_error(503, "Job queue unavailable.")
+            return
+        self.send_json_response({
+            "jobs": jobs,
+            "count": len(jobs),
+            "limit": limit,
+            "backend": queue.backend,
+        })
 
     def _enforce_rate_limit(self, client_ip: str, endpoint: str) -> bool:
         """Applies the shared rate limiter. Returns False after sending 429."""
@@ -2519,6 +4244,14 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             self.send_json_error(400, "JSON body must be an object.")
             return
 
+        # Background job processor (operator secret or Bearer CRON_SECRET).
+        if path == "/api/jobs/process":
+            if not self.require_processor_auth():
+                return
+            params = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+            self._handle_jobs_process(params, post_data=post_data)
+            return
+
         # Profile-scoped feed builder: returns a bare array with score/why/signals
         # per item so the client can render recsplanations inline.
         if path == "/api/recommendations":
@@ -2687,10 +4420,14 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             self.send_json_response(res, status=200)
             return
 
-        # 5. Bulk Playlist Importer (Spotify, YouTube, Apple Music)
+        # 5. Bulk Playlist Importer (Spotify, YouTube, Apple Music) — async job
         elif path == "/api/import/playlist":
             user = self.require_authenticated_user("Authentication required for playlist import.")
             if not user:
+                return
+            uid = user.get("sub")
+            if not isinstance(uid, str) or not uid.strip():
+                self.send_auth_error("Authentication required for playlist import.")
                 return
             url = post_data.get("url", "")
             if not isinstance(url, str) or not url.strip():
@@ -2699,12 +4436,37 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             if not _is_allowed_http_url(url, max_length=2048):
                 self.send_json_error(400, "Invalid playlist URL.")
                 return
+            normalized_url = _normalize_playlist_import_url(url)
+            if len(normalized_url) > 2048 or not is_safe_import_url(normalized_url):
+                self.send_json_error(400, "Unsupported playlist URL.")
+                return
+            dedupe_key = f"playlist.import:{uid}:{normalized_url}"
             try:
-                imported = import_playlist_by_url(url.strip())
-                self.send_json_response(imported, status=200)
-            except Exception as ie:
-                logger.error(f"Failed to import playlist from {url}: {ie}")
-                self.send_json_error(400, "Playlist import failure.")
+                queue = get_job_queue()
+                job, duplicate = queue.enqueue(
+                    "playlist.import",
+                    {"url": normalized_url, "user_id": uid},
+                    owner_id=uid,
+                    dedupe_key=dedupe_key,
+                )
+            except JobQueueError:
+                logger.warning("Playlist import enqueue failed: job queue unavailable.")
+                self.send_json_error(503, "Job queue unavailable.")
+                return
+            response = {
+                "job_id": job["job_id"],
+                "type": job["type"],
+                "status": job["status"],
+                "duplicate": duplicate,
+                "attempts": job["attempts"],
+                "max_attempts": job["max_attempts"],
+                "created_at": job["created_at"],
+                "status_url": f"/api/jobs/{job['job_id']}",
+                "summary_url": "/api/jobs/summary",
+            }
+            if duplicate and job.get("result") is not None:
+                response["result"] = job["result"]
+            self.send_json_response(response, status=202)
             return
 
         # 6. Anti-Bot: Dynamic Cookie Session Rotation (operator-only)
@@ -2964,6 +4726,83 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             self.send_json_response({"status": "success", "feedback": result})
             return
 
+        # 18. Lyrics engine: per-track timing offset, settings and user supplied lyrics ("add lyrics").
+        elif path == "/api/lyrics/offset":
+            try:
+                offset_ms = lyrics_engine._clean_offset(post_data.get("offsetMs", 0))
+            except ValueError as val_err:
+                self.send_json_error(400, str(val_err))
+                return
+            key_in = post_data.get("trackKey")
+            if isinstance(key_in, str) and "|" in key_in and len(key_in) <= 320:
+                key = key_in
+            else:
+                title_in = post_data.get("title")
+                artist_in = post_data.get("artist", "")
+                if not isinstance(title_in, str) or not title_in.strip():
+                    self.send_json_error(400, "title or trackKey is required.")
+                    return
+                if not isinstance(artist_in, str):
+                    artist_in = ""
+                key = _lyrics_track_key(title_in, artist_in)
+            offset = lyrics_engine.set_offset(key, offset_ms)
+            self.send_json_response({"trackKey": key, "offsetMs": offset})
+            return
+
+        elif path == "/api/lyrics/settings":
+            try:
+                settings = lyrics_engine.update_settings(post_data)
+            except ValueError as val_err:
+                self.send_json_error(400, str(val_err))
+                return
+            self.send_json_response({"settings": settings, "providers": lyrics_engine.providers_status()})
+            return
+
+        elif path == "/api/lyrics/save":
+            title_in = post_data.get("title")
+            artist_in = post_data.get("artist", "")
+            if not isinstance(title_in, str) or not title_in.strip() or len(title_in) > 200:
+                self.send_json_error(400, "title is required and must be at most 200 characters.")
+                return
+            if not isinstance(artist_in, str) or len(artist_in) > 200:
+                self.send_json_error(400, "artist must be a string of at most 200 characters.")
+                return
+            text_fields: Dict[str, Optional[str]] = {}
+            for field in ("syncedLyrics", "lyrics", "plainLyrics"):
+                val = post_data.get(field)
+                if val is not None and not isinstance(val, str):
+                    self.send_json_error(400, f"{field} must be a string.")
+                    return
+                text_fields[field] = val
+            duration_in = post_data.get("duration")
+            if duration_in is not None:
+                try:
+                    duration_in = float(duration_in)
+                except (TypeError, ValueError):
+                    self.send_json_error(400, "duration must be a number.")
+                    return
+                if not (0 <= duration_in <= 7200):
+                    self.send_json_error(400, "duration must be between 0 and 7200 seconds.")
+                    return
+            try:
+                saved = lyrics_engine.save_user_lyrics(
+                    title_in,
+                    artist_in,
+                    synced_lyrics=text_fields.get("syncedLyrics"),
+                    lyrics_text=text_fields.get("lyrics"),
+                    plain_lyrics=text_fields.get("plainLyrics"),
+                    duration=duration_in,
+                )
+            except ValueError as val_err:
+                self.send_json_error(400, str(val_err))
+                return
+            except Exception as e:
+                logger.error(f"Lyrics save failure for '{title_in}': {e}")
+                self.send_json_error(500, "Lyrics save failure.")
+                return
+            self.send_json_response(saved)
+            return
+
         self.send_error(404, "Endpoint not found.")
 
     def do_DELETE(self):
@@ -3038,16 +4877,29 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
         PUBLIC_ENDPOINTS = {
             "/", "/api/trending", "/api/health", "/api/search", "/api/radio",
             "/api/lyrics", "/api/lyrics/sse", "/api/karaoke", "/api/stream", "/api/stream/refresh", "/api/stream/prewarm",
+            "/api/resolve",
+            "/api/secondary/status", "/api/secondary/resolve", "/api/secondary/stream",
+            "/api/lyrics/prefetch", "/api/lyrics/settings", "/api/lyrics/search",
             "/api/sponsorblock",
             "/api/jukebox/room", "/api/jukebox/queue", "/api/jukebox/qr",
             "/api/share/resolve",
+            "/api/link/resolve",
             "/api/recommendations", "/api/feedback",
+            "/api/jobs/summary",
         }
 
         if path.startswith("/api/"):
             if not self._enforce_rate_limit(client_ip, resolve_rate_limit_key("GET", path)):
                 return
 
+            if path == "/api/jobs/process":
+                # Processor route authenticates with X-Operator-Secret or a
+                # Bearer CRON_SECRET before the generic JWT gate.
+                if not self.require_processor_auth():
+                    return
+                self.current_user = None
+                self._handle_jobs_process(params)
+                return
             if path in OPERATOR_GET_ENDPOINTS:
                 # Operator GET routes authenticate with X-Operator-Secret before
                 # the generic JWT gate and never accept a JWT as a fallback.
@@ -3092,6 +4944,39 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             except Exception:
                 logger.error("Cookie health check failed", exc_info=True)
                 self.send_json_error(503, "Cookie health unavailable.")
+            return
+
+        # 0ab. API: Background Job Queue Status (public aggregate counts)
+        elif path == "/api/jobs/summary":
+            self._handle_job_summary()
+            return
+
+        # 0ac. API: Failed Background Jobs Log (operator-only)
+        elif path == "/api/jobs/failed":
+            self._handle_failed_jobs(params)
+            return
+
+        # 0ad. API: Background Job Status (owner-scoped, Bearer JWT)
+        elif path.startswith("/api/jobs/"):
+            job_id = path[len("/api/jobs/"):]
+            if not is_valid_job_id(job_id):
+                self.send_json_error(400, "Invalid job ID.")
+                return
+            user = getattr(self, "current_user", None) or {}
+            uid = user.get("sub")
+            if not isinstance(uid, str) or not uid.strip():
+                self.send_auth_error("Authentication required.")
+                return
+            try:
+                job = get_job_queue().get(job_id)
+            except JobQueueError:
+                logger.warning("Job status requested but queue backend is unavailable.")
+                self.send_json_error(503, "Job queue unavailable.")
+                return
+            if job is None or job.get("owner_id") != uid:
+                self.send_json_error(404, "Job not found.")
+                return
+            self.send_json_response(job_status_view(job))
             return
 
         # 0b. API: SponsorBlock Auto-Skip Segments
@@ -3149,28 +5034,33 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 self.send_json_error(400, "Invalid YouTube video ID parameter format.")
                 return
 
-            def _bg_prewarm():
-                try:
-                    # 1. Skip network if full track already exists on disk
-                    if audio_disk_cache.find_cached_file(vid):
-                        return
-                    # 2. Resolve stream URL
-                    stream_info = resolve_stream_url(vid, quality=quality)
-                    stream_url = stream_info.get("stream_url")
-                    # 3. Pre-fetch first 256 KiB Track Head chunk
-                    if stream_url and not audio_disk_cache.get_head_chunk(vid):
-                        head_req = requests.get(
-                            stream_url,
-                            headers={"User-Agent": USER_AGENT, "Range": "bytes=0-262143"},
-                            timeout=6.0
-                        )
-                        if head_req.status_code in (200, 206) and len(head_req.content) > 1024:
-                            audio_disk_cache.save_head_chunk(vid, head_req.content)
-                except Exception as ex:
-                    logger.debug(f"Prewarm background resolution for {vid}: {ex}")
+            # Instant cache hit -> nothing to do.
+            if audio_disk_cache.find_cached_file(vid, quality=quality):
+                self.send_json_response({"prewarming": False, "cached": True, "id": vid, "quality": quality})
+                return
 
-            threading.Thread(target=_bg_prewarm, daemon=True).start()
-            self.send_json_response({"prewarming": True, "id": vid})
+            prewarm_key = f"{vid}_{quality}"
+            with PREWARM_LOCK:
+                already_inflight = prewarm_key in PREWARM_INFLIGHT
+
+            if not already_inflight:
+                def _bg_prewarm():
+                    try:
+                        # Resolve + download the COMPLETE track into the validated disk cache
+                        # so the next playback starts from local disk (0ms TTFB) with full quality.
+                        prewarm_audio_to_cache(vid, quality=quality)
+                    except Exception as ex:
+                        logger.debug(f"Prewarm background download for {vid}: {ex}")
+
+                threading.Thread(target=_bg_prewarm, daemon=True, name=f"prewarm-{vid}").start()
+
+            self.send_json_response({
+                "prewarming": True,
+                "cached": False,
+                "in_flight": already_inflight,
+                "id": vid,
+                "quality": quality,
+            })
             return
 
         # 0d. API: Party Jukebox Room State
@@ -3208,6 +5098,24 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
             res = share_link_manager.resolve_token(token)
             status_code = 200 if res.get("valid") else (410 if res.get("status") == "expired" else 400)
             self.send_json_response(res, status=status_code)
+            return
+
+        # 0f2. API: Resolve Pasted Music Links (Step B search surface)
+        elif path == "/api/link/resolve":
+            raw_url = params.get("url", [""])[0]
+            if not str(raw_url).strip():
+                self.send_json_error(400, "Missing 'url' parameter.")
+                return
+            try:
+                resolved = resolve_music_link(raw_url)
+            except LinkResolveError as err:
+                self.send_json_error(err.status_code, err.message)
+                return
+            except Exception as e:
+                logger.error(f"Link resolve failure: {e}")
+                self.send_json_error(502, "Couldn't resolve that link right now.")
+                return
+            self.send_json_response(resolved)
             return
 
         # 0g. API: Buddy Feed / Friend Activity (Spotify buddy-feed.spa)
@@ -3321,6 +5229,10 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                     structured=structured,
                     user_id=user_id,
                 )
+                try:
+                    results = _attach_lyrics_flags(results)
+                except Exception as flag_err:  # pragma: no cover - flags are best-effort
+                    logger.debug(f"Lyrics flag enrichment skipped: {flag_err}")
                 self.send_json_response(results)
             except ValidationError as ve:
                 self.send_json_error(400, f"Search validation error: {ve.errors()[0]['msg']}")
@@ -3516,6 +5428,43 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 self.send_json_error(500, "Lyrics retrieval failure.")
             return
 
+        # 4a-pre. API: Lyrics engine (prefetch worker, settings, local lyrics search)
+        elif path == "/api/lyrics/prefetch":
+            title = re.sub(r'[<>"\'\x00-\x1f]', "", params.get("title", [""])[0]).strip()
+            artist = re.sub(r'[<>"\'\x00-\x1f]', "", params.get("artist", [""])[0]).strip()
+            try:
+                duration = parse_query_float(params, "duration", default=None, min_value=0, max_value=7200)
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
+            if not title or len(title) > 200 or len(artist) > 200:
+                self.send_json_error(400, "title is required and title/artist must be at most 200 characters.")
+                return
+            result = lyrics_engine.prefetch([{"title": title, "artist": artist, "duration": duration}])
+            self.send_json_response({"prefetch": result})
+            return
+
+        elif path == "/api/lyrics/settings":
+            self.send_json_response({
+                "settings": lyrics_engine.get_settings(),
+                "providers": lyrics_engine.providers_status(),
+                "stats": lyrics_engine.stats(),
+            })
+            return
+
+        elif path == "/api/lyrics/search":
+            q = params.get("q", [""])[0].strip()
+            try:
+                limit = parse_query_int(params, "limit", default=20, min_value=1, max_value=50)
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
+            if not q or len(q) > 200:
+                self.send_json_error(400, "q is required and must be at most 200 characters.")
+                return
+            self.send_json_response({"query": q, "results": lyrics_engine.search(q, limit)})
+            return
+
         # 4a. API: Real-Time Timeline & Lyrics SSE Stream (Server-Sent Events)
         elif path == "/api/lyrics/sse":
             title = params.get("track", params.get("title", [""]))[0]
@@ -3627,6 +5576,155 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 self.send_json_error(500, "Color extraction error.")
             return
 
+        # 4b2. API: Opt-in Secondary Playback (capability probe, resolver, proxy relay)
+        elif path == "/api/secondary/status":
+            self.send_json_response({"enabled": True, "version": 1})
+            return
+
+        elif path == "/api/secondary/resolve":
+            raw_ids = params.get("id", [])
+            vid = raw_ids[0] if len(raw_ids) == 1 else ""
+            try:
+                quality = parse_query_enum(
+                    params, "quality", allowed=STREAM_QUALITIES, default="high"
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
+
+            try:
+                validator = VideoIDValidator(id=vid)
+            except ValidationError:
+                self.send_json_error(400, "Invalid YouTube video ID parameter.")
+                return
+
+            try:
+                stream_info = _resolve_secondary_stream(validator.id, quality=quality)
+            except Exception as e:
+                logger.error(f"Secondary stream resolve failed for {vid}: {e}")
+                self.send_json_error(502, "Audio stream extraction failed.")
+                return
+
+            if not isinstance(stream_info, dict) or not isinstance(stream_info.get("stream_url"), str):
+                self.send_json_error(502, "Audio stream extraction failed.")
+                return
+
+            stream_url = stream_info["stream_url"]
+            if not _is_allowed_http_url(stream_url, max_length=8192):
+                self.send_json_error(502, "Audio stream extraction failed.")
+                return
+
+            expires_at = stream_info.get("expires_at")
+            if expires_at is None:
+                expires_at = _extract_url_expire_epoch(stream_url)
+
+            self.send_json_response({
+                "id": validator.id,
+                "stream_url": stream_url,
+                "title": stream_info.get("title"),
+                "artist": stream_info.get("artist"),
+                "duration": stream_info.get("duration"),
+                "ext": stream_info.get("ext"),
+                "acodec": stream_info.get("acodec"),
+                "abr": stream_info.get("abr"),
+                "itag": stream_info.get("itag"),
+                "content_length": stream_info.get("content_length"),
+                "source": stream_info.get("source"),
+                "expires_at": expires_at,
+                "quality": quality,
+            })
+            return
+
+        elif path == "/api/secondary/stream":
+            raw_ids = params.get("id", [])
+            vid = raw_ids[0] if len(raw_ids) == 1 else ""
+            try:
+                quality = parse_query_enum(
+                    params, "quality", allowed=STREAM_QUALITIES, default="high"
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
+
+            try:
+                validator = VideoIDValidator(id=vid)
+            except ValidationError:
+                self.send_json_error(400, "Invalid YouTube video ID parameter.")
+                return
+
+            try:
+                stream_info = _resolve_secondary_stream(validator.id, quality=quality)
+            except Exception as e:
+                logger.error(f"Secondary stream resolve failed for {vid}: {e}")
+                self.send_json_error(502, "Audio stream extraction failed.")
+                return
+
+            if not isinstance(stream_info, dict) or not isinstance(stream_info.get("stream_url"), str):
+                self.send_json_error(502, "Audio stream extraction failed.")
+                return
+
+            if not _is_allowed_http_url(stream_info["stream_url"], max_length=8192):
+                self.send_json_error(502, "Audio stream extraction failed.")
+                return
+
+            _proxy_secondary_audio_stream(self, validator.id, quality, stream_info)
+            return
+
+        # 4c. API: JSON-only Stream Resolution (on-device / client-side direct CDN playback)
+        elif path == "/api/resolve":
+            raw_ids = params.get("id", [])
+            vid = raw_ids[0] if len(raw_ids) == 1 else ""
+            try:
+                quality = parse_query_enum(
+                    params, "quality", allowed=STREAM_QUALITIES, default="high"
+                )
+            except InputValidationError as input_err:
+                self.send_json_error(400, str(input_err))
+                return
+
+            try:
+                validator = VideoIDValidator(id=vid)
+            except ValidationError:
+                self.send_json_error(400, "Invalid YouTube video ID parameter.")
+                return
+
+            try:
+                stream_info = resolve_stream_url(validator.id, quality=quality)
+            except Exception as e:
+                logger.error(f"Failed to resolve stream for {vid}: {e}")
+                self.send_json_error(502, "Audio stream extraction failed.")
+                return
+
+            if not isinstance(stream_info, dict) or not isinstance(stream_info.get("stream_url"), str):
+                self.send_json_error(502, "Audio stream extraction failed.")
+                return
+
+            stream_url = stream_info["stream_url"]
+            if not _is_allowed_http_url(stream_url, max_length=4096):
+                self.send_json_error(502, "Audio stream extraction failed.")
+                return
+
+            expires_at = stream_info.get("expires_at")
+            if expires_at is None:
+                expires_at = _extract_url_expire_epoch(stream_url)
+
+            self.send_json_response({
+                "id": validator.id,
+                "stream_url": stream_url,
+                "title": stream_info.get("title"),
+                "artist": stream_info.get("artist"),
+                "duration": stream_info.get("duration"),
+                "ext": stream_info.get("ext"),
+                "acodec": stream_info.get("acodec"),
+                "abr": stream_info.get("abr"),
+                "itag": stream_info.get("itag"),
+                "content_length": stream_info.get("content_length"),
+                "source": stream_info.get("source"),
+                "expires_at": expires_at,
+                "quality": quality,
+            })
+            return
+
         # 5. API: Direct In-Memory Audio Streaming Proxy
         elif path == "/api/stream":
             vid = params.get("id", [""])[0]
@@ -3647,8 +5745,8 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
                 self.send_json_error(400, "Invalid YouTube video ID parameter.")
                 return
 
-            # Tier 1: Instant Local Audio Disk Cache (Spotify-style 0ms latency)
-            cached_file = audio_disk_cache.find_cached_file(vid)
+            # Tier 1: Instant Local Audio Disk Cache (complete, size-validated tracks only)
+            cached_file = audio_disk_cache.find_cached_file(vid, quality=quality)
             if cached_file:
                 file_path, content_type = cached_file
                 self._serve_local_audio_file(file_path, content_type)
@@ -3656,105 +5754,30 @@ class SongBuddyHandler(SimpleHTTPRequestHandler):
 
             try:
                 stream_info = resolve_stream_url(vid, quality=quality)
-                stream_url = stream_info["stream_url"]
             except Exception as e:
                 logger.error(f"Failed to resolve stream for {vid}: {e}")
                 self.send_json_error(502, "Audio stream extraction failed.")
                 return
 
-            # Direct 307 redirect to Google Edge CDN for millisecond playback start and zero buffering delay
-            # Triggered automatically on Vercel or when redirect requested, or when proxy not forced:
+            if not isinstance(stream_info, dict) or not isinstance(stream_info.get("stream_url"), str):
+                self.send_json_error(502, "Audio stream extraction failed.")
+                return
+
+            # Direct 307 redirect to the CDN only when explicitly requested (e.g. Vercel serverless).
             if redirect_flag:
-                if not _is_allowed_http_url(stream_url, max_length=4096):
+                if not _is_allowed_http_url(stream_info["stream_url"], max_length=4096):
                     self.send_json_error(502, "Audio stream extraction failed.")
                     return
                 self.send_response(307)
-                self.send_header("Location", stream_url)
+                self.send_header("Location", stream_info["stream_url"])
                 self.send_header("Cache-Control", "public, max-age=7200")
                 self.end_headers()
                 return
 
-            req_headers = {"User-Agent": USER_AGENT}
-            range_header = self.headers.get("Range")
-            if range_header:
-                req_headers["Range"] = range_header
-
-            resp = None
-            headers_sent = False
-            temp_cache_path = None
-            final_cache_path = None
-            cache_file_handle = None
-            try:
-                max_retries = 1
-                retry_count = 0
-                while True:
-                    resp = requests.get(stream_url, headers=req_headers, stream=True, timeout=(5.0, 20.0))
-                    if resp.status_code == 403 and retry_count < max_retries:
-                        resp.close()
-                        retry_count += 1
-                        STREAM_CACHE.pop(f"{vid}_{quality}", None)
-                        try:
-                            stream_info = resolve_stream_url(vid, quality=quality, force_refresh=True)
-                            stream_url = stream_info["stream_url"]
-                            continue
-                        except Exception as ref_err:
-                            logger.error(f"Failed to refresh CDN stream for {vid}: {ref_err}")
-                            self.send_json_error(502, "Failed to refresh CDN stream.")
-                            return
-                    break
-
-                self.send_response(resp.status_code)
-                for header in ["Content-Type", "Content-Range", "Content-Length", "Accept-Ranges"]:
-                    if header in resp.headers:
-                        self.send_header(header, resp.headers[header])
-                self.send_header("Cache-Control", "public, max-age=86400")
-                self.end_headers()
-                headers_sent = True
-
-                # If streaming from beginning (no range or range starts at 0), capture to disk cache
-                is_full_stream = (not range_header) or range_header.strip().startswith("bytes=0-")
-                if is_full_stream and resp.status_code in (200, 206):
-                    try:
-                        temp_cache_path, final_cache_path = audio_disk_cache.get_cache_writer(vid)
-                        cache_file_handle = open(temp_cache_path, "wb")
-                    except Exception:
-                        cache_file_handle = None
-
-                head_captured = bytearray()
-                for chunk in resp.iter_content(chunk_size=65536):
-                    if chunk:
-                        self.wfile.write(chunk)
-                        if cache_file_handle:
-                            try:
-                                cache_file_handle.write(chunk)
-                            except Exception:
-                                pass
-                        if len(head_captured) < 262144:
-                            head_captured.extend(chunk[:262144 - len(head_captured)])
-
-                if head_captured and not audio_disk_cache.get_head_chunk(vid):
-                    audio_disk_cache.save_head_chunk(vid, bytes(head_captured))
-
-                if cache_file_handle:
-                    cache_file_handle.close()
-                    cache_file_handle = None
-                    if temp_cache_path and final_cache_path:
-                        audio_disk_cache.finalize_cache_file(temp_cache_path, final_cache_path)
-                return
-
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                return
-            except Exception as e:
-                logger.error(f"Stream playback error for {vid}: {e}")
-                if not headers_sent:
-                    try:
-                        self.send_json_error(500, "Streaming proxy error.")
-                    except Exception:
-                        pass
-                return
-            finally:
-                if resp is not None:
-                    resp.close()
+            # Chunked, refresh-aware proxy relay (handles googlevideo bounded-range requirements,
+            # validates content type, and tees complete tracks into the validated disk cache).
+            _proxy_audio_stream(self, vid, quality, stream_info)
+            return
 
         # 6. User Library: Custom Playlists
         elif path == "/api/user/playlists":
@@ -3830,11 +5853,33 @@ def start_server(port: int = 8000, host: str = "127.0.0.1", use_ssl: bool = Fals
     logger.info(f"Serving static frontend from: {PUBLIC_DIR}")
     logger.info(f"Health check endpoint active at: {protocol}://{host}:{port}/api/health")
 
+    queue = None
+    try:
+        queue = get_job_queue()
+        if queue.should_start_local_worker():
+            queue.start_worker()
+            logger.info(f"Background job worker started (backend: {queue.backend}).")
+        else:
+            logger.info(
+                f"Background job worker not started for {queue.backend} backend; "
+                "invoke /api/jobs/process from a scheduler."
+            )
+    except JobQueueUnavailable as exc:
+        logger.warning(f"Background job queue unavailable at startup: {exc}")
+    except Exception as exc:
+        logger.warning(f"Background job worker failed to start: {exc}")
+
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         logger.info("Stopping SongBuddy Server...")
+    finally:
         httpd.server_close()
+        if queue is not None:
+            try:
+                queue.stop_worker()
+            except Exception:
+                pass
         RATE_LIMITER.stop()
 
 if __name__ == "__main__":
